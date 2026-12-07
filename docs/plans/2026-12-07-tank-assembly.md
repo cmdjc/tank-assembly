@@ -15,7 +15,7 @@
 ## Task checklist
 
 - [x] Task 1: Project scaffold (Vite, TS, Three, Rapier, Vitest, Playwright config)
-- [ ] Task 2: Parts catalog, TankDesign, validation, stats
+- [x] Task 2: Parts catalog, TankDesign, validation, stats
 - [ ] Task 3: Design persistence (localStorage slots, progression save)
 - [ ] Task 4: Damage model (pure)
 - [ ] Task 5: Part meshes and tank renderer
@@ -87,6 +87,8 @@ _Merged (scaffold commit f1c05f1). Vite 8, TypeScript 7, Vitest 5, three 0.187, 
 - [ ] Step 4: Commit.
 
 ### Task 2: Parts catalog, TankDesign, validation, stats
+
+_Merged (47abfc5). Axes: hull long axis is z (hull-light 4x2x6, tracks 1x2x6 on x-sides); `pos` is the min-corner cell; odd `rot` swaps x/z extents. topSpeed = min(25*sqrt(kW/kg), avgGrip*12); starter tank ~6.3 m/s. `makeStarterDesign()` exported. computeStats ignores unknown parts and returns zeros only when mass is 0. Catalog unlocks: heavy track/gun after 1, hull-heavy after 2, engine-large after 3._
 
 **Files:** Create `src/parts/types.ts`, `src/parts/catalog.ts`, `src/logic/design.ts`, `tests/design.test.ts`.
 
