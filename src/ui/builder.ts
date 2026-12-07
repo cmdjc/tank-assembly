@@ -49,10 +49,10 @@ function deepCopy(d: TankDesign): TankDesign {
 
 export function mountBuilder(
   root: HTMLElement,
-  opts: { progress: Progress; onFight(d: TankDesign): void; store?: Storage },
+  opts: { progress: Progress; onFight(d: TankDesign): void; store?: Storage; initial?: TankDesign },
 ): { dispose(): void; model: BuilderModel } {
   const unlocked = opts.progress.levelsCompleted;
-  const model = new BuilderModel(unlocked);
+  const model = new BuilderModel(unlocked, opts.initial);
 
   const wrap = document.createElement('div');
   wrap.className = 'tb-wrap';
