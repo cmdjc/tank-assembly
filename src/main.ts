@@ -65,5 +65,11 @@ async function main(app: HTMLElement): Promise<void> {
 
 if (typeof document !== 'undefined') {
   const app = document.getElementById('app');
-  if (app) void main(app);
+  if (app) {
+    if (new URLSearchParams(location.search).get('dev') === 'builder') {
+      void import('./devBuilder').then((m) => m.startDevBuilder(app));
+    } else {
+      void main(app);
+    }
+  }
 }
