@@ -8,6 +8,7 @@ interface HookTank {
   state: { destroyed: Set<string>; hp: Record<string, number> };
   pose(): { pos: Vec3 };
   turretPivot(): Vec3;
+  aimAt(p: [number, number, number]): void;
 }
 interface HookFight {
   ready: Promise<void>;
@@ -123,10 +124,19 @@ test.describe('tank assembly', () => {
     expect(await game(page, (g) => g.fight!.enemies.length)).toBe(1);
     const steps = await countSteps(page);
 
-    // Real input: mouse at the screen centre (the enemy approaches straight down the +z axis),
-    // hold the left button to fire and hold W to advance until the enemy is within ~20 m.
-    await page.mouse.move(640, 360);
-    await page.mouse.move(645, 362);
+    // Input: W and the left mouse button are real input events. The mouse never moves over the canvas, so the
+    // game keeps the aim set through the hook; an in-page loop (one call per rendered frame) points the
+    // turret at the nearest living enemy, standing in for the mouse so the test does not depend on the camera.
+    await page.evaluate(() => {
+      const tick = (): void => {
+        const f = (window as W).__game?.fight;
+        if (!f || f.state().won !== null) return;
+        const alive = f.enemies.filter((e) => !e.state.destroyed.has('hull'));
+        if (alive.length) f.player!.aimAt(alive[0].turretPivot() as [number, number, number]);
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
     await page.mouse.down();
     await page.keyboard.down('KeyW');
     await page.waitForFunction(
