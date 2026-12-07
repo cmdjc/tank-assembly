@@ -20,7 +20,7 @@
 - [x] Task 4: Damage model (pure)
 - [x] Task 5: Part meshes and tank renderer
 - [x] Task 6: Physics world, compound tank body, track driving prototype
-- [ ] Task 7: Turret aiming, shells, hit detection wired to damage
+- [x] Task 7: Turret aiming, shells, hit detection wired to damage
 - [ ] Task 8: Enemy AI
 - [x] Task 9: Builder UI
 - [ ] Task 10: Levels, unlocks, screen flow (menu, builder, fight, result)
@@ -188,6 +188,8 @@ Model: one dynamic body with a collider per part, mass properties from the desig
 - [ ] Step 3: Commit.
 
 ### Task 7: Turret, shells, hits
+
+_Merged (3db0004). `world.step(dt)` then `world.stepCombat(dt)` each frame (own 1/60 accumulator); returns HitEvent[]. Shells fly level along headingYaw+turretYaw (ignores hull pitch), gravity drop applies. Hit test is exact segment-vs-box in tank-local space; shells are points. Extras: `turretPivot()`, `Shell`, `COMBAT`. FOLLOW-UP: turret/gun hit boxes do not rotate with turretYaw (acceptable for MVP)._
 
 **Files:** Create `src/sim/combat.ts`, `tests/combat.test.ts`; modify `src/sim/world.ts` as needed.
 
