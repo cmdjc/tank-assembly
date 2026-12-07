@@ -23,7 +23,7 @@
 - [x] Task 7: Turret aiming, shells, hit detection wired to damage
 - [x] Task 8: Enemy AI
 - [x] Task 9: Builder UI
-- [ ] Task 10: Levels, unlocks, screen flow (menu, builder, fight, result)
+- [x] Task 10: Levels, unlocks, screen flow (menu, builder, fight, result)
 - [ ] Task 11: End-to-end test and polish
 
 Dependencies: 1 first. Then 2 and 3 in parallel (3 needs only the `TankDesign` type from Task 2's Interfaces, so run 3 after 2 merges if simpler). After 2: 4, 5 and 6 in parallel. 7 needs 4 and 6. 8 needs 7. 9 needs 2, 3, 5. 10 needs 8 and 9. 11 last.
@@ -245,6 +245,8 @@ UI: 3D grid with click-to-place and ghost preview, orbit camera, palette (locked
 - [ ] Step 3: Commit.
 
 ### Task 10: Levels, unlocks, screen flow
+
+_Merged (35915cb). Played L1 to a win in headless Chromium with real input. NOT verified: L2/L3 wins, L3 walls in browser, WebGL/WASM failure paths. Known: fight loop keeps simulating behind the result overlay; AI does not path-find around walls; turret hitboxes do not rotate. `window.__game` hook: screen(), progress(), design(), startLevel(id), fight{ready, world, player, enemies, state(), paused(), dispose()}. Test ids: start, level-1..3, back-builder, result, unlocked, retry, next, builder, pause-menu, resume, quit, loading, fatal._
 
 **Files:** Create `src/logic/levels.ts`, `src/app.ts`, `src/ui/hud.ts`, `tests/levels.test.ts`.
 
