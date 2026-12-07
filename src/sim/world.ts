@@ -3,7 +3,16 @@ import { getPart } from '../parts/catalog';
 import type { PlacedPart, TankDesign } from '../parts/types';
 import { cellsOf, computeStats } from '../logic/design';
 import { capabilities, createTankState, type TankState } from '../logic/damage';
-import { aimTank, fireTank, muzzlesOf, stepShells, stepTurret, type HitEvent, type Shell } from './combat';
+import {
+  aimTank,
+  fireTank,
+  muzzlesOf,
+  stepShells,
+  stepTurret,
+  type HitEvent,
+  type Shell,
+  type StaticBoxInfo,
+} from './combat';
 
 type V3 = [number, number, number];
 type Q4 = [number, number, number, number];
@@ -453,6 +462,8 @@ export class SimWorld {
   private combatAcc = 0;
   /** Live shells (read-only view for rendering). */
   shells: Shell[] = [];
+  /** Static obstacles added via addStaticBox (read-only view). */
+  readonly obstacles: StaticBoxInfo[] = [];
 
   constructor() {
     this.rapier = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
@@ -465,6 +476,32 @@ export class SimWorld {
         .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min),
       ground,
     );
+  }
+
+  /**
+   * Adds a fixed cuboid (half extents, meters). Rotation is yaw about y applied after pitch;
+   * positive pitch raises the +z end (a ramp that a tank facing +z drives up at yaw 0).
+   * Only boxes with yaw 0 and pitch 0 block shells.
+   */
+  addStaticBox(center: V3, half: V3, yaw = 0, pitch = 0): void {
+    const qy = yawQuat(yaw);
+    const sp = Math.sin(-pitch / 2);
+    const cp = Math.cos(-pitch / 2);
+    // q = qy * qx(-pitch)
+    const [ax, ay, az, aw] = qy;
+    const q: Q4 = [aw * sp + ax * cp, ay * cp + az * sp, az * cp - ay * sp, aw * cp - ax * sp];
+    const body = this.rapier.createRigidBody(
+      RAPIER.RigidBodyDesc.fixed()
+        .setTranslation(center[0], center[1], center[2])
+        .setRotation({ x: q[0], y: q[1], z: q[2], w: q[3] }),
+    );
+    this.rapier.createCollider(
+      RAPIER.ColliderDesc.cuboid(half[0], half[1], half[2])
+        .setFriction(0)
+        .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min),
+      body,
+    );
+    this.obstacles.push({ center: [...center], half: [...half], yaw, pitch });
   }
 
   spawnTank(d: TankDesign, pos: V3, team: 'player' | 'enemy'): SimTank {
@@ -492,7 +529,7 @@ export class SimWorld {
     while (this.combatAcc >= h - 1e-9) {
       this.combatAcc -= h;
       for (const t of this.tanks) stepTurret(t, h);
-      this.shells = stepShells(this.tanks, this.shells, h, hits);
+      this.shells = stepShells(this.tanks, this.shells, h, hits, this.obstacles);
     }
     return hits;
   }
