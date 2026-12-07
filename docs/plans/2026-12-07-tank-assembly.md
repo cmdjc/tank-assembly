@@ -19,7 +19,7 @@
 - [x] Task 3: Design persistence (localStorage slots, progression save)
 - [x] Task 4: Damage model (pure)
 - [x] Task 5: Part meshes and tank renderer
-- [ ] Task 6: Physics world, compound tank body, track driving prototype
+- [x] Task 6: Physics world, compound tank body, track driving prototype
 - [ ] Task 7: Turret aiming, shells, hit detection wired to damage
 - [ ] Task 8: Enemy AI
 - [x] Task 9: Builder UI
@@ -166,6 +166,8 @@ The turret group holds the turret ring and guns so Task 7 can rotate it; all par
 - [ ] Step 2: Implement; commit.
 
 ### Task 6: Physics world, compound tank body, track driving
+
+_Merged (4bcce8d). Browser-checked by me in headless Chromium at `/?dev=drive`: renders, W/D respond. Conventions: forward +z; steer>0 turns toward -x (cmdPlus = throttle+steer); body origin is the design origin; `pose()` is the body translation; extras `mass()`, `setPose()`, `SimWorld.rapier`, `TUNING`. step(dt) runs fixed 1/60 sub-steps (cap 0.25 s). Handling: 0-6.2 m/s in ~1.5 s, pivot turn ~2 rad/s (fast; gentle in Task 11). Ground rays can hit other tanks (known)._
 
 **Files:** Create `src/sim/world.ts`, `tests/world.test.ts`, a dev page `src/devDrive.ts` (WASD driving on flat ground with chase camera, reachable at `?dev=drive`).
 
