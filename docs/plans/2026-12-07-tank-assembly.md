@@ -22,7 +22,7 @@
 - [ ] Task 6: Physics world, compound tank body, track driving prototype
 - [ ] Task 7: Turret aiming, shells, hit detection wired to damage
 - [ ] Task 8: Enemy AI
-- [ ] Task 9: Builder UI
+- [x] Task 9: Builder UI
 - [ ] Task 10: Levels, unlocks, screen flow (menu, builder, fight, result)
 - [ ] Task 11: End-to-end test and polish
 
@@ -219,6 +219,8 @@ Behavior: no target means idle; far away means approach; inside `preferredRange`
 - [ ] Step 2: Implement; commit.
 
 ### Task 9: Builder UI
+
+_Merged (95c65e2). Browser-verified in headless Chromium at `/?dev=builder` (built starter by clicks, Fight enabled, undo/redo, right-click remove). Not browser-checked: locked-part styling, save slots UI, wheel zoom. `canPlace` added to BuilderModel; palette buttons toggle; loading a design silently drops still-locked parts. main.ts has `?dev=builder` dispatcher (Task 6 adds `?dev=drive`; merge by hand)._
 
 **Files:** Create `src/ui/builder.ts`, `tests/builderModel.test.ts` (logic of the builder as a pure `BuilderModel` class in `src/logic/builderModel.ts`).
 
