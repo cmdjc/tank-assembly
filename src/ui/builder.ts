@@ -50,7 +50,14 @@ function deepCopy(d: TankDesign): TankDesign {
 export function mountBuilder(
   root: HTMLElement,
   opts: { progress: Progress; onFight(d: TankDesign): void; store?: Storage; initial?: TankDesign },
-): { dispose(): void; model: BuilderModel } {
+): {
+  dispose(): void;
+  model: BuilderModel;
+  /** Test hook: orbit camera angles (theta around y, phi from vertical in rad) and distance in m. */
+  setCamera(theta: number, phi: number, dist: number): void;
+  /** Test hook: projects a world point (metres) to page (client) coordinates. */
+  project(p: [number, number, number]): { x: number; y: number };
+} {
   const unlocked = opts.progress.levelsCompleted;
   const model = new BuilderModel(unlocked, opts.initial);
 
@@ -70,13 +77,8 @@ export function mountBuilder(
   try {
     renderer = new THREE.WebGLRenderer({ antialias: true });
   } catch (e) {
-    view.textContent = `WebGL is unavailable (${e instanceof Error ? e.message : String(e)}).`;
-    return {
-      model,
-      dispose() {
-        wrap.remove();
-      },
-    };
+    wrap.remove();
+    throw new Error(`WebGL is unavailable in this browser (${e instanceof Error ? e.message : String(e)}).`);
   }
   renderer.setPixelRatio(window.devicePixelRatio);
   const canvas = renderer.domElement;
@@ -507,6 +509,19 @@ export function mountBuilder(
   let disposed = false;
   return {
     model,
+    setCamera(t: number, p: number, d: number): void {
+      theta = t;
+      phi = p;
+      dist = d;
+      updateCamera();
+      camera.updateMatrixWorld(true);
+    },
+    project(p: [number, number, number]): { x: number; y: number } {
+      camera.updateMatrixWorld(true);
+      const v = new THREE.Vector3(...p).project(camera);
+      const r = canvas.getBoundingClientRect();
+      return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height };
+    },
     dispose(): void {
       if (disposed) return;
       disposed = true;
