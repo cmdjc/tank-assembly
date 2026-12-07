@@ -65,5 +65,13 @@ async function main(app: HTMLElement): Promise<void> {
 
 if (typeof document !== 'undefined') {
   const app = document.getElementById('app');
-  if (app) void main(app);
+  if (app) {
+    if (new URLSearchParams(location.search).get('dev') === 'drive') {
+      import('./devDrive')
+        .then((m) => m.startDevDrive(app))
+        .catch((e) => showFatal(e instanceof Error ? e.message : String(e)));
+    } else {
+      void main(app);
+    }
+  }
 }
