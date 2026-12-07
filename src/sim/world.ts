@@ -3,6 +3,7 @@ import { getPart } from '../parts/catalog';
 import type { PlacedPart, TankDesign } from '../parts/types';
 import { cellsOf, computeStats } from '../logic/design';
 import { capabilities, createTankState, type TankState } from '../logic/damage';
+import { aimTank, fireTank, muzzlesOf, stepShells, stepTurret, type HitEvent, type Shell } from './combat';
 
 type V3 = [number, number, number];
 type Q4 = [number, number, number, number];
@@ -112,6 +113,15 @@ export class SimTank {
   private flipTimer = 0;
   private lastGood: { pos: V3; quat: Q4 };
 
+  /** Turret yaw relative to the hull (rad, 0 = +z, atan2(x,z) convention). */
+  turretYaw = 0;
+  /** @internal combat state, driven by combat.ts */
+  aimTarget: V3 | null = null;
+  /** @internal seconds until the guns are loaded */
+  reload = 0;
+  /** @internal set by SimWorld so fire() can spawn shells */
+  shellSink: (s: Shell) => void = () => {};
+
   /** @internal */
   readonly body: RAPIER.RigidBody;
 
@@ -202,6 +212,60 @@ export class SimTank {
     this.world.removeCollider(col, true);
     this.colliders.delete(uid);
     this.rays = this.rays.filter((r) => r.uid !== uid);
+  }
+
+  aimAt(point: V3): void {
+    aimTank(this, point);
+  }
+
+  fire(): boolean {
+    return fireTank(this, (s) => this.shellSink(s));
+  }
+
+  reloadRemaining(): number {
+    return this.reload;
+  }
+
+  muzzlePoses(): { pos: V3; dir: V3 }[] {
+    return muzzlesOf(this);
+  }
+
+  /** Turret ring pivot (ring center x/z, ring base y) in hull-local meters; origin if no ring. */
+  turretPivotLocal(): V3 {
+    const ring = this.design.parts.find((p) => getPart(p.defId)?.kind === 'turretRing');
+    const b = ring && boundsOf(ring);
+    return b ? [(b.min[0] + b.max[0]) / 2, b.min[1], (b.min[2] + b.max[2]) / 2] : [0, 0, 0];
+  }
+
+  /** Turret ring pivot in world coordinates. */
+  turretPivot(): V3 {
+    return this.toWorld(this.turretPivotLocal());
+  }
+
+  /** @internal hull-local box of a part (meters). */
+  partBox(uid: string): { min: V3; max: V3 } | null {
+    const p = this.design.parts.find((x) => x.uid === uid);
+    return p ? boundsOf(p) : null;
+  }
+
+  /** @internal true while the part's collider exists (not yet removed). */
+  hasCollider(uid: string): boolean {
+    return this.colliders.has(uid);
+  }
+
+  /** @internal */
+  toWorld(l: V3): V3 {
+    const t = this.body.translation();
+    const r = this.body.rotation();
+    const v = qRotate([r.x, r.y, r.z, r.w], l);
+    return [t.x + v[0], t.y + v[1], t.z + v[2]];
+  }
+
+  /** @internal */
+  toLocal(w: V3): V3 {
+    const t = this.body.translation();
+    const r = this.body.rotation();
+    return qRotate([-r.x, -r.y, -r.z, r.w], [w[0] - t.x, w[1] - t.y, w[2] - t.z]);
   }
 
   mass(): number {
@@ -386,6 +450,9 @@ export class SimWorld {
   readonly rapier: RAPIER.World;
   private nextId = 1;
   private acc = 0;
+  private combatAcc = 0;
+  /** Live shells (read-only view for rendering). */
+  shells: Shell[] = [];
 
   constructor() {
     this.rapier = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
@@ -402,6 +469,7 @@ export class SimWorld {
 
   spawnTank(d: TankDesign, pos: V3, team: 'player' | 'enemy'): SimTank {
     const t = new SimTank(this.rapier, `tank-${this.nextId++}`, d, pos, team);
+    t.shellSink = (s) => this.shells.push(s);
     this.tanks.push(t);
     return t;
   }
@@ -411,6 +479,22 @@ export class SimWorld {
     if (i < 0) return;
     this.tanks.splice(i, 1);
     this.rapier.removeRigidBody(t.body);
+  }
+
+  /**
+   * Advances turrets, reload timers and shells by dt in fixed 1/60 s sub-steps and returns the
+   * hits that happened in this call. Call it after step(dt) each frame.
+   */
+  stepCombat(dt: number): HitEvent[] {
+    this.combatAcc = Math.min(this.combatAcc + Math.max(0, dt), 0.25);
+    const h = T.FIXED_DT;
+    const hits: HitEvent[] = [];
+    while (this.combatAcc >= h - 1e-9) {
+      this.combatAcc -= h;
+      for (const t of this.tanks) stepTurret(t, h);
+      this.shells = stepShells(this.tanks, this.shells, h, hits);
+    }
+    return hits;
   }
 
   /** Advances the simulation by dt seconds in fixed 1/60 s sub-steps. */
