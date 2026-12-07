@@ -17,7 +17,8 @@ const CSS = `
 .tb-view { flex:1; position:relative; min-width:0; }
 .tb-view canvas { display:block; width:100%; height:100%; }
 .tb-hint { position:absolute; left:8px; bottom:8px; color:#9aa; font-size:12px; pointer-events:none; }
-.tb-panel { width:300px; overflow-y:auto; padding:10px; box-sizing:border-box; background:#252a31; border-left:1px solid #3a4048; }
+.tb-panel { width:300px; display:flex; flex-direction:column; overflow:hidden; padding:10px; box-sizing:border-box; background:#252a31; border-left:1px solid #3a4048; }
+.tb-scroll { flex:1; min-height:0; overflow-y:auto; }
 .tb-panel h3 { margin:12px 0 6px; font-size:13px; text-transform:uppercase; letter-spacing:.05em; color:#9fb0c0; }
 .tb-panel button { font:inherit; color:inherit; background:#38404a; border:1px solid #4a525c; border-radius:3px; padding:4px 8px; cursor:pointer; }
 .tb-panel button:hover:not(:disabled) { background:#46505c; }
@@ -33,7 +34,7 @@ const CSS = `
 .tb-slot { display:flex; gap:4px; align-items:center; margin-bottom:4px; }
 .tb-slot span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .tb-row { display:flex; gap:6px; flex-wrap:wrap; margin-top:6px; }
-.tb-fight { width:100%; margin-top:12px; padding:10px !important; font-size:16px !important; background:#4a7a35 !important; }
+.tb-fight { flex:none; width:100%; margin-top:8px; padding:10px !important; font-size:16px !important; background:#4a7a35 !important; }
 .tb-name { width:100%; box-sizing:border-box; background:#1b1f24; color:inherit; border:1px solid #4a525c; padding:4px; }
 `;
 
@@ -274,14 +275,16 @@ export function mountBuilder(
     h.textContent = t;
     return h;
   };
-  panel.append(
+  const scroll = document.createElement('div');
+  scroll.className = 'tb-scroll';
+  panel.append(scroll, fightBtn);
+  scroll.append(
     heading('Name'), nameInput,
     heading('Parts'), paletteBox,
     heading('Stats'), statsBox,
     heading('Validation'), errorsBox,
     heading('Save slots'), slotsBox,
     heading('Actions'), actionsBox,
-    fightBtn,
   );
 
   const partButtons = new Map<string, HTMLButtonElement>();

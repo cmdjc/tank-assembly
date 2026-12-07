@@ -10,7 +10,7 @@
 
 **Spec:** `docs/specs/2026-12-07-tank-assembly-design.md`
 
-## Status: in progress
+## Status: complete
 
 ## Task checklist
 
@@ -24,7 +24,7 @@
 - [x] Task 8: Enemy AI
 - [x] Task 9: Builder UI
 - [x] Task 10: Levels, unlocks, screen flow (menu, builder, fight, result)
-- [ ] Task 11: End-to-end test and polish
+- [x] Task 11: End-to-end test and polish
 
 Dependencies: 1 first. Then 2 and 3 in parallel (3 needs only the `TankDesign` type from Task 2's Interfaces, so run 3 after 2 merges if simpler). After 2: 4, 5 and 6 in parallel. 7 needs 4 and 6. 8 needs 7. 9 needs 2, 3, 5. 10 needs 8 and 9. 11 last.
 
@@ -263,6 +263,8 @@ Flow: Menu, Builder, Fight (HUD with HP bar, per-part status, reload), Result (w
 - [ ] Step 2: Implement; commit.
 
 ### Task 11: End-to-end and polish
+
+_Done. Level tuning: L2 enemy inaccuracy 3 -> 4 and reaction 0.5 -> 0.6; L3 cover walls moved off the straight lines (center wall removed), L3 enemies now bulwark (inaccuracy 5, reaction 0.7) plus two scouts (inaccuracy 6, reaction 0.8). Balance tests (`tests/balance.test.ts`, `RECOMMENDED_DESIGNS`) and e2e (`e2e/game.spec.ts`, port 5199, SwiftShader args) added. Fight loop now freezes after the result; player steer is scaled by 0.6. Builder throws on WebGL failure so the app shows the `fatal` message. Finding: shells fly level, so engines mounted below turret height cannot be hit from the front._
 
 **Files:** Create `e2e/game.spec.ts`.
 
