@@ -2,6 +2,13 @@
 
 A browser game in the spirit of Aviassembly: build a tank from parts on a grid, then drive it and fight AI tanks across three levels. What you build decides how it plays: mass, power, tracks, armor and where you put them change speed, handling and survivability. Parts have their own hit points and stop working when destroyed.
 
+## Play
+
+- **Play locally:** run `npm install && npm run dev`, then open <http://localhost:5173/>
+- **Source:** <https://github.com/cmdjc/tank-assembly>
+
+There is no hosted version yet; the game runs from the dev server.
+
 Stack: TypeScript, Vite, Three.js (low-poly visuals generated from code), Rapier (WASM physics), Vitest, Playwright.
 
 ## Run
