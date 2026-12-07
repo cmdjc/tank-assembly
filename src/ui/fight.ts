@@ -11,6 +11,8 @@ import { errMsg, showError } from './fatal';
 
 const FIXED_DT = 1 / 60;
 const END_DELAY = 1.5;
+/** Player steer input is scaled by this (AI tanks are not). */
+const PLAYER_STEER_SCALE = 0.6;
 const MAX_SHELL_MESHES = 64;
 
 export interface FightState {
@@ -31,6 +33,8 @@ export interface FightHandle {
   readonly enemies: SimTank[];
   state(): FightState;
   paused(): boolean;
+  /** Simulated seconds stepped so far; stops advancing when paused or after the fight has ended. */
+  simTime(): number;
 }
 
 interface Puff {
@@ -76,6 +80,7 @@ export function startFight(
   let disposed = false;
   let won: boolean | null = null;
   let paused = false;
+  let simTime = 0;
   let cleanup: () => void = () => {};
 
   const handle: FightHandle = {
@@ -95,6 +100,7 @@ export function startFight(
       };
     },
     paused: () => paused,
+    simTime: () => simTime,
     dispose() {
       if (disposed) return;
       disposed = true;
@@ -277,30 +283,27 @@ export function startFight(
     let endTimer = 0;
     let endNotified = false;
     const step = (): void => {
-      const pc = capabilities(me.state, me.design);
-      const live = won === null && pc.alive;
-      if (live) {
-        const throttle = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
-        const steer = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0); // D = right = toward -x
-        me.setInput({ throttle, steer });
-        if (haveAim) me.aimAt([aimPoint.x, aimPoint.y, aimPoint.z]);
-        if (firing) me.fire();
-      } else {
-        me.setInput({ throttle: 0, steer: 0 });
-      }
-      for (const c of controllers) c.update(FIXED_DT);
-      w.step(FIXED_DT);
-      w.stepCombat(FIXED_DT);
-      if (won === null) {
-        if (!alive(me)) won = false;
-        else if (enemies.every((t) => !alive(t))) won = true;
-      } else {
+      if (won !== null) {
+        // Fight is over: freeze the simulation (no AI, no combat, no physics); only rendering continues.
         endTimer += FIXED_DT;
         if (endTimer >= END_DELAY && !endNotified) {
           endNotified = true;
           opts.onEnd({ won });
         }
+        return;
       }
+      const throttle = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
+      // D = right = toward -x. Player-only scale: the raw pivot turn is fast.
+      const steer = ((keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0)) * PLAYER_STEER_SCALE;
+      me.setInput({ throttle, steer });
+      if (haveAim) me.aimAt([aimPoint.x, aimPoint.y, aimPoint.z]);
+      if (firing) me.fire();
+      for (const c of controllers) c.update(FIXED_DT);
+      w.step(FIXED_DT);
+      w.stepCombat(FIXED_DT);
+      simTime += FIXED_DT;
+      if (!alive(me)) won = false;
+      else if (enemies.every((t) => !alive(t))) won = true;
     };
 
     const camPos = new THREE.Vector3();
