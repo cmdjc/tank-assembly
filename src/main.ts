@@ -66,8 +66,12 @@ async function main(app: HTMLElement): Promise<void> {
 if (typeof document !== 'undefined') {
   const app = document.getElementById('app');
   if (app) {
-    if (new URLSearchParams(location.search).get('dev') === 'builder') {
-      void import('./devBuilder').then((m) => m.startDevBuilder(app));
+    const dev = new URLSearchParams(location.search).get('dev');
+    const fail = (e: unknown) => showFatal(e instanceof Error ? e.message : String(e));
+    if (dev === 'builder') {
+      import('./devBuilder').then((m) => m.startDevBuilder(app)).catch(fail);
+    } else if (dev === 'drive') {
+      import('./devDrive').then((m) => m.startDevDrive(app)).catch(fail);
     } else {
       void main(app);
     }
