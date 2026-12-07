@@ -16,9 +16,9 @@
 
 - [x] Task 1: Project scaffold (Vite, TS, Three, Rapier, Vitest, Playwright config)
 - [x] Task 2: Parts catalog, TankDesign, validation, stats
-- [ ] Task 3: Design persistence (localStorage slots, progression save)
+- [x] Task 3: Design persistence (localStorage slots, progression save)
 - [x] Task 4: Damage model (pure)
-- [ ] Task 5: Part meshes and tank renderer
+- [x] Task 5: Part meshes and tank renderer
 - [ ] Task 6: Physics world, compound tank body, track driving prototype
 - [ ] Task 7: Turret aiming, shells, hit detection wired to damage
 - [ ] Task 8: Enemy AI
@@ -113,6 +113,8 @@ Rules: valid needs exactly one hull, at least one track on each side of the hull
 
 ### Task 3: Design persistence
 
+_Merged (a6dff41). loadDesign returns null (not throw) for an out-of-range slot; saveDesign throws RangeError. Storage errors are swallowed. Parts with non-integer pos or bad rot are dropped._
+
 **Files:** Create `src/logic/storage.ts`, `tests/storage.test.ts`.
 
 **Interfaces:** Consumes `TankDesign`, `getPart`. Produces:
@@ -148,6 +150,8 @@ Rules: damage never revives or applies to a destroyed part; hull or all engines 
 - [ ] Step 2: Implement; commit.
 
 ### Task 5: Part meshes and tank renderer
+
+_Merged (a476c8a). Also exports `disposeObject`. Turret group pivot is the ring center (x,z) at ring base y, child of root; `buildPartMesh` throws on unknown id, `buildTankMesh` skips them._
 
 **Files:** Create `src/render/partMeshes.ts`, `tests/partMeshes.test.ts`.
 
