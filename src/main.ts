@@ -4,6 +4,7 @@ export function showFatal(msg: string): void {
   if (!app) return;
   app.replaceChildren();
   const el = document.createElement('div');
+  el.dataset.testid = 'fatal';
   el.style.cssText = 'padding:2em;font:16px sans-serif;color:#ff8080;white-space:pre-wrap';
   el.textContent = `Error: ${msg}`;
   app.appendChild(el);
