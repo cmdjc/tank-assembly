@@ -92,8 +92,8 @@ export const LEVELS: LevelDef[] = [
     terrain: 'hills',
     playerStart: [0, 0.5, 0],
     enemies: [
-      { design: raider(), pos: [-8, 0.5, 36], yaw: FACE_PLAYER, inaccuracy: 3, reaction: 0.5 },
-      { design: scout(), pos: [9, 0.5, 38], yaw: FACE_PLAYER, inaccuracy: 3, reaction: 0.5 },
+      { design: raider(), pos: [-8, 0.5, 36], yaw: FACE_PLAYER, inaccuracy: 4, reaction: 0.6 },
+      { design: scout(), pos: [9, 0.5, 38], yaw: FACE_PLAYER, inaccuracy: 4, reaction: 0.6 },
     ],
     obstacles: [
       { kind: 'ramp', center: [-12, 0.85, 14], half: [4, 0.25, 5], pitch: deg(12) },
@@ -107,16 +107,17 @@ export const LEVELS: LevelDef[] = [
     terrain: 'cover',
     playerStart: [0, 0.5, 0],
     enemies: [
-      { design: bulwark(), pos: [0, 0.5, 38], yaw: FACE_PLAYER, inaccuracy: 2.5, reaction: 0.4 },
-      { design: raider(), pos: [-12, 0.5, 34], yaw: FACE_PLAYER, inaccuracy: 2.5, reaction: 0.4 },
-      { design: raider(), pos: [12, 0.5, 34], yaw: FACE_PLAYER, inaccuracy: 2.5, reaction: 0.4 },
+      { design: bulwark(), pos: [0, 0.5, 38], yaw: FACE_PLAYER, inaccuracy: 5, reaction: 0.7 },
+      { design: scout(), pos: [-12, 0.5, 34], yaw: FACE_PLAYER, inaccuracy: 6, reaction: 0.8 },
+      { design: scout(), pos: [12, 0.5, 34], yaw: FACE_PLAYER, inaccuracy: 6, reaction: 0.8 },
     ],
+    // Flanking cover only: nothing sits on the straight lines between the start and the enemies
+    // (the AI cannot path-find), so enemies are never stuck pressing against a wall.
     obstacles: [
-      { kind: 'box', center: [-6, 1, 9], half: [2.5, 1, 0.4] },
-      { kind: 'box', center: [6, 1, 9], half: [2.5, 1, 0.4] },
-      { kind: 'box', center: [-14, 1, 20], half: [0.4, 1, 3] },
-      { kind: 'box', center: [14, 1, 20], half: [0.4, 1, 3] },
-      { kind: 'box', center: [0, 1, 16], half: [2, 1, 0.4] },
+      { kind: 'box', center: [-9, 1, 9], half: [2.5, 1, 0.4] },
+      { kind: 'box', center: [9, 1, 9], half: [2.5, 1, 0.4] },
+      { kind: 'box', center: [-15, 1, 20], half: [0.4, 1, 3] },
+      { kind: 'box', center: [15, 1, 20], half: [0.4, 1, 3] },
     ],
   },
 ];
