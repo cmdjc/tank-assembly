@@ -22,6 +22,14 @@ export interface Shell {
   age: number;
 }
 
+/** A static obstacle; only axis-aligned boxes (yaw 0, pitch 0) block shells. */
+export interface StaticBoxInfo {
+  center: V3;
+  half: V3;
+  yaw: number;
+  pitch: number;
+}
+
 export const COMBAT = {
   FIXED_DT: 1 / 60,
   GRAVITY: 9.81,
@@ -147,7 +155,13 @@ function segmentBox(a: V3, b: V3, min: V3, max: V3): number | null {
  * Advances one fixed sub-step for shells. Hit test is an exact segment-vs-box test in tank-local
  * space against every live part box of every enemy-team tank (no tunnelling at any speed).
  */
-export function stepShells(tanks: SimTank[], shells: Shell[], h: number, hits: HitEvent[]): Shell[] {
+export function stepShells(
+  tanks: SimTank[],
+  shells: Shell[],
+  h: number,
+  hits: HitEvent[],
+  obstacles: readonly StaticBoxInfo[] = [],
+): Shell[] {
   const alive: Shell[] = [];
   for (const s of shells) {
     const p0: V3 = [...s.pos];
@@ -178,6 +192,18 @@ export function stepShells(tanks: SimTank[], shells: Shell[], h: number, hits: H
     // Ground crossing.
     let ground = Infinity;
     if (p1[1] <= 0) ground = p0[1] <= 0 ? 0 : p0[1] / (p0[1] - p1[1]);
+
+    // Axis-aligned box walls act like the ground: the shell is removed there.
+    for (const o of obstacles) {
+      if (o.yaw !== 0 || o.pitch !== 0) continue;
+      const u = segmentBox(
+        p0,
+        p1,
+        [o.center[0] - o.half[0], o.center[1] - o.half[1], o.center[2] - o.half[2]],
+        [o.center[0] + o.half[0], o.center[1] + o.half[1], o.center[2] + o.half[2]],
+      );
+      if (u !== null && u < ground) ground = u;
+    }
 
     if (bestTank && best <= ground) {
       const tank = bestTank as SimTank;
