@@ -17,7 +17,7 @@
 - [x] Task 1: Project scaffold (Vite, TS, Three, Rapier, Vitest, Playwright config)
 - [x] Task 2: Parts catalog, TankDesign, validation, stats
 - [ ] Task 3: Design persistence (localStorage slots, progression save)
-- [ ] Task 4: Damage model (pure)
+- [x] Task 4: Damage model (pure)
 - [ ] Task 5: Part meshes and tank renderer
 - [ ] Task 6: Physics world, compound tank body, track driving prototype
 - [ ] Task 7: Turret aiming, shells, hit detection wired to damage
@@ -129,6 +129,8 @@ loadProgress(store?: Storage): Progress;  saveProgress(p: Progress, store?: Stor
 - [ ] Step 2: Implement; commit.
 
 ### Task 4: Damage model
+
+_Merged (fa6c8b6). Zero damage is also a no-op. A track whose x-center equals the hull center counts as neither left nor right (validateDesign already forbids it). Exports `Capabilities` type._
 
 **Files:** Create `src/logic/damage.ts`, `tests/damage.test.ts`.
 
