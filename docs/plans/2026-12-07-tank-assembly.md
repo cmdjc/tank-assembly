@@ -14,7 +14,7 @@
 
 ## Task checklist
 
-- [ ] Task 1: Project scaffold (Vite, TS, Three, Rapier, Vitest, Playwright config)
+- [x] Task 1: Project scaffold (Vite, TS, Three, Rapier, Vitest, Playwright config)
 - [ ] Task 2: Parts catalog, TankDesign, validation, stats
 - [ ] Task 3: Design persistence (localStorage slots, progression save)
 - [ ] Task 4: Damage model (pure)
@@ -74,6 +74,8 @@ e2e/                      Playwright tests
 ---
 
 ### Task 1: Project scaffold
+
+_Merged (scaffold commit f1c05f1). Vite 8, TypeScript 7, Vitest 5, three 0.187, rapier 0.21. Bundle is large (~4.9 MB) because Rapier embeds WASM as base64; acceptable for MVP. WebGL/WASM failure paths not browser-tested yet; covered in Task 11._
 
 **Files:** Create `package.json`, `tsconfig.json`, `vite.config.ts`, `index.html`, `src/main.ts`, `playwright.config.ts`, `tests/smoke.test.ts`.
 
