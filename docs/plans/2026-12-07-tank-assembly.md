@@ -21,7 +21,7 @@
 - [x] Task 5: Part meshes and tank renderer
 - [x] Task 6: Physics world, compound tank body, track driving prototype
 - [x] Task 7: Turret aiming, shells, hit detection wired to damage
-- [ ] Task 8: Enemy AI
+- [x] Task 8: Enemy AI
 - [x] Task 9: Builder UI
 - [ ] Task 10: Levels, unlocks, screen flow (menu, builder, fight, result)
 - [ ] Task 11: End-to-end test and polish
@@ -206,6 +206,8 @@ Shells: sphere raycast per step along velocity to avoid tunneling; ignore the sh
 - [ ] Step 2: Implement; commit.
 
 ### Task 8: Enemy AI
+
+_Merged (c9d4f4a). EnemyController uses `turretPivot()` (not the pose origin, which is a tank corner) for self and target positions. Defaults: reaction 0.4 s, preferredRange 15 m, max fire range 40 m. Fire decision held between reaction refreshes (up to 0.4 s stale; reload still gates)._
 
 **Files:** Create `src/logic/ai.ts`, `src/sim/enemyController.ts`, `tests/ai.test.ts`.
 
