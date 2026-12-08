@@ -18,7 +18,7 @@ Stage 1: shape and drive
 - [x] Task 1: Design model and convex geometry
 - [x] Task 2: Derived stats, validation, fit, presets
 - [x] Task 3: Tank meshes
-- [ ] Task 4: Sim: body and driving
+- [x] Task 4: Sim: body and driving
 - [ ] Task 5: Builder: hull shaping, running gear, test drive
 
 Stage 2: internals and guns
@@ -157,6 +157,8 @@ class SimTank { uid; team; design: Design; setInput({throttle, steer}); pose(); 
 ```
 One convex-hull collider for the hull (`ColliderDesc.convexHull`), mass set to `computeStats(d).mass`; centre of mass low (component-weighted). Suspension rays along each side at wheel positions, grip from stats. Fuel 0 → no drive.
 **Tests:** presets spawned on flat ground settle upright without drifting (<0.2 m, 3 s); full throttle reaches ≥80% of topSpeed and never exceeds 1.05×; more engine → faster; steer turns the right way (steer>0 decreases heading); one track false → pulls to that side; fuel 0 → stops; all values finite after 20 s of random input; extreme-but-valid long narrow and short tall hulls stay finite.
+
+_Merged (1a1063b, 7106326). Drive retuned (DRIVE_FRAC 3, LATERAL_ARM, TURN_RATE) because a straight port could not turn. leftTrack = +x side. `StaticBoxInfo` lives in sim2/world.ts; only the hull collides. Task 5 moves the running-gear layout into src/tank/running.ts._
 
 ### Task 5: Builder: hull shaping, running gear, test drive
 
