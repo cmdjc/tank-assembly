@@ -49,6 +49,8 @@ Numbers below are starting values; tuning is left to the builder.
 - Superstructure (added 2026-12-08 after the user's reference video): an optional second shapeable block on top of the lower hull, so a raised superstructure can sit behind a lower, flatter nose. Same editor and same convexity rule; it uses the hull's armor thicknesses (my call).
 - Direct 3D editing (same video): edges of hull, superstructure and turret can be grabbed on the 3D model and dragged to angle plates, with the edge highlighted. The plate's angle and effective thickness are shown while dragging (my addition). The side and top views remain.
 
+- Barrel dragging (user's second video): grab a gun barrel on the 3D model and drag along it to lengthen or shorten it; the muzzle carries a muzzle brake. Caliber stays a slider (my call).
+
 ### Running gear
 Road wheels: count 3 to 8, radius slider, style large / small bogie / interleaved (differ in mass, cost, ground pressure, speed). Sprocket front or rear (sets which end of the track a hit can disable first). Track width slider (grip versus mass). Wheels that cannot fit the hull length are rejected.
 
