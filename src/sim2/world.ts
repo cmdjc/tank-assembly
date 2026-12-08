@@ -2,7 +2,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { computeStats, maxCaliber, turretPivot, type Stats } from '../tank/design';
 import { bounds, buildSolid, type Solid } from '../tank/geometry';
 import { ammoSpec, engineSpec, fuelSpec, gunSpec } from '../tank/parts';
-import type { Armor, Design, V3 } from '../tank/types';
+import type { Armor, Design, Running, V3 } from '../tank/types';
 
 type Q4 = [number, number, number, number];
 
@@ -116,7 +116,34 @@ function centreOfMass(d: Design, hull: Solid, stats: Stats): V3 {
   return scale(sum, 1 / total);
 }
 
+// Running gear as drawn by addRunningGear in render/tankMesh.ts (a test keeps the two in step).
+const TRACK_THICKNESS = 0.05;
+const TRACK_GAP = 0.03;
+
+/** Underside of the track below each road wheel, hull-local; the +x side first. */
+function trackLayout(running: Running, min: V3, max: V3): V3[] {
+  const { wheelCount: count, wheelRadius: r, trackWidth, wheelStyle } = running;
+  const length = max[2] - min[2];
+  const midZ = (min[2] + max[2]) / 2;
+  // Distance covered by the road wheels, from the first rim to the last.
+  const span =
+    wheelStyle === 'interleaved'
+      ? Math.min(length * 0.82, 2 * r + (count - 1) * 1.6 * r)
+      : Math.max(length * 0.82, count * 2.04 * r);
+  const pitch = count > 1 ? (span - 2 * r) / (count - 1) : 0;
+  const y = min[1] - r - TRACK_THICKNESS;
+  return [1, -1].flatMap((side) =>
+    Array.from({ length: count }, (_, i): V3 => [
+      side * (max[0] + TRACK_GAP + trackWidth / 2),
+      y,
+      count > 1 ? midZ - span / 2 + r + i * pitch : midZ,
+    ]),
+  );
+}
+
 interface Ray {
+  /** This spring's share of the weight, relative to the average. */
+  load: number;
   /** +1 is the left track (+x), -1 the right. */
   side: 1 | -1;
   /** Ray origin in design (= body) coordinates. */
@@ -131,6 +158,7 @@ export class SimTank {
   mobility = { engine: true, leftTrack: true, rightTrack: true };
 
   private readonly world: RAPIER.World;
+  private readonly hullBounds: { min: V3; max: V3 };
   private input: TankInput = { throttle: 0, steer: 0 };
   private rays: Ray[] = [];
   private stats: Stats;
@@ -159,21 +187,25 @@ export class SimTank {
     this.fuel = this.stats.fuel;
     this.burn = design.internals.reduce((sum, i) => sum + (i.kind === 'engine' ? engineSpec(i).burn : 0), 0);
 
-    const { min, max } = bounds(hull);
-    const { wheelCount, wheelRadius, trackWidth } = design.running;
+    this.hullBounds = bounds(hull);
+    const { min, max } = this.hullBounds;
+    const { wheelRadius, trackWidth } = design.running;
     const length = max[2] - min[2];
 
-    // Road wheels: centres level with the hull bottom, spread evenly along it, just outside its sides.
-    const trackX = max[0] + trackWidth / 2;
-    const lift = T.SUSP_TRAVEL - T.SUSP_REST_COMPRESSION; // so the wheels touch the ground at rest
-    for (const side of [1, -1] as const) {
-      for (let i = 0; i < wheelCount; i++) {
-        this.rays.push({
-          side,
-          local: [side * trackX, min[1] + lift, min[2] + ((i + 0.5) / wheelCount) * length],
-          length: wheelRadius + T.SUSP_TRAVEL,
-        });
-      }
+    const lift = T.SUSP_TRAVEL - T.SUSP_REST_COMPRESSION; // so the tracks touch the ground at rest
+    // Stiffer springs toward the heavy end, so the tank rests level.
+    const com = centreOfMass(design, hull, this.stats);
+    const points = this.trackPoints();
+    const mean = points.reduce((sum, p) => sum + p[2], 0) / points.length;
+    const variance = points.reduce((sum, p) => sum + (p[2] - mean) ** 2, 0) / points.length;
+    const tilt = variance > 0 ? (com[2] - mean) / variance : 0;
+    for (const [x, y, z] of points) {
+      this.rays.push({
+        load: clamp(1 + tilt * (z - mean), 0.25, 1.75),
+        side: x > 0 ? 1 : -1,
+        local: [x, y + wheelRadius + TRACK_THICKNESS + lift, z],
+        length: wheelRadius + TRACK_THICKNESS + T.SUSP_TRAVEL,
+      });
     }
 
     this.body = world.createRigidBody(
@@ -189,11 +221,11 @@ export class SimTank {
     const m = this.stats.mass;
     const w = 2 * (max[0] + trackWidth);
     const h = max[1] - min[1] + wheelRadius;
-    const points = hull.faces.flatMap((f) => f.verts.flat());
-    const collider = RAPIER.ColliderDesc.convexHull(new Float32Array(points))!
+    const corners = hull.faces.flatMap((f) => f.verts.flat());
+    const collider = RAPIER.ColliderDesc.convexHull(new Float32Array(corners))!
       .setMassProperties(
         m,
-        xyz(centreOfMass(design, hull, this.stats)),
+        xyz(com),
         xyz(scale([h * h + length * length, w * w + length * length, w * w + h * h], m / 12)),
         { x: 0, y: 0, z: 0, w: 1 },
       )
@@ -207,6 +239,11 @@ export class SimTank {
     this.springK = (m * 9.81) / (n * T.SUSP_REST_COMPRESSION);
     this.springC = 2 * T.SUSP_DAMPING_RATIO * Math.sqrt(this.springK * (m / n));
     this.driveCapPerRay = (T.DRIVE_FRAC * this.stats.power * 1000) / Math.max(this.stats.topSpeed, 1) / n;
+  }
+
+  /** Where the drawn tracks meet the ground at rest (hull-local), one per road wheel. */
+  trackPoints(): V3[] {
+    return trackLayout(this.design.running, this.hullBounds.min, this.hullBounds.max);
   }
 
   setInput(i: TankInput): void {
@@ -308,7 +345,7 @@ export class SimTank {
       const pv = add(lin, cross(ang, sub(contact, com)));
 
       // Suspension.
-      const fs = Math.max(0, this.springK * compression - this.springC * dot(pv, n));
+      const fs = Math.max(0, ray.load * this.springK * compression - this.springC * dot(pv, n));
 
       // Ground-plane axes.
       const f = norm(sub(fwd, scale(n, dot(fwd, n))));
