@@ -1,0 +1,50 @@
+// Component formulas. Starting values; tune freely.
+import type { Gun } from './types';
+
+/** Keeps stats finite for any input: non-finite or negative sizes count as 0. */
+export const size = (v: number): number => (Number.isFinite(v) ? Math.min(Math.max(v, 0), 1e4) : 0);
+
+export function engineSpec(e: { cylinders: number; bore: number; stroke: number }) {
+  const cylinders = size(e.cylinders);
+  const bore = size(e.bore);
+  const stroke = size(e.stroke);
+  const litres = (cylinders * (Math.PI / 4) * bore * bore * stroke) / 1e6;
+  const power = 18 * litres; // kW
+  return {
+    litres,
+    power,
+    mass: 100 + 25 * litres,
+    length: 0.3 + (cylinders / 2) * bore * 1.4e-3,
+    radius: 0.12 + stroke * 1.5e-3,
+    burn: power * 0.002, // L/s at full throttle
+  };
+}
+
+export function fuelSpec(f: { length: number; radius: number }) {
+  const litres = Math.PI * size(f.radius) ** 2 * size(f.length) * 1000;
+  return { litres, mass: 30 + 0.8 * litres };
+}
+
+/** A rack's size follows its round count and the largest caliber carried. */
+export function ammoSpec(a: { rounds: number }, caliber: number) {
+  const rounds = size(a.rounds);
+  const c = size(caliber);
+  return {
+    length: c * 6e-3 + 0.05,
+    radius: c * 0.65e-3 * Math.sqrt(rounds) * 1.15,
+    mass: rounds * (c / 75) ** 3 * 12,
+  };
+}
+
+export function gunSpec(g: Gun) {
+  const caliber = size(g.caliber);
+  const length = size(g.length);
+  return {
+    penetration: caliber * (0.6 + length / 50), // mm
+    damage: caliber,
+    reload: 1 + 2 * (caliber / 75) ** 2, // s
+    shellSpeed: 40 + length, // m/s
+    mass: 0.0035 * caliber * caliber * length,
+    barrel: (caliber * length) / 1000, // m
+  };
+}
