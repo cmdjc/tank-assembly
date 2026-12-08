@@ -16,7 +16,7 @@
 
 Stage 1: shape and drive
 - [x] Task 1: Design model and convex geometry
-- [ ] Task 2: Derived stats, validation, fit, presets
+- [x] Task 2: Derived stats, validation, fit, presets
 - [ ] Task 3: Tank meshes
 - [ ] Task 4: Sim: body and driving
 - [ ] Task 5: Builder: hull shaping, running gear, test drive
@@ -129,6 +129,8 @@ Rules: armor mass = Σ face.area × thickness/1000 × 7850 over hull and turret 
 
 **Tests:** each preset `validate` → [] and within its cost cap; thicker front armor raises mass and cost and `armor.front`; sloping the front plate raises `armor.front` at equal thickness; bigger bore raises power, burn and engine size; one test per validation error built by mutating a preset (including hull shrunk around internals); `computeStats` on a design with an unbuildable shape returns finite numbers.
 
+_Merged (089e703). Turret-mounted internal boxes are turret-local. Task 6 storage must reject duplicate internal ids and unknown wheelStyle/sprocket._
+
 ### Task 3: Tank meshes
 
 **Files:** Create `src/render/tankMesh.ts`; Test `tests/tankMesh.test.ts`.
@@ -233,6 +235,8 @@ After penetration the segment continues through the solid; internals whose AABB 
 **Produces:** `EnemyController(tank, () => target, { reaction?, inaccuracy?, preferredRange?, rng? }).update(dt)`; `LEVELS: LevelDef[]` (same shape as old, `design: Design`, plus `budget: number` = 5000, 8000, 12000); `completeLevel`, `isLevelAvailable`.
 AI aims at the target's hull centre height plus error; a casemate-only AI turns its hull until the gun bears; with both guns fires each when on target. Enemy designs are in `levels.ts`, all valid.
 **Tests:** AI cases above; every enemy design validates; headless fights with fixed seeds: scout or casemate preset wins level 1; a recommended design ≤ budget wins levels 2 and 3 (define them in the test); the scout preset does not reliably win level 3.
+
+Tuning carried over from Task 2: preset range is 8 to 9 km (raise engine burn so range is roughly 1.5 to 2.5 km), and turret turn rate is pinned at 1.8 for light turrets (rescale so light and medium differ).
 
 ### Task 10: App flow swap, fight HUD, delete old game
 
