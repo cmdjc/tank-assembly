@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { getPart } from '../parts/catalog';
 import type { PartKind, PlacedPart, TankDesign } from '../parts/types';
 
+export { disposeObject } from './tankMesh';
+
 const CELL_M = 0.5;
 
 const KIND_COLOR: Record<PartKind, number> = {
@@ -125,15 +127,4 @@ export function buildTankMesh(d: TankDesign): {
     }
   }
   return { root, parts, turret };
-}
-
-export function disposeObject(o: THREE.Object3D): void {
-  o.traverse((n) => {
-    if (n instanceof THREE.Mesh) {
-      n.geometry.dispose();
-      const m = n.material as THREE.Material | THREE.Material[];
-      if (Array.isArray(m)) m.forEach((x) => x.dispose());
-      else m.dispose();
-    }
-  });
 }
