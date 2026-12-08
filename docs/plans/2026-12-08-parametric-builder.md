@@ -15,7 +15,7 @@
 ## Task checklist
 
 Stage 1: shape and drive
-- [ ] Task 1: Design model and convex geometry
+- [x] Task 1: Design model and convex geometry
 - [ ] Task 2: Derived stats, validation, fit, presets
 - [ ] Task 3: Tank meshes
 - [ ] Task 4: Sim: body and driving
@@ -86,8 +86,10 @@ export function bounds(s: Solid): { min: V3; max: V3 }
 ```
 Algorithm for the hull (≤16 vertices): for every vertex triple, take its plane; keep it if all vertices are on one side; merge coplanar triples; order each face's vertices by angle around the face centroid. A point is a hull vertex if it appears as a corner on some face (not merely on an edge or inside a face is fine only if it is a corner).
 
+_Merged (0a1ee78). `raySolid` returns null for segments starting inside; faces can be split into several per class, so iterate all faces._
+
 **Tests (box = 4 points z=±2, y=0|1, w=1):**
-- box → 6 faces, volume 16, one each of front/rear/top/bottom, two side.
+- box → 6 faces, volume 8, one each of front/rear/top/bottom, two side.
 - sloped nose (add point z=3,y=0.4,w=0.8) builds; its upper nose face is `front`.
 - a point inside the box → null; duplicate point → null; NaN → null; 3 points → null.
 - `contains` true at centre, false outside; `raySolid` from (0,0.5,10) to (0,0.5,-10) hits `front` at z=2; miss → null.
