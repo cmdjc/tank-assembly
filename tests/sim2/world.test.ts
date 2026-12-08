@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { buildDesignMesh } from '../../src/render/tankMesh';
 import { createWorld, SimTank, SimWorld } from '../../src/sim2/world';
 import { computeStats, validate } from '../../src/tank/design';
 import { casematePreset, leePreset, scoutPreset } from '../../src/tank/presets';
@@ -67,9 +68,6 @@ describe('sim2 SimWorld', () => {
     expect(Math.hypot(p[0], p[2])).toBeLessThan(0.2);
     expect(Math.hypot(p[0] - p0[0], p[2] - p0[2])).toBeLessThan(0.05);
     expect(Math.abs(t.speed())).toBeLessThan(0.05);
-    // Wheel centres sit at the hull bottom, so the origin rests about one wheel radius up.
-    expect(p[1]).toBeGreaterThan(t.design.running.wheelRadius - 0.1);
-    expect(p[1]).toBeLessThan(t.design.running.wheelRadius + 0.1);
   });
 
   it.each(PRESETS)('%s reaches 80%% of top speed and never exceeds 105%%', async (name, make) => {
@@ -83,6 +81,40 @@ describe('sim2 SimWorld', () => {
     expect(max).toBeLessThanOrEqual(top * 1.05);
     expect(Math.abs(t.pose().pos[0])).toBeLessThan(1.5);
   });
+
+  const interleaved = (): Design => {
+    const d = leePreset();
+    d.running.wheelStyle = 'interleaved';
+    d.running.wheelCount = 8;
+    return d;
+  };
+  const raised = (): Design => {
+    const d = scoutPreset();
+    for (const q of d.hull.shape) q.y += 0.5;
+    for (const i of d.internals) i.pos[1] += 0.5;
+    return d;
+  };
+
+  it.each([...PRESETS, ['interleaved', interleaved], ['raised hull', raised], ['box', () => boxDesign(2, 1)]] as const)(
+    '%s rests with the drawn track bottom on the ground',
+    async (_name, make) => {
+      const d = make();
+      expect(validate(d)).toEqual([]);
+      // Spawned with the design origin where the tracks just touch.
+      const bottom = Math.min(...d.hull.shape.map((q) => q.y)) - d.running.wheelRadius - 0.05;
+      const { t } = await settled(d, [0, -bottom, 0]);
+      const drawn = buildDesignMesh(d).wheels.filter((m) => m.name === 'roadWheel');
+      const points = t.trackPoints();
+      expect(points).toHaveLength(drawn.length);
+      points.forEach((q, i) => {
+        // Interleaved wheels are drawn in two layers about the track centre.
+        if (d.running.wheelStyle !== 'interleaved') expect(q[0]).toBeCloseTo(drawn[i].position.x, 6);
+        expect(q[1]).toBeCloseTo(drawn[i].position.y - d.running.wheelRadius - 0.05, 6);
+        expect(q[2]).toBeCloseTo(drawn[i].position.z, 6);
+        expect(Math.abs(t.toWorld(q)[1])).toBeLessThan(0.1);
+      });
+    },
+  );
 
   it('reverses', async () => {
     const { w, t } = await settled();
