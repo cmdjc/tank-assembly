@@ -20,6 +20,7 @@ Stage 1: shape and drive
 - [x] Task 3: Tank meshes
 - [x] Task 4: Sim: body and driving
 - [ ] Task 5: Builder: hull shaping, running gear, test drive
+- [ ] Task 5b: Superstructure and 3D edge dragging
 
 Stage 2: internals and guns
 - [ ] Task 6: Builder: internals, turret, guns, save slots
@@ -31,7 +32,7 @@ Stage 3: combat game
 - [ ] Task 10: App flow swap, fight HUD, delete old game
 - [ ] Task 11: End-to-end tests and README
 
-Order: 1 → 2 → (3, 4) → 5 → (6, 7, 8) → 9 → 10 → 11.
+Order: 1 → 2 → (3, 4) → 5 → 5b → (6, 7, 8) → 9 → 10 → 11.
 
 ## Global Constraints
 
@@ -180,6 +181,26 @@ export function mountBuilder(root: HTMLElement, opts: { initial: Design; store?:
 Layout: 3D preview (orbit, zoom) centre; right panel with tabs (Hull, Running gear; Task 6 adds more), stats and error list; bottom: SVG side view and top view of the active shape. Side view drags (z,y); top view drags (z,w). Double-click an edge adds a point, right-click removes. Armor sliders on Hull tab. Every control has `data-testid` (`tab-hull`, `slider-armor-front`, `pt-side-0`, `pt-top-0`, `preset-scout`, `test-drive`, `fight`). `devTank.ts` runs builder ⇄ free-drive (W/A/S/D, Esc back).
 **Tests:** movePoint into the interior returns false and keeps shape; NaN rejected; clamping; drag = one undo step; add/remove respects 4..8; undo/redo round-trip.
 **Verify:** run `npm run dev`, open `/?dev=tank`, screenshot with a Playwright script, drag a point, test drive.
+
+### Task 5b: Superstructure and 3D edge dragging
+
+**Files:** Modify `src/tank/{types,geometry,design,presets}.ts`, `src/render/tankMesh.ts`, `src/sim2/world.ts`, `src/ui2/{builderModel,builder,shapeEditor}.ts`; create `src/ui2/edgeDrag.ts`; extend their tests.
+**Consumes:** Tasks 1-5.
+**Produces:**
+```ts
+// types: Design.hull gains `upper: Shape | null` (hull coordinates, hull armor)
+export function hullSolids(d: Design): Solid[]                 // lower first, then upper; skips unbuildable
+export function raySolids(s: Solid[], a: V3, b: V3): { t; face; point; index } | null  // first entry into the union
+export function topOfSolids(s: Solid[], z: number): { y; halfWidth } | null           // highest deck at z
+// builderModel: movePoint/addPoint/removePoint target becomes 'hull'|'upper'|'turret'; setUpper(on: boolean)
+// edgeDrag.ts (pure part)
+export function edgesOf(shape: Shape): { points: number[] /*1 or 2 indices*/; kind: 'cross'|'side' }[]
+```
+Fit rules use the union: internal box corners and edge midpoints inside some solid; turret ring deck and casemate front use the union. The upper block must reach down to the lower hull (validate error otherwise). Mesh draws both blocks; armor mass counts both but not the upper's bottom faces; sim collides both. All penetration/raycast consumers (Tasks 7, 8) use `raySolids`.
+3D editing: hovering the preview highlights the nearest editable edge (yellow). Dragging a cross edge (spans -w..+w at one profile point) moves that point along z; Shift moves it in y. Dragging a side edge or its endpoint sideways changes w. Orbit still works when dragging empty space. One drag = one undo step; an invalid position keeps the last valid one. While dragging show the adjoining plate's angle from vertical and effective thickness (`armor / cos`).
+At least one preset (Lee or a new one) uses an upper block with a flat lower nose.
+**Tests:** union ray hits the lower nose below the step and the upper front above it; ring on the upper deck; internal spanning both blocks is valid, poking out at the step is not; detached upper rejected; edgesOf on a box; superstructure toggle and undo.
+**Verify:** real browser: drag a front edge back and screenshot before and after.
 
 ### Task 6: Builder: internals, turret, guns, save slots
 
