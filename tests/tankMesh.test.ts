@@ -1,0 +1,182 @@
+import * as THREE from 'three';
+import { describe, expect, it } from 'vitest';
+import { buildDesignMesh, disposeObject, type TankVisual } from '../src/render/tankMesh';
+import { internalBox, turretPivot } from '../src/tank/design';
+import { bounds, buildSolid, contains, raySolid } from '../src/tank/geometry';
+import { gunSpec } from '../src/tank/parts';
+import { casematePreset, leePreset, scoutPreset } from '../src/tank/presets';
+import type { Design, Shape } from '../src/tank/types';
+
+const PRESETS = [scoutPreset, casematePreset, leePreset];
+
+function mesh(o: THREE.Object3D, name: string): THREE.Mesh {
+  const m = o.getObjectByName(name);
+  if (!(m instanceof THREE.Mesh)) throw new Error(`no mesh ${name}`);
+  return m;
+}
+
+function expectVertsInSolid(m: THREE.Mesh, shape: Shape): void {
+  const solid = buildSolid(shape)!;
+  const pos = m.geometry.getAttribute('position');
+  const triangles = solid.faces.reduce((n, f) => n + f.verts.length - 2, 0);
+  expect(pos.count).toBe(triangles * 3); // every face of every class is drawn
+  for (let i = 0; i < pos.count; i++) {
+    expect(contains(solid, [pos.getX(i), pos.getY(i), pos.getZ(i)], 1e-4)).toBe(true);
+  }
+}
+
+function box(o: THREE.Object3D): THREE.Box3 {
+  o.updateWorldMatrix(true, true);
+  return new THREE.Box3().setFromObject(o, true);
+}
+
+/** Box of a mesh in its parent's frame. */
+function localBox(m: THREE.Mesh): THREE.Box3 {
+  m.geometry.computeBoundingBox();
+  return m.geometry.boundingBox!.clone().translate(m.position);
+}
+
+describe('buildDesignMesh', () => {
+  it('draws hull and turret as exactly the solids that are hit', () => {
+    for (const preset of PRESETS) {
+      const d = preset();
+      const v = buildDesignMesh(d);
+      expectVertsInSolid(mesh(v.root, 'hull'), d.hull.shape);
+      if (d.turret) expectVertsInSolid(mesh(v.turret!, 'turretHull'), d.turret.shape);
+    }
+  });
+
+  it('shades face classes differently', () => {
+    const c = mesh(buildDesignMesh(scoutPreset()).root, 'hull').geometry.getAttribute('color');
+    const shades = new Set<string>();
+    for (let i = 0; i < c.count; i++) shades.add(`${c.getX(i)},${c.getY(i)},${c.getZ(i)}`);
+    expect(shades.size).toBe(5);
+  });
+
+  it('puts the turret at its pivot and each gun group on the front plate', () => {
+    const d = leePreset();
+    const v = buildDesignMesh(d);
+    expect(v.turret!.position.toArray()).toEqual(turretPivot(d));
+    const check = (g: THREE.Group, shape: Shape, y: number): void => {
+      const hit = raySolid(buildSolid(shape)!, [0, y, 100], [0, y, -100])!;
+      expect(g.position.x).toBe(0);
+      expect(g.position.y).toBeCloseTo(y);
+      expect(g.position.z).toBeCloseTo(hit.point[2]);
+    };
+    check(v.turretGun!, d.turret!.shape, d.turret!.gunY);
+    check(v.casemateGun!, d.hull.shape, d.casemate!.y);
+    expect(v.turretGun!.parent).toBe(v.turret);
+    expect(v.casemateGun!.parent).toBe(v.root);
+  });
+
+  it('draws barrels of the gun spec length, forward from the gun group', () => {
+    const d = leePreset();
+    const v = buildDesignMesh(d);
+    const guns = [
+      [v.turretGun!, d.turret!.gun],
+      [v.casemateGun!, d.casemate!.gun],
+    ] as const;
+    for (const [group, gun] of guns) {
+      const b = localBox(mesh(group, 'barrel'));
+      expect(b.min.z).toBeCloseTo(0, 5);
+      expect(b.max.z).toBeCloseTo(gunSpec(gun).barrel, 5);
+    }
+  });
+
+  it('has no turret or turret gun for the casemate tank, no casemate gun for the scout', () => {
+    const c = buildDesignMesh(casematePreset());
+    expect(c.turret).toBeNull();
+    expect(c.turretGun).toBeNull();
+    expect(buildDesignMesh(scoutPreset()).casemateGun).toBeNull();
+  });
+
+  it('has 2 x wheelCount road wheels plus a sprocket and idler per side', () => {
+    for (const preset of PRESETS) {
+      const d = preset();
+      const v = buildDesignMesh(d);
+      expect(v.wheels).toHaveLength(2 * d.running.wheelCount + 4);
+      expect(v.wheels.filter((w) => w.name === 'roadWheel')).toHaveLength(2 * d.running.wheelCount);
+      expect(v.wheels.filter((w) => w.name === 'sprocket')).toHaveLength(2);
+      expect(v.wheels.filter((w) => w.name === 'idler')).toHaveLength(2);
+    }
+  });
+
+  it('keeps wheels and tracks outside the hull sides, reaching below the belly', () => {
+    for (const style of ['large', 'bogie', 'interleaved'] as const) {
+      for (const preset of PRESETS) {
+        const d = preset();
+        d.running.wheelStyle = style;
+        const v = buildDesignMesh(d);
+        const hull = bounds(buildSolid(d.hull.shape)!);
+        const bands: THREE.Object3D[] = [];
+        v.root.traverse((o) => void (o.name === 'track' && bands.push(o)));
+        expect(bands).toHaveLength(2);
+        for (const o of [...v.wheels, ...bands]) {
+          const b = box(o);
+          expect(Math.max(b.min.x, -b.max.x)).toBeGreaterThanOrEqual(hull.max[0] - 1e-6);
+        }
+        for (const band of bands) expect(box(band).min.y).toBeLessThan(hull.min[1] - d.running.wheelRadius);
+      }
+    }
+  });
+
+  it('puts the sprocket, larger than the idler, at the chosen end', () => {
+    for (const end of ['front', 'rear'] as const) {
+      const d = scoutPreset();
+      d.running.sprocket = end;
+      const v = buildDesignMesh(d);
+      const sprocket = v.wheels.find((w) => w.name === 'sprocket')!;
+      const idler = v.wheels.find((w) => w.name === 'idler')!;
+      expect(Math.sign(sprocket.position.z - idler.position.z)).toBe(end === 'front' ? 1 : -1);
+      expect(sprocket.userData.radius).toBeGreaterThan(idler.userData.radius);
+      expect(sprocket.children.length).toBeGreaterThanOrEqual(8); // teeth
+    }
+  });
+
+  it('adds internals only in x-ray, matching their boxes, with see-through armor', () => {
+    const d = scoutPreset();
+    d.internals.push({ id: 'rack', kind: 'ammo', pos: [0, 0.2, -0.3], axis: 'x', mount: 'turret', rounds: 4 });
+    const closed = buildDesignMesh(d);
+    expect(closed.internals.size).toBe(0);
+    expect((mesh(closed.root, 'hull').material as THREE.Material).transparent).toBe(false);
+
+    const v: TankVisual = buildDesignMesh(d, { xray: true });
+    expect([...v.internals.keys()].sort()).toEqual(d.internals.map((i) => i.id).sort());
+    for (const name of ['hull', 'turretHull']) {
+      expect((mesh(v.root, name).material as THREE.Material).transparent).toBe(true);
+    }
+    for (const i of d.internals) {
+      const m = v.internals.get(i.id)!;
+      expect(m.parent).toBe(i.mount === 'turret' ? v.turret : v.root);
+      const b = localBox(m);
+      const want = internalBox(i, d);
+      b.min.toArray().forEach((n, a) => expect(n).toBeCloseTo(want.min[a], 5));
+      b.max.toArray().forEach((n, a) => expect(n).toBeCloseTo(want.max[a], 5));
+    }
+  });
+
+  it('builds invalid designs with finite geometry instead of throwing', () => {
+    const broken: Design = leePreset();
+    broken.hull.shape = broken.hull.shape.slice(0, 3);
+    broken.turret!.shape = [];
+    broken.running.wheelCount = Number.NaN;
+    broken.running.wheelRadius = Number.NaN;
+    broken.casemate!.y = 50;
+    const v = buildDesignMesh(broken, { xray: true });
+    v.root.updateWorldMatrix(true, true);
+    v.root.traverse((o) => {
+      expect(o.matrixWorld.elements.every(Number.isFinite)).toBe(true);
+      if (o instanceof THREE.Mesh) {
+        expect(Array.from(o.geometry.getAttribute('position')?.array ?? []).every(Number.isFinite)).toBe(true);
+      }
+    });
+  });
+
+  it('can be disposed', () => {
+    const v = buildDesignMesh(leePreset(), { xray: true });
+    let disposed = 0;
+    mesh(v.root, 'hull').geometry.addEventListener('dispose', () => disposed++);
+    disposeObject(v.root);
+    expect(disposed).toBe(1);
+  });
+});
