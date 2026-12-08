@@ -54,6 +54,8 @@ Numbers below are starting values; tuning is left to the builder.
 ### Running gear
 Road wheels: count 3 to 8, radius slider, style large / small bogie / interleaved (differ in mass, cost, ground pressure, speed). Sprocket front or rear (sets which end of the track a hit can disable first). Track width slider (grip versus mass). Wheels that cannot fit the hull length are rejected.
 
+Track ends (user's third video): grab the front or rear end wheel on the 3D model (highlighted orange) and drag it forward/back and up/down; the track follows. Road wheels stay put. A longer track adds mass and cost and is a bigger target (my call).
+
 ### Internals
 All are cylinders lying along the tank's length or across it (rotate toggle), dragged in an x-ray view, never overlapping each other or poking out of the hull.
 - Engine (exactly one): cylinder count 2 to 12, bore, stroke. Displacement sets power, size, mass, cost, fuel burn.
