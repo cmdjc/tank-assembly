@@ -17,7 +17,7 @@
 Stage 1: shape and drive
 - [x] Task 1: Design model and convex geometry
 - [x] Task 2: Derived stats, validation, fit, presets
-- [ ] Task 3: Tank meshes
+- [x] Task 3: Tank meshes
 - [ ] Task 4: Sim: body and driving
 - [ ] Task 5: Builder: hull shaping, running gear, test drive
 
@@ -142,6 +142,8 @@ export interface TankVisual { root: THREE.Group; turret: THREE.Group | null /* o
 ```
 Hull and turret meshes come from `buildSolid` faces, flat shaded, one colour per FaceClass shade. Wheels per `Running` (count, radius, style, sprocket larger and toothed-looking) with track bands both sides. Internals are cylinders, only added when `xray`, with hull/turret materials transparent. Reuse `disposeObject` from `render/partMeshes.ts` (move it here; Task 10 deletes the old file).
 **Tests:** hull mesh vertices all satisfy `contains(solid, v, 1e-4)`; wheels.length = 2*wheelCount (+4 sprocket/idler allowed, state which); turret null for casemate preset; internals map has every id when xray and is empty otherwise; barrel length equals gunSpec.barrel.
+
+_Merged (923dbce). `wheels` = 2n road wheels then sprocket and idler per side. Gun group origin is on the front plate at gunY / casemate.y (Task 7 muzzle must match). Track centres x = ±(hull max half width + 0.03 + trackWidth/2), axles at hull min y (Task 8 track boxes must match). Task 6 should fade running gear in x-ray; barrels can clip custom shapes (unchecked)._
 
 ### Task 4: Sim: body and driving
 
