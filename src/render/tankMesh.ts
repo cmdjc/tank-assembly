@@ -250,7 +250,17 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
   const solids = hullSolids(d);
   root.add(named(solidMesh(hull, xray), 'hull'));
   if (upper) root.add(named(solidMesh({ ...upper, faces: upper.faces.filter((f) => f.cls !== 'bottom') }, xray), 'upper'));
+  const gearStart = root.children.length;
   const wheels = addRunningGear(root, d.running, boundsOf(solids));
+  if (xray) {
+    // Fade the running gear too, so internals can be seen from the side.
+    for (const part of root.children.slice(gearStart)) {
+      part.traverse((o) => {
+        if (!(o instanceof THREE.Mesh)) return;
+        Object.assign(o.material as THREE.Material, { transparent: true, opacity: 0.18, depthWrite: false });
+      });
+    }
+  }
 
   let turret: THREE.Group | null = null;
   let turretGun: THREE.Group | null = null;

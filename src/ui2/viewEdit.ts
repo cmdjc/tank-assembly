@@ -2,8 +2,9 @@
 // track end wheel. All design changes go through BuilderModel.
 import * as THREE from 'three';
 import type { TankVisual } from '../render/tankMesh';
+import { internalBox } from '../tank/design';
 import { boundsOf, hullSolids } from '../tank/geometry';
-import { gunSpec } from '../tank/parts';
+import { ammoSpec, engineSpec, fuelSpec, gunSpec } from '../tank/parts';
 import { runningLayout, trackLength } from '../tank/running';
 import { LIMITS, type Design, type Gun, type V3 } from '../tank/types';
 import { shapeOf, type BuilderModel, type ShapeTarget } from './builderModel';
@@ -14,7 +15,8 @@ type Slot = 'turret' | 'casemate';
 type Hover =
   | { kind: 'edge'; body: ShapeTarget; edge: Edge; side: 1 | -1; vertex: number | null }
   | { kind: 'barrel'; slot: Slot }
-  | { kind: 'end'; which: 'front' | 'rear' };
+  | { kind: 'end'; which: 'front' | 'rear' }
+  | { kind: 'internal'; id: string };
 
 interface DragState {
   hover: Hover;
@@ -25,6 +27,8 @@ interface DragState {
   d0: [number, number];
   widths0: number[];
   barrel0: number;
+  /** Start position of a dragged internal. */
+  p0: V3;
 }
 
 const EDGE_PX = 9;
@@ -64,6 +68,11 @@ export function createViewEdit(opts: {
   onChange(): void;
   /** Redraw the 3D view. */
   redraw(): void;
+  /** X-ray on: internals can be picked, and the armor does not hide edges. */
+  xray(): boolean;
+  /** Id of the internal selected in the panel. */
+  selected(): string | null;
+  onSelect(id: string): void;
 }): ViewEdit {
   const { canvas, camera, scene, model } = opts;
   const raycaster = new THREE.Raycaster();
@@ -104,7 +113,7 @@ export function createViewEdit(opts: {
   // ---- picking ----
   const occluders = (): THREE.Object3D[] => {
     const v = opts.visual();
-    if (!v) return [];
+    if (!v || opts.xray()) return [];
     return ['hull', 'upper', 'turretHull'].flatMap((n) => {
       const o = v.root.getObjectByName(n);
       return o ? [o] : [];
@@ -132,6 +141,10 @@ export function createViewEdit(opts: {
           owners.set(o, { kind: 'barrel', slot });
         }
       }
+    }
+    for (const [id, mesh] of v.internals) {
+      targets.push(mesh);
+      owners.set(mesh, { kind: 'internal', id });
     }
     const layout = layoutOf(model.design);
     for (const w of v.wheels) {
@@ -230,6 +243,8 @@ export function createViewEdit(opts: {
             overlay.add(s);
           }
         }
+      } else if (h.kind === 'internal') {
+        highlightInternal(h.id, YELLOW, 0.55);
       } else if (h.kind === 'barrel') {
         const g = gunOf(d, h.slot);
         const group = gunGroup(h.slot);
@@ -259,7 +274,29 @@ export function createViewEdit(opts: {
         }
       }
     }
+    if (opts.xray()) {
+      const errors = model.errors();
+      for (const i of d.internals) {
+        if (errors.some((e) => e.includes(`"${i.id}"`))) highlightInternal(i.id, 0xff3b2a, 0.45);
+      }
+      const sel = opts.selected();
+      if (sel && !(h?.kind === 'internal' && h.id === sel)) highlightInternal(sel, 0xffffff, 0.18);
+    }
     opts.redraw();
+  }
+
+  /** A translucent box around an internal, in the design frame. */
+  function highlightInternal(id: string, color: number, opacity: number): void {
+    const d = model.design;
+    const part = d.internals.find((i) => i.id === id);
+    if (!part) return;
+    const b = internalBox(part, d);
+    if (![...b.min, ...b.max].every(Number.isFinite)) return;
+    const size = new THREE.Vector3(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]).addScalar(0.06);
+    const m = new THREE.Mesh(new THREE.BoxGeometry(size.x, size.y, size.z), glow(color, opacity));
+    m.position.copy(world(design(part.mount === 'turret' ? 'turret' : 'hull', [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2])));
+    m.renderOrder = 19;
+    overlay.add(m);
   }
 
   function layoutOf(d: Design) {
@@ -292,6 +329,19 @@ export function createViewEdit(opts: {
         return `Width ${(2 * w).toFixed(2)} m`;
       }
       return parts.map((p, i) => `${p} → ${eff[i]}`).join(' · ') || 'Nearly flat: counts as top armor';
+    }
+    if (h.kind === 'internal') {
+      const i = d.internals.find((x) => x.id === h.id);
+      if (!i) return '';
+      const what =
+        i.kind === 'engine'
+          ? `${engineSpec(i).power.toFixed(0)} kW, ${engineSpec(i).litres.toFixed(1)} L`
+          : i.kind === 'fuel'
+            ? `${fuelSpec(i).litres.toFixed(0)} L`
+            : `${i.rounds} rounds, ${ammoSpec(i, 75).mass.toFixed(0)} kg at 75 mm`;
+      const problem = model.errors().find((e) => e.includes(`"${i.id}"`));
+      const pos = `x ${i.pos[0].toFixed(2)} y ${i.pos[1].toFixed(2)} z ${i.pos[2].toFixed(2)} m`;
+      return `${i.kind} "${i.id}" · ${what} · ${pos}${problem ? ` · ${problem}` : ''}${drag ? '' : ' · drag to move, Shift: raise or lower'}`;
     }
     if (h.kind === 'barrel') {
       const g = gunOf(d, h.slot);
@@ -331,7 +381,16 @@ export function createViewEdit(opts: {
   function begin(h: Hover, e: PointerEvent): DragState | null {
     const d = model.design;
     const ray = designRay(e);
-    const base = { hover: h, hit0: new THREE.Vector3(), s0: 0, d0: [0, 0] as [number, number], widths0: [] as number[], barrel0: 0 };
+    const base = { hover: h, hit0: new THREE.Vector3(), s0: 0, d0: [0, 0] as [number, number], widths0: [] as number[], barrel0: 0, p0: [0, 0, 0] as V3 };
+    if (h.kind === 'internal') {
+      const part = d.internals.find((i) => i.id === h.id);
+      if (!part) return null;
+      const off = offsetOf(part.mount === 'turret' ? 'turret' : 'hull');
+      const hit = planeHit(ray, new THREE.Plane(new THREE.Vector3(0, 1, 0), -(part.pos[1] + off[1])));
+      const y0 = lineParam(ray, new THREE.Vector3(part.pos[0] + off[0], 0, part.pos[2] + off[2]), new THREE.Vector3(0, 1, 0));
+      if (!hit) return null;
+      return { ...base, hit0: hit, p0: part.pos, d0: [part.pos[0] - (hit.x - off[0]), part.pos[2] - (hit.z - off[2])], s0: y0 ?? part.pos[1] + off[1] };
+    }
     if (h.kind === 'edge') {
       const shape = shapeOf(d, h.body)!;
       const off = offsetOf(h.body);
@@ -385,7 +444,19 @@ export function createViewEdit(opts: {
     const h = drag.hover;
     const d = model.design;
     const ray = designRay(e);
-    if (h.kind === 'edge') {
+    if (h.kind === 'internal') {
+      const part = d.internals.find((i) => i.id === h.id);
+      if (!part) return;
+      const off = offsetOf(part.mount === 'turret' ? 'turret' : 'hull');
+      const snap5 = (v: number): number => Math.round(v * 20) / 20;
+      if (e.shiftKey) {
+        const yNow = lineParam(ray, new THREE.Vector3(part.pos[0] + off[0], 0, part.pos[2] + off[2]), new THREE.Vector3(0, 1, 0));
+        if (yNow !== null) model.moveInternal(part.id, [part.pos[0], snap5(drag.p0[1] + (yNow - drag.s0)), part.pos[2]]);
+      } else {
+        const hit = planeHit(ray, new THREE.Plane(new THREE.Vector3(0, 1, 0), -(part.pos[1] + off[1])));
+        if (hit) model.moveInternal(part.id, [snap5(hit.x - off[0] + drag.d0[0]), part.pos[1], snap5(hit.z - off[2] + drag.d0[1])]);
+      }
+    } else if (h.kind === 'edge') {
       const shape = shapeOf(d, h.body);
       if (!shape) return;
       const off = offsetOf(h.body);
@@ -451,6 +522,7 @@ export function createViewEdit(opts: {
       if (!h) return false;
       const state = begin(h, e);
       if (!state) return false;
+      if (h.kind === 'internal') opts.onSelect(h.id);
       drag = state;
       hover = h;
       model.beginDrag();

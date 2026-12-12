@@ -23,7 +23,7 @@ Stage 1: shape and drive
 - [x] Task 5b: Superstructure and 3D edge dragging
 
 Stage 2: internals and guns
-- [ ] Task 6: Builder: internals, turret, guns, save slots
+- [x] Task 6: Builder: internals, turret, guns, save slots
 - [x] Task 7: Aiming, elevation and shells
 
 Stage 3: combat game
@@ -221,6 +221,8 @@ setTurret(on: boolean): void; setCasemate(on: boolean): void // adding supplies 
 ```
 Tabs Turret (toggle, shape editor with target 'turret', ring position/radius, armor, gun sliders, gun height), Hull gun (toggle, gun sliders, height), Internals (x-ray on; add/remove/rotate, per-kind sliders, drag in side and top SVG views; invalid ones drawn red). Preset buttons and 5 save/load slots.
 **Tests:** round-trip; corrupt JSON, wrong version, missing fields, out-of-range or non-finite numbers → null; throwing storage does not crash; addInternal lands in a valid spot and returns null in a full hull; turret removal drops turret internals.
+
+_Done. `storage.ts` also exports `parseDesign`, `listDesigns`, `SLOT_COUNT`; `saveDesign` returns a boolean and never throws. `design.ts` exports `internalFits` and `ringFits`. Model: `addInternal`, `moveInternal` (clamped to ±6 m, fit not enforced so misplaced parts show red), `rotateInternal`, `removeInternal`, `setTurret`, `setCasemate`. Builder tabs `turret`, `casemate` (Hull gun) and `internals` (x-ray, add/select/remove, sliders, drag in side/top SVG via `internalsView.ts` and in 3D via `viewEdit.ts`, Shift = raise/lower, Delete removes). Slots: `slot-0..4`, `save-slot`, `load-slot`. X-ray now fades wheels and tracks. Driven in a real browser; see the Task 6 report for the screenshots._
 
 ### Task 7: Aiming, elevation and shells
 

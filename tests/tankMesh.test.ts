@@ -157,6 +157,26 @@ describe('buildDesignMesh', () => {
     }
   });
 
+  it('fades the wheels and tracks in x-ray so the internals show from the side', () => {
+    const gear = (v: TankVisual): THREE.Mesh[] => {
+      const out: THREE.Mesh[] = [];
+      v.root.traverse((o) => {
+        if (o instanceof THREE.Mesh && (v.wheels.includes(o) || ['track', 'axle', 'bogie'].includes(o.parent?.name ?? o.name) || ['axle', 'bogie'].includes(o.name))) out.push(o);
+      });
+      v.root.getObjectsByProperty('name', 'track').forEach((t) => t.traverse((o) => o instanceof THREE.Mesh && out.push(o)));
+      v.wheels.forEach((w) => w.traverse((o) => o instanceof THREE.Mesh && out.push(o)));
+      return out;
+    };
+    const solid = gear(buildDesignMesh(leePreset()));
+    expect(solid.length).toBeGreaterThan(10);
+    for (const m of solid) expect((m.material as THREE.Material).transparent).toBe(false);
+    for (const m of gear(buildDesignMesh(leePreset(), { xray: true }))) {
+      const material = m.material as THREE.Material;
+      expect(material.transparent).toBe(true);
+      expect(material.opacity).toBeLessThan(0.5);
+    }
+  });
+
   it('builds invalid designs with finite geometry instead of throwing', () => {
     const broken: Design = leePreset();
     broken.hull.shape = broken.hull.shape.slice(0, 3);
