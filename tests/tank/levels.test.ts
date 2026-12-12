@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { computeStats, validate } from '../../src/tank/design';
-import { completeLevel, isLevelAvailable, LEVELS } from '../../src/tank/levels';
+import { canEnter, completeLevel, isLevelAvailable, LEVELS } from '../../src/tank/levels';
+import { leePreset, scoutPreset } from '../../src/tank/presets';
 
 describe('levels', () => {
   it('has three levels with budgets 5000, 8000, 12000 and the old terrain kinds', () => {
@@ -38,5 +39,24 @@ describe('levels', () => {
     expect(isLevelAvailable({ levelsCompleted: 2 }, 3)).toBe(true);
     expect(isLevelAvailable({ levelsCompleted: 3 }, 4)).toBe(false);
     expect(isLevelAvailable({ levelsCompleted: 3 }, 1.5)).toBe(false);
+  });
+});
+
+describe('canEnter', () => {
+  it('allows an affordable, valid design on an unlocked level', () => {
+    expect(canEnter(LEVELS[0], scoutPreset(), { levelsCompleted: 0 })).toBeNull();
+  });
+  it('names the lock', () => {
+    expect(canEnter(LEVELS[1], scoutPreset(), { levelsCompleted: 0 })).toMatch(/level 1/i);
+  });
+  it('names the budget when exceeded', () => {
+    const msg = canEnter(LEVELS[0], leePreset(), { levelsCompleted: 0 });
+    expect(msg).toMatch(/over budget/i);
+    expect(msg).toContain('5000');
+  });
+  it('names the first design error', () => {
+    const d = scoutPreset();
+    d.internals = [];
+    expect(canEnter(LEVELS[0], d, { levelsCompleted: 0 })).toBeTruthy();
   });
 });

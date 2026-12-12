@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import type { HitEvent, Shell } from '../../src/sim2/combat';
-import { createWorld, SimTank, SimWorld } from '../../src/sim2/world';
+import type { HitEvent, Shell } from '../../src/sim/combat';
+import { createWorld, SimTank, SimWorld } from '../../src/sim/world';
 import { runningLayout } from '../../src/tank/running';
 import { boundsOf } from '../../src/tank/geometry';
 import { casematePreset, scoutPreset } from '../../src/tank/presets';

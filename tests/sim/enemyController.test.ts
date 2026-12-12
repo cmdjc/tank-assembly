@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { EnemyController, hullCentre } from '../../src/sim2/enemyController';
-import { createWorld, type SimTank, type SimWorld } from '../../src/sim2/world';
+import { EnemyController, hullCentre } from '../../src/sim/enemyController';
+import { createWorld, type SimTank, type SimWorld } from '../../src/sim/world';
 import { casematePreset, leePreset, scoutPreset } from '../../src/tank/presets';
 import type { Design } from '../../src/tank/types';
 

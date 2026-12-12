@@ -15,12 +15,8 @@ if (typeof document !== 'undefined') {
   if (app) {
     const dev = new URLSearchParams(location.search).get('dev');
     const fail = (e: unknown) => showFatal(e instanceof Error ? e.message : String(e));
-    if (dev === 'builder') {
-      import('./devBuilder').then((m) => m.startDevBuilder(app)).catch(fail);
-    } else if (dev === 'tank') {
+    if (dev === 'tank') {
       import('./devTank').then((m) => m.startDevTank(app)).catch(fail);
-    } else if (dev === 'drive') {
-      import('./devDrive').then((m) => m.startDevDrive(app)).catch(fail);
     } else {
       import('./app').then((m) => m.startApp(app)).catch(fail);
     }

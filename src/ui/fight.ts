@@ -1,12 +1,15 @@
 import * as THREE from 'three';
 import { createWorld, type SimTank, type SimWorld } from '../sim/world';
+import { toTurretFrame, type HitEvent } from '../sim/combat';
 import { EnemyController } from '../sim/enemyController';
-import { buildTankMesh, disposeObject } from '../render/partMeshes';
-import { capabilities } from '../logic/damage';
-import { getPart } from '../parts/catalog';
-import type { TankDesign } from '../parts/types';
-import type { LevelDef } from '../logic/levels';
-import { createHud, type HudView } from './hud';
+import { buildDesignMesh, disposeObject, type TankVisual } from '../render/tankMesh';
+import { raySolid, raySolids } from '../tank/geometry';
+import { gunSpec } from '../tank/parts';
+import type { LevelDef } from '../tank/levels';
+import type { Design, V3 } from '../tank/types';
+import { createHud, type HudFeedLine, type HudView } from './hud';
+import { componentRows, healthFraction } from './hudModel';
+import { hitMessage } from './hitMessage';
 import { errMsg, showError } from './fatal';
 
 const FIXED_DT = 1 / 60;
@@ -14,11 +17,16 @@ const END_DELAY = 1.5;
 /** Player steer input is scaled by this (AI tanks are not). */
 const PLAYER_STEER_SCALE = 0.6;
 const MAX_SHELL_MESHES = 64;
+const MAX_PARTICLES = 400;
+const FEED_LINES = 6;
+const FEED_SECONDS = 7;
+const FAR = 300;
 
 export interface FightState {
   /** null while the fight is running. */
   won: boolean | null;
-  /** Surviving part hp over total part hp of the player tank, 0..1. */
+  playerAlive: boolean;
+  /** Mean of the player's component fractions (engine, fuel, ammo, tracks, guns), 0..1. */
   playerHpFraction: number;
   enemiesAlive: number;
 }
@@ -37,29 +45,62 @@ export interface FightHandle {
   simTime(): number;
 }
 
-interface Puff {
+interface Particle {
   mesh: THREE.Mesh;
+  vel: THREE.Vector3;
   age: number;
+  life: number;
+  /** Scale at the end of life, relative to the start. */
+  grow: number;
+  opacity: number;
+  gravity: number;
 }
 
-const alive = (t: SimTank): boolean => capabilities(t.state, t.design).alive;
+interface View {
+  tank: SimTank;
+  visual: TankVisual;
+  wrecked: boolean;
+  exploded: boolean;
+  smokeTimer: number;
+}
 
-function hpFraction(t: SimTank): number {
-  let cur = 0;
-  let max = 0;
-  for (const p of t.design.parts) {
-    const def = getPart(p.defId);
-    if (!def) continue;
-    max += def.hp;
-    if (!t.state.destroyed.has(p.uid)) cur += Math.max(0, t.state.hp[p.uid] ?? 0);
+/** First hit (0..1 along a->b) of a world segment with a tank's hull or turret solids. */
+function rayTank(t: SimTank, a: V3, b: V3): number | null {
+  const la = t.toLocal(a);
+  const lb = t.toLocal(b);
+  let best: number | null = null;
+  const hull = raySolids(t.hullSolids, la, lb);
+  if (hull) best = hull.t;
+  const pivot = t.turretPivotLocal();
+  if (t.turretSolid && pivot) {
+    const hit = raySolid(t.turretSolid, toTurretFrame(la, pivot, t.turretYaw), toTurretFrame(lb, pivot, t.turretYaw));
+    if (hit && (best === null || hit.t < best)) best = hit.t;
   }
-  return max > 0 ? cur / max : 0;
+  return best;
+}
+
+/**
+ * The point a ray points at: the first enemy hull/turret solid, else the ground, else a far point.
+ * `dir` is a unit vector.
+ */
+export function pickPoint(origin: V3, dir: V3, targets: SimTank[], maxDist = FAR): V3 {
+  const end: V3 = [origin[0] + dir[0] * maxDist, origin[1] + dir[1] * maxDist, origin[2] + dir[2] * maxDist];
+  let dist = maxDist;
+  for (const t of targets) {
+    const u = rayTank(t, origin, end);
+    if (u !== null) dist = Math.min(dist, u * maxDist);
+  }
+  if (dir[1] < -1e-6) {
+    const g = -origin[1] / dir[1];
+    if (g > 0) dist = Math.min(dist, g);
+  }
+  return [origin[0] + dir[0] * dist, origin[1] + dir[1] * dist, origin[2] + dir[2] * dist];
 }
 
 export function startFight(
   root: HTMLElement,
   opts: {
-    design: TankDesign;
+    design: Design;
     level: LevelDef;
     onEnd(result: { won: boolean }): void;
     onExit(): void;
@@ -95,8 +136,9 @@ export function startFight(
     state() {
       return {
         won,
-        playerHpFraction: player ? hpFraction(player) : 1,
-        enemiesAlive: enemies.filter(alive).length,
+        playerAlive: player ? !player.dead : true,
+        playerHpFraction: player ? (player.dead ? 0 : healthFraction(player.design, player.damage)) : 1,
+        enemiesAlive: enemies.filter((t) => !t.dead).length,
       };
     },
     paused: () => paused,
@@ -112,7 +154,10 @@ export function startFight(
   handle.ready = (async () => {
     try {
       const w = await createWorld();
-      if (disposed) return;
+      if (disposed) {
+        w.rapier.free();
+        return;
+      }
       world = w;
       loading.remove();
       run(w);
@@ -166,20 +211,14 @@ export function startFight(
     }
 
     // Tanks.
-    interface View {
-      tank: SimTank;
-      root: THREE.Group;
-      parts: Map<string, THREE.Object3D>;
-      turret: THREE.Group;
-      hidden: Set<string>;
-    }
     const views: View[] = [];
-    const addTank = (design: TankDesign, pos: [number, number, number], team: 'player' | 'enemy', yaw = 0): SimTank => {
+    const addTank = (design: Design, pos: V3, team: 'player' | 'enemy', yaw = 0): SimTank => {
       const tank = w.spawnTank(design, pos, team);
-      if (yaw !== 0) tank.setPose(pos, [0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)]);
-      const m = buildTankMesh(tank.design);
-      scene.add(m.root);
-      views.push({ tank, ...m, hidden: new Set() });
+      const rest = -Math.min(...tank.trackPoints().map((p) => p[1]));
+      tank.setPose([pos[0], rest + 0.05, pos[2]], [0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)]);
+      const visual = buildDesignMesh(tank.design);
+      scene.add(visual.root);
+      views.push({ tank, visual, wrecked: false, exploded: false, smokeTimer: 0 });
       return tank;
     };
     const me = addTank(opts.design, level.playerStart, 'player');
@@ -188,32 +227,89 @@ export function startFight(
     for (const e of level.enemies) {
       const t = addTank(e.design, e.pos, 'enemy', e.yaw ?? Math.PI);
       enemies.push(t);
-      controllers.push(
-        new EnemyController(t, () => me, { inaccuracy: e.inaccuracy ?? 0, reaction: e.reaction ?? 0.4 }),
-      );
+      controllers.push(new EnemyController(t, () => me, { inaccuracy: e.inaccuracy ?? 0, reaction: e.reaction ?? 0.4 }));
     }
 
-    // Shells and effects.
-    const shellGeo = new THREE.SphereGeometry(0.15, 8, 6);
-    const shellMat = new THREE.MeshBasicMaterial({ color: 0xffee66 });
+    // Shells.
+    const shellGeo = new THREE.BoxGeometry(0.1, 0.1, 0.7);
+    const shellMats = { player: new THREE.MeshBasicMaterial({ color: 0xffee66 }), enemy: new THREE.MeshBasicMaterial({ color: 0xff7a4a }) };
     const shellMeshes: THREE.Mesh[] = [];
     for (let i = 0; i < MAX_SHELL_MESHES; i++) {
-      const m = new THREE.Mesh(shellGeo, shellMat);
+      const m = new THREE.Mesh(shellGeo, shellMats.player);
       m.visible = false;
       scene.add(m);
       shellMeshes.push(m);
     }
-    const puffGeo = new THREE.SphereGeometry(0.5, 8, 6);
-    const puffs: Puff[] = [];
-    const spawnPuff = (at: THREE.Vector3): void => {
-      const mesh = new THREE.Mesh(
-        puffGeo,
-        new THREE.MeshBasicMaterial({ color: 0xff9933, transparent: true, opacity: 0.9 }),
-      );
+
+    // Particles: puffs, sparks, smoke, fire, explosions.
+    const particleGeo = new THREE.SphereGeometry(0.5, 8, 6);
+    const particles: Particle[] = [];
+    const spawn = (
+      at: THREE.Vector3,
+      o: { color: number; size: number; life: number; grow?: number; vel?: THREE.Vector3; opacity?: number; gravity?: number },
+    ): void => {
+      if (particles.length >= MAX_PARTICLES) return;
+      const opacity = o.opacity ?? 0.9;
+      const mesh = new THREE.Mesh(particleGeo, new THREE.MeshBasicMaterial({ color: o.color, transparent: true, opacity, depthWrite: false }));
       mesh.position.copy(at);
+      mesh.scale.setScalar(o.size);
       scene.add(mesh);
-      puffs.push({ mesh, age: 0 });
+      particles.push({ mesh, vel: o.vel ?? new THREE.Vector3(), age: 0, life: o.life, grow: o.grow ?? 1, opacity, gravity: o.gravity ?? 0 });
     };
+    const rnd = (s: number): number => (Math.random() - 0.5) * 2 * s;
+    const sparks = (at: THREE.Vector3, n: number, color: number, speed: number): void => {
+      for (let i = 0; i < n; i++) {
+        spawn(at, { color, size: 0.06, life: 0.35, vel: new THREE.Vector3(rnd(speed), Math.random() * speed, rnd(speed)), gravity: 9, opacity: 1 });
+      }
+    };
+    const hitEffect = (e: HitEvent): void => {
+      const at = new THREE.Vector3(...e.point);
+      switch (e.result) {
+        case 'penetrated':
+          spawn(at, { color: 0xff9933, size: 0.5, life: 0.5, grow: 3 });
+          spawn(at, { color: 0x444444, size: 0.4, life: 1.2, grow: 3, vel: new THREE.Vector3(0, 1.5, 0), opacity: 0.6 });
+          sparks(at, 8, 0xffcc55, 4);
+          break;
+        case 'bounced':
+          spawn(at, { color: 0xdddddd, size: 0.25, life: 0.3, grow: 2 });
+          sparks(at, 6, 0xffee99, 5);
+          break;
+        case 'ricochet':
+          sparks(at, 10, 0xffffcc, 7);
+          break;
+        default:
+          spawn(at, { color: 0xff9933, size: 0.35, life: 0.4, grow: 2.5 });
+          sparks(at, 6, 0xffaa44, 4);
+      }
+    };
+    const explosion = (at: THREE.Vector3): void => {
+      spawn(at, { color: 0xffe9a0, size: 0.9, life: 0.3, grow: 3, opacity: 0.8 });
+      spawn(at, { color: 0xff7a1a, size: 1.0, life: 0.8, grow: 3, opacity: 0.7 });
+      for (let i = 0; i < 14; i++) {
+        spawn(at, {
+          color: i % 3 ? 0xff9933 : 0x333333,
+          size: 0.5 + Math.random() * 0.5,
+          life: 1.2 + Math.random(),
+          grow: 3,
+          vel: new THREE.Vector3(rnd(6), 2 + Math.random() * 6, rnd(6)),
+          gravity: 4,
+          opacity: 0.85,
+        });
+      }
+    };
+
+    // Aim markers: one per player gun, drawn on top of everything.
+    const markerGeo = new THREE.SphereGeometry(0.5, 12, 8);
+    const markers = me.guns.map((g) => {
+      const m = new THREE.Mesh(
+        markerGeo,
+        new THREE.MeshBasicMaterial({ color: g.slot === 'turret' ? 0xffa030 : 0x40d0ff, transparent: true, opacity: 0.85, depthTest: false }),
+      );
+      m.renderOrder = 999;
+      m.name = `marker-${g.slot}`;
+      scene.add(m);
+      return { slot: g.slot, mesh: m };
+    });
 
     const camera = new THREE.PerspectiveCamera(60, size().w / size().h, 0.1, 500);
     const hud = createHud(container, {
@@ -228,7 +324,8 @@ export function startFight(
 
     // Input.
     const keys = new Set<string>();
-    let firing = false;
+    let fireMain = false;
+    let fireHull = false;
     const mouse = new THREE.Vector2(0, 0);
     let mouseSeen = false;
     const onKeyDown = (e: KeyboardEvent): void => {
@@ -236,12 +333,14 @@ export function startFight(
         if (!e.repeat) setPaused(!paused);
         return;
       }
+      if (e.code === 'Space') e.preventDefault();
       keys.add(e.code);
     };
     const onKeyUp = (e: KeyboardEvent): void => void keys.delete(e.code);
     const onBlur = (): void => {
       keys.clear();
-      firing = false;
+      fireMain = false;
+      fireHull = false;
     };
     const canvas = renderer.domElement;
     const onMove = (e: MouseEvent): void => {
@@ -250,11 +349,14 @@ export function startFight(
       mouseSeen = true;
     };
     const onDown = (e: MouseEvent): void => {
-      if (e.button === 0) firing = true;
+      if (e.button === 0) fireMain = true;
+      else if (e.button === 2) fireHull = true;
     };
     const onUp = (e: MouseEvent): void => {
-      if (e.button === 0) firing = false;
+      if (e.button === 0) fireMain = false;
+      else if (e.button === 2) fireHull = false;
     };
+    const onContext = (e: Event): void => e.preventDefault();
     const onResize = (): void => {
       const s = size();
       renderer.setSize(s.w, s.h);
@@ -267,17 +369,46 @@ export function startFight(
     window.addEventListener('resize', onResize);
     canvas.addEventListener('mousemove', onMove);
     canvas.addEventListener('mousedown', onDown);
+    canvas.addEventListener('contextmenu', onContext);
     window.addEventListener('mouseup', onUp);
-    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
     const raycaster = new THREE.Raycaster();
-    const aimPoint = new THREE.Vector3();
+    const aimPoint: V3 = [0, 0, 0];
     let haveAim = false;
+    /** Picks the 3D point under the cursor and hands it to every gun. */
     const updateAim = (): void => {
       if (!mouseSeen) return;
       raycaster.setFromCamera(mouse, camera);
-      const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -(me.turretPivot()[1] + 0.25));
-      haveAim = raycaster.ray.intersectPlane(plane, aimPoint) !== null;
+      const o = raycaster.ray.origin;
+      const d = raycaster.ray.direction;
+      const p = pickPoint([o.x, o.y, o.z], [d.x, d.y, d.z], enemies);
+      aimPoint[0] = p[0];
+      aimPoint[1] = p[1];
+      aimPoint[2] = p[2];
+      haveAim = true;
+      if (won === null && !paused) me.aimAt(aimPoint);
+    };
+
+    const updateMarkers = (): void => {
+      for (const mk of markers) {
+        const m = me.muzzle(mk.slot);
+        mk.mesh.visible = !!m && !me.dead;
+        if (!m) continue;
+        const p = pickPoint(m.pos, m.dir, enemies);
+        mk.mesh.position.set(...p);
+        const dist = Math.hypot(p[0] - m.pos[0], p[1] - m.pos[1], p[2] - m.pos[2]);
+        mk.mesh.scale.setScalar(Math.max(0.12, dist * 0.008));
+      }
+    };
+
+    const feed: (HudFeedLine & { at: number })[] = [];
+    const onHits = (hits: HitEvent[]): void => {
+      for (const e of hits) {
+        hitEffect(e);
+        if (e.shooter === me.uid) feed.push({ text: hitMessage(e), side: 'dealt', at: simTime });
+        else if (e.target === me.uid) feed.push({ text: hitMessage(e), side: 'taken', at: simTime });
+      }
+      while (feed.length > FEED_LINES) feed.shift();
     };
 
     let endTimer = 0;
@@ -293,17 +424,17 @@ export function startFight(
         return;
       }
       const throttle = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
-      // D = right = toward -x. Player-only scale: the raw pivot turn is fast.
+      // D steers right. Player-only scale: the raw pivot turn is fast.
       const steer = ((keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0)) * PLAYER_STEER_SCALE;
       me.setInput({ throttle, steer });
-      if (haveAim) me.aimAt([aimPoint.x, aimPoint.y, aimPoint.z]);
-      if (firing) me.fire();
+      if (fireMain) me.fire(me.design.turret ? 'turret' : 'casemate');
+      if (fireHull || keys.has('Space')) me.fire('casemate');
       for (const c of controllers) c.update(FIXED_DT);
       w.step(FIXED_DT);
-      w.stepCombat(FIXED_DT);
+      onHits(w.stepCombat(FIXED_DT));
       simTime += FIXED_DT;
-      if (!alive(me)) won = false;
-      else if (enemies.every((t) => !alive(t))) won = true;
+      if (me.dead) won = false;
+      else if (enemies.every((t) => t.dead)) won = true;
     };
 
     const camPos = new THREE.Vector3();
@@ -313,20 +444,52 @@ export function startFight(
     let acc = 0;
     let last = performance.now();
 
+    const darken = (v: View): void => {
+      v.visual.root.traverse((n) => {
+        if (!(n instanceof THREE.Mesh)) return;
+        const old = n.material as THREE.MeshStandardMaterial;
+        const m = old.clone();
+        m.color.multiplyScalar(0.22);
+        n.material = m;
+        old.dispose();
+      });
+    };
+
     const sync = (dt: number): void => {
       for (const v of views) {
         const p = v.tank.pose();
-        v.root.position.set(...p.pos);
-        v.root.quaternion.set(...p.quat);
-        v.turret.rotation.y = v.tank.turretYaw;
-        for (const uid of v.tank.state.destroyed) {
-          if (v.hidden.has(uid)) continue;
-          v.hidden.add(uid);
-          const mesh = v.parts.get(uid);
-          if (!mesh) continue;
-          v.root.updateMatrixWorld(true);
-          spawnPuff(mesh.getWorldPosition(tmp.set(0, 0, 0)).clone());
-          mesh.visible = false;
+        const vis = v.visual;
+        vis.root.position.set(...p.pos);
+        vis.root.quaternion.set(...p.quat);
+        if (vis.turret) vis.turret.rotation.y = v.tank.turretYaw;
+        for (const g of v.tank.guns) {
+          if (g.slot === 'turret' && vis.turretGun) vis.turretGun.rotation.x = -g.pitch;
+          if (g.slot === 'casemate' && vis.casemateGun) {
+            vis.casemateGun.rotation.y = g.yaw;
+            vis.casemateGun.rotation.x = -g.pitch;
+          }
+        }
+        const speed = v.tank.speed();
+        for (const wheel of vis.wheels) wheel.rotation.x += (speed * dt) / ((wheel.userData.radius as number) || 0.4);
+
+        const centre = tmp.set(p.pos[0], p.pos[1] + 1, p.pos[2]);
+        if (v.tank.damage.exploded && !v.exploded) {
+          v.exploded = true;
+          explosion(centre.clone());
+        }
+        if (v.tank.dead && !v.wrecked) {
+          v.wrecked = true;
+          darken(v);
+        }
+        const burning = v.tank.damage.fire > 0;
+        if ((burning || v.wrecked) && dt > 0) {
+          v.smokeTimer -= dt;
+          if (v.smokeTimer <= 0) {
+            v.smokeTimer = burning ? 0.07 : 0.2;
+            const at = centre.clone().add(new THREE.Vector3(rnd(0.5), 0.4, rnd(0.5)));
+            if (burning) spawn(at, { color: 0xff8a1a, size: 0.35, life: 0.5, grow: 0.4, vel: new THREE.Vector3(0, 2, 0), opacity: 0.85 });
+            spawn(at, { color: burning ? 0x222222 : 0x3a3a3a, size: 0.5, life: 2, grow: 3.5, vel: new THREE.Vector3(rnd(0.3), 2.2, rnd(0.3)), opacity: 0.55 });
+          }
         }
       }
       // Shells.
@@ -334,62 +497,70 @@ export function startFight(
         const s = w.shells[i];
         const m = shellMeshes[i];
         m.visible = !!s;
-        if (s) m.position.set(...s.pos);
+        if (s) {
+          m.position.set(...s.pos);
+          m.material = s.team === 'player' ? shellMats.player : shellMats.enemy;
+          m.lookAt(s.pos[0] + s.vel[0], s.pos[1] + s.vel[1], s.pos[2] + s.vel[2]);
+        }
       }
-      // Puffs.
-      for (let i = puffs.length - 1; i >= 0; i--) {
-        const f = puffs[i];
+      // Particles.
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const f = particles[i];
         f.age += dt;
-        const k = f.age / 0.5;
+        const k = f.age / f.life;
         if (k >= 1) {
           scene.remove(f.mesh);
           (f.mesh.material as THREE.Material).dispose();
-          puffs.splice(i, 1);
+          particles.splice(i, 1);
           continue;
         }
-        f.mesh.scale.setScalar(1 + k * 2);
-        (f.mesh.material as THREE.MeshBasicMaterial).opacity = 0.9 * (1 - k);
+        f.vel.y -= f.gravity * dt;
+        f.mesh.position.addScaledVector(f.vel, dt);
+        if (f.grow !== 1) f.mesh.scale.multiplyScalar(1 + (f.grow - 1) * (dt / f.life));
+        (f.mesh.material as THREE.MeshBasicMaterial).opacity = f.opacity * (1 - k);
       }
     };
 
     const updateCamera = (dt: number): void => {
       const yaw = me.headingYaw();
       const fwd = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
-      const center = new THREE.Vector3(...me.turretPivot());
-      const target = center.clone().addScaledVector(fwd, -10).add(new THREE.Vector3(0, 5, 0));
+      const centre = new THREE.Vector3(...me.pose().pos).add(new THREE.Vector3(0, 1.3, 0));
+      const target = centre.clone().addScaledVector(fwd, -10).add(new THREE.Vector3(0, 4.5, 0));
       if (firstFrame) camPos.copy(target);
       else camPos.lerp(target, 1 - Math.exp(-4 * dt));
       firstFrame = false;
       camera.position.copy(camPos);
-      look.copy(center).addScaledVector(fwd, 4);
+      look.copy(centre).addScaledVector(fwd, 5);
       camera.lookAt(look);
     };
 
     const hudView = (): HudView => {
-      const parts = me.design.parts.map((p) => {
-        const def = getPart(p.defId);
-        const destroyed = me.state.destroyed.has(p.uid);
+      const st = me.status();
+      const guns = me.guns.map((g) => {
+        const cfg = g.slot === 'turret' ? me.design.turret?.gun : me.design.casemate?.gun;
         return {
-          name: def?.name ?? p.defId,
-          hpFraction: destroyed || !def ? 0 : Math.max(0, (me.state.hp[p.uid] ?? 0) / def.hp),
-          destroyed,
+          label: g.slot === 'turret' ? 'Turret gun' : 'Hull gun',
+          reload: Math.max(0, g.reload),
+          reloadTotal: cfg ? gunSpec(cfg).reload : 0,
+          usable: st.canFire[g.slot],
         };
       });
-      const guns = me.design.parts.filter((p) => getPart(p.defId)?.kind === 'gun');
-      const reloadTotal = Math.max(0, ...guns.map((g) => getPart(g.defId)?.reload ?? 0));
+      const reasons = st.reasons.filter((r) => !/gun destroyed|track destroyed/i.test(r));
       return {
-        hpFraction: hpFraction(me),
-        reloadRemaining: me.reloadRemaining(),
-        reloadTotal,
-        enemiesAlive: enemies.filter(alive).length,
+        guns,
+        speed: Math.abs(me.speed()) * 3.6,
+        enemiesAlive: enemies.filter((t) => !t.dead).length,
         enemiesTotal: enemies.length,
-        parts,
+        rows: componentRows(me.design, me.damage),
+        feed: feed.filter((f) => simTime - f.at < FEED_SECONDS),
+        status: reasons.join(' | '),
       };
     };
 
     renderer.setAnimationLoop((now) => {
       const dt = Math.min((now - last) / 1000, 0.1);
       last = now;
+      updateAim();
       if (!paused) {
         acc += dt;
         while (acc >= FIXED_DT) {
@@ -399,7 +570,7 @@ export function startFight(
       }
       sync(paused ? 0 : dt);
       updateCamera(dt);
-      updateAim();
+      updateMarkers();
       hud.update(hudView());
       renderer.render(scene, camera);
     });
@@ -412,17 +583,21 @@ export function startFight(
       window.removeEventListener('resize', onResize);
       window.removeEventListener('mouseup', onUp);
       hud.dispose();
-      for (const v of views) disposeObject(v.root);
+      for (const v of views) disposeObject(v.visual.root);
       shellGeo.dispose();
-      shellMat.dispose();
-      puffGeo.dispose();
-      for (const f of puffs) (f.mesh.material as THREE.Material).dispose();
+      shellMats.player.dispose();
+      shellMats.enemy.dispose();
+      particleGeo.dispose();
+      markerGeo.dispose();
+      for (const f of particles) (f.mesh.material as THREE.Material).dispose();
+      for (const mk of markers) (mk.mesh.material as THREE.Material).dispose();
       scene.traverse((n) => {
-        if (n instanceof THREE.Mesh || n instanceof THREE.GridHelper) {
-          n.geometry.dispose();
-          const m = n.material as THREE.Material | THREE.Material[];
+        if (n === ground || n === grid || (n instanceof THREE.Mesh && n.geometry instanceof THREE.BoxGeometry && n !== undefined)) {
+          const mesh = n as THREE.Mesh;
+          mesh.geometry.dispose();
+          const m = mesh.material as THREE.Material | THREE.Material[];
           if (Array.isArray(m)) m.forEach((x) => x.dispose());
-          else if (n !== undefined) m.dispose();
+          else m.dispose();
         }
       });
       renderer.dispose();

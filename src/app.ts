@@ -2,10 +2,11 @@ import { mountBuilder } from './ui/builder';
 import { startFight, type FightHandle } from './ui/fight';
 import { showResult } from './ui/hud';
 import { errMsg, showError } from './ui/fatal';
-import { makeStarterDesign } from './logic/design';
-import { LEVELS, completeLevel, isLevelAvailable, newlyUnlocked } from './logic/levels';
-import { loadProgress, saveProgress, type Progress } from './logic/storage';
-import type { TankDesign } from './parts/types';
+import { canEnter, completeLevel, LEVELS } from './tank/levels';
+import { computeStats, cloneDesign } from './tank/design';
+import { scoutPreset } from './tank/presets';
+import { loadProgress, saveProgress, type Progress } from './tank/storage';
+import type { Design } from './tank/types';
 
 export type Screen = 'menu' | 'builder' | 'levels' | 'fight' | 'result';
 
@@ -14,14 +15,14 @@ export type Screen = 'menu' | 'builder' | 'levels' | 'fight' | 'result';
  *  - screen(): current screen name ('menu' | 'builder' | 'levels' | 'fight' | 'result')
  *  - progress(): current Progress copy
  *  - design(): the tank design that will be used for the next fight (copy)
- *  - startLevel(id): jump straight into a fight with the current design; false if the level is locked
+ *  - startLevel(id): jump straight into a fight with the current design; false if `canEnter` refuses
  *  - fight: the current FightHandle or null. Once `fight.ready` resolves it exposes `world`, `player`,
- *    `enemies` (SimTanks), `state()` -> { won: boolean|null, playerHpFraction, enemiesAlive } and `paused()`.
+ *    `enemies` (SimTanks), `state()` -> { won, playerAlive, playerHpFraction, enemiesAlive }, `paused()` and `simTime()`.
  */
 export interface GameHook {
   screen(): Screen;
   progress(): Progress;
-  design(): TankDesign;
+  design(): Design;
   startLevel(id: number): boolean;
   readonly fight: FightHandle | null;
 }
@@ -34,6 +35,9 @@ const MENU_CSS = `
 .app-screen button:hover:not(:disabled) { background:#4a82c0; }
 .app-screen button:disabled { background:#444; color:#888; cursor:not-allowed; }
 .app-screen .sub { color:#9aa; font-size:14px; }
+.app-screen .level { display:flex; flex-direction:column; align-items:center; gap:4px; }
+.app-screen .level button { min-width:420px; }
+.app-screen .reason { color:#e9a0a0; font-size:13px; max-width:420px; text-align:center; }
 `;
 
 function mk<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, cls?: string): HTMLElementTagNameMap[K] {
@@ -45,7 +49,7 @@ function mk<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, cls?: 
 
 export function startApp(root: HTMLElement, store?: Storage): { dispose(): void } {
   let progress: Progress = loadProgress(store);
-  let design: TankDesign = makeStarterDesign();
+  let design: Design = scoutPreset();
   let screen: Screen = 'menu';
   let disposeScreen: () => void = () => {};
   let fight: FightHandle | null = null;
@@ -75,6 +79,9 @@ export function startApp(root: HTMLElement, store?: Storage): { dispose(): void 
     }
   }
 
+  /** The level whose budget the builder shows: the next unbeaten one (the last, once all are beaten). */
+  const nextLevel = () => LEVELS[Math.min(progress.levelsCompleted, LEVELS.length - 1)];
+
   function showMenu(): void {
     leave();
     screen = 'menu';
@@ -96,9 +103,9 @@ export function startApp(root: HTMLElement, store?: Storage): { dispose(): void 
     disposeScreen = () => w.remove();
     guarded(() => {
       const h = mountBuilder(w, {
-        progress,
         store,
         initial: design,
+        budget: nextLevel().budget,
         onFight: (d) => {
           design = d;
           showLevels();
@@ -117,13 +124,22 @@ export function startApp(root: HTMLElement, store?: Storage): { dispose(): void 
     const w = wrapper();
     const s = mk('div', undefined, 'app-screen');
     s.appendChild(mk('h2', 'Select level'));
+    s.appendChild(mk('div', `${design.name}: cost ${computeStats(design).cost}`, 'sub'));
     for (const l of LEVELS) {
       const done = progress.levelsCompleted >= l.id;
-      const b = mk('button', `${l.id}. ${l.name}${done ? '  ✓' : ''}`);
+      const reason = canEnter(l, design, progress);
+      const box = mk('div', undefined, 'level');
+      const b = mk('button', `${l.id}. ${l.name}  (budget ${l.budget})${done ? '  ✓' : ''}`);
       b.dataset.testid = `level-${l.id}`;
-      b.disabled = !isLevelAvailable(progress, l.id);
+      b.disabled = reason !== null;
       b.addEventListener('click', () => beginFight(l.id));
-      s.appendChild(b);
+      box.appendChild(b);
+      if (reason) {
+        const r = mk('div', reason, 'reason');
+        r.dataset.testid = `level-${l.id}-reason`;
+        box.appendChild(r);
+      }
+      s.appendChild(box);
     }
     const back = mk('button', 'Back to builder');
     back.dataset.testid = 'back-builder';
@@ -135,7 +151,7 @@ export function startApp(root: HTMLElement, store?: Storage): { dispose(): void 
 
   function beginFight(id: number): void {
     const level = LEVELS.find((l) => l.id === id);
-    if (!level || !isLevelAvailable(progress, id)) return;
+    if (!level || canEnter(level, design, progress) !== null) return;
     leave();
     screen = 'fight';
     const w = wrapper();
@@ -143,20 +159,19 @@ export function startApp(root: HTMLElement, store?: Storage): { dispose(): void 
     disposeScreen = () => w.remove();
     guarded(() => {
       fight = startFight(w, {
-        design,
+        design: cloneDesign(design),
         level,
         onEnd: ({ won }) => {
           screen = 'result';
-          const before = progress;
           if (won) {
             progress = completeLevel(progress, id);
             saveProgress(progress, store);
           }
-          const unlocked = won ? newlyUnlocked(before, progress) : [];
+          const next = LEVELS.find((l) => l.id === id + 1);
           resultHandle = showResult(w, {
             won,
-            newlyUnlocked: unlocked,
-            hasNext: id < LEVELS.length && isLevelAvailable(progress, id + 1),
+            hasNext: !!next,
+            nextBlocked: next ? canEnter(next, design, progress) : null,
             onRetry: () => beginFight(id),
             onNext: () => beginFight(id + 1),
             onBuilder: showBuilder,
@@ -176,9 +191,10 @@ export function startApp(root: HTMLElement, store?: Storage): { dispose(): void 
   const hook: GameHook = {
     screen: () => screen,
     progress: () => ({ ...progress }),
-    design: () => JSON.parse(JSON.stringify(design)) as TankDesign,
+    design: () => cloneDesign(design),
     startLevel(id) {
-      if (disposed || !isLevelAvailable(progress, id)) return false;
+      const level = LEVELS.find((l) => l.id === id);
+      if (disposed || !level || canEnter(level, design, progress) !== null) return false;
       beginFight(id);
       return true;
     },

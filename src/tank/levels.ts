@@ -1,4 +1,4 @@
-import { cloneDesign } from './design';
+import { cloneDesign, computeStats, validate } from './design';
 import { casematePreset, leePreset, scoutPreset } from './presets';
 import type { Design, V3 } from './types';
 
@@ -139,3 +139,13 @@ export function isLevelAvailable(p: Progress, id: number): boolean {
 }
 
 export { cloneDesign };
+
+/** Why `design` cannot start `level`, or null if it can. */
+export function canEnter(level: LevelDef, design: Design, progress: Progress): string | null {
+  if (!isLevelAvailable(progress, level.id)) return `Locked: beat level ${level.id - 1} first`;
+  const errors = validate(design);
+  if (errors.length) return `Design is not valid: ${errors[0]}`;
+  const cost = computeStats(design).cost;
+  if (cost > level.budget) return `Over budget: the design costs ${cost}, this level allows ${level.budget}`;
+  return null;
+}
