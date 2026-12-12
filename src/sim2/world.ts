@@ -1,6 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { computeStats, maxCaliber, turretPivot, type Stats } from '../tank/design';
 import { boundsOf, buildSolid, hullSolids, type Solid } from '../tank/geometry';
+import { createGuns, fireGun, muzzleOf, stepGuns, stepShells, type GunSlot, type GunState, type HitEvent, type Shell } from './combat';
 import { ammoSpec, engineSpec, fuelSpec, gunSpec } from '../tank/parts';
 import { runningLayout, TRACK_THICKNESS } from '../tank/running';
 import type { Armor, Design, V3 } from '../tank/types';
@@ -138,6 +139,20 @@ export class SimTank {
   fuel: number;
   /** Working drive parts. */
   mobility = { engine: true, leftTrack: true, rightTrack: true };
+  /** Turret angle relative to the hull (rad); the turret gun's yaw. */
+  turretYaw = 0;
+  /** Rounds left, shared by all guns. */
+  ammo: number;
+  guns: GunState[];
+  /** World point all guns try to point at. */
+  aimTarget: V3 | null = null;
+  /** Hull blocks, lower first. */
+  readonly hullSolids: Solid[];
+  readonly turretSolid: Solid | null;
+  /** rad/s */
+  readonly turretTurnRate: number;
+  /** Set by SimWorld: where fired shells go. */
+  spawnShell: (s: Shell) => void = () => {};
 
   private readonly world: RAPIER.World;
   private readonly hullBounds: { min: V3; max: V3 };
@@ -167,6 +182,10 @@ export class SimTank {
     if (!buildSolid(design.hull.shape)) throw new Error('Cannot spawn a tank: the hull shape is not a solid.');
     this.stats = computeStats(design);
     this.fuel = this.stats.fuel;
+    this.ammo = this.stats.ammo;
+    this.turretTurnRate = this.stats.turretTurnRate;
+    this.hullSolids = solids;
+    this.turretSolid = design.turret ? buildSolid(design.turret.shape) : null;
     this.burn = design.internals.reduce((sum, i) => sum + (i.kind === 'engine' ? engineSpec(i).burn : 0), 0);
 
     this.hullBounds = boundsOf(solids)!;
@@ -222,11 +241,32 @@ export class SimTank {
       );
     });
     this.world = world;
+    this.guns = createGuns(this);
 
     const n = this.rays.length;
     this.springK = (m * 9.81) / (n * T.SUSP_REST_COMPRESSION);
     this.springC = 2 * T.SUSP_DAMPING_RATIO * Math.sqrt(this.springK * (m / n));
     this.driveCapPerRay = (T.DRIVE_FRAC * this.stats.power * 1000) / Math.max(this.stats.topSpeed, 1) / n;
+  }
+
+  /** Turret ring centre, hull-local; null without a turret that sits on a deck. */
+  turretPivotLocal(): V3 | null {
+    return turretPivot(this.design);
+  }
+
+  /** Points every gun at a world point (turret yaw, elevation, casemate within its arc). */
+  aimAt(world: V3): void {
+    if (world.every(Number.isFinite)) this.aimTarget = [...world];
+  }
+
+  /** Fires one gun if it exists, is ready and there is ammo. */
+  fire(slot: GunSlot): boolean {
+    return fireGun(this, slot, this.spawnShell);
+  }
+
+  /** Barrel tip and unit direction in world coordinates; null if the slot has no gun. */
+  muzzle(slot: GunSlot): { pos: V3; dir: V3 } | null {
+    return muzzleOf(this, slot);
   }
 
   /** Where the drawn tracks meet the ground at rest (hull-local), one per road wheel. */
@@ -417,6 +457,12 @@ export class SimWorld {
   private acc = 0;
   /** Static obstacles added via addStaticBox (read-only view). */
   readonly obstacles: StaticBoxInfo[] = [];
+  shells: Shell[] = [];
+  /** Called for every hit stepCombat returns. */
+  onHit: ((e: HitEvent) => void) | null = null;
+  /** Random source for hit resolution (Task 8); replace for deterministic tests. */
+  rng: () => number = Math.random;
+  private combatAcc = 0;
 
   constructor() {
     this.rapier = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
@@ -458,6 +504,7 @@ export class SimWorld {
 
   spawnTank(d: Design, pos: V3, team: 'player' | 'enemy'): SimTank {
     const t = new SimTank(this.rapier, `tank-${this.nextId++}`, d, pos, team);
+    t.spawnShell = (s) => this.shells.push(s);
     this.tanks.push(t);
     return t;
   }
@@ -467,6 +514,23 @@ export class SimWorld {
     if (i < 0) return;
     this.tanks.splice(i, 1);
     this.rapier.removeRigidBody(t.body);
+  }
+
+  /**
+   * Advances guns and shells by dt seconds in fixed 1/60 s sub-steps and returns the hits.
+   * Call it next to step(); it does not move tanks.
+   */
+  stepCombat(dt: number): HitEvent[] {
+    this.combatAcc = Math.min(this.combatAcc + Math.max(0, dt), 0.25);
+    const h = T.FIXED_DT;
+    const hits: HitEvent[] = [];
+    while (this.combatAcc >= h - 1e-9) {
+      this.combatAcc -= h;
+      for (const t of this.tanks) stepGuns(t, h);
+      this.shells = stepShells(this.tanks, this.shells, h, hits, this.obstacles, this.rng);
+    }
+    for (const e of hits) this.onHit?.(e);
+    return hits;
   }
 
   /** Advances the simulation by dt seconds in fixed 1/60 s sub-steps. */
