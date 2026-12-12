@@ -10,7 +10,7 @@
 
 **Spec:** `docs/specs/2026-12-08-parametric-builder-design.md`
 
-## Status: in progress
+## Status: complete
 
 ## Task checklist
 
@@ -30,7 +30,7 @@ Stage 3: combat game
 - [x] Task 8: Penetration and internal damage
 - [x] Task 9: AI, levels, budgets, balance
 - [x] Task 10: App flow swap, fight HUD, delete old game
-- [ ] Task 11: End-to-end tests and README
+- [x] Task 11: End-to-end tests and README
 
 Order: 1 → 2 → (3, 4) → 5 → 5b → (6, 7, 8) → 9 → 10 → 11.
 
@@ -289,3 +289,5 @@ _Done. Old game deleted, `sim2`->`sim`, `ui2`->`ui`; old e2e removed (Task 11 re
 
 **Files:** Rewrite `e2e/`, `README.md`.
 Playwright: shape a hull point, move a slider, see stats change; load a preset, start level 1, drive, fire, win (aim through the hook, as the old test did); over-budget level is blocked; save/load slot survives reload. README: controls, building, damage, levels.
+
+_Done. `e2e/game.spec.ts` has 9 tests (about 15 s): menu to builder, slider and shape-point drag with undo, adding a fuel tank, Scout wins level 1 with real W/mouse input (aim through `player.aimAt` at the enemy's ammo rack, so the fight ends reliably), over-budget block at both the builder and the level screen, save slot across reload, corrupt localStorage, WebGL failure message, pause and quit. The tank-on-tank launch is fixed in `src/sim/world.ts`: hull colliders use collision groups that skip each other (and the suspension rays skip other hulls), and `SimWorld.pushApart` applies a soft spring between ground footprints (`PUSH_OMEGA`, `PUSH_DAMPING`). Test: `tank-on-tank collisions` in `tests/sim/world.test.ts`. README rewritten for the new game._

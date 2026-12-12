@@ -1,0 +1,320 @@
+import { test, expect, type Page } from '@playwright/test';
+
+const PROGRESS_KEY = 'tank-assembly:v2:progress';
+const SLOT_KEY = (i: number): string => `tank-assembly:v2:design:${i}`;
+
+/** Subset of the in-page hook used here (see src/app.ts and src/ui/fight.ts). */
+type V3 = [number, number, number];
+interface HookTank {
+  pose(): { pos: V3 };
+  toWorld(l: V3): V3;
+  design: { internals: { kind: string; pos: number[] }[] };
+  aimAt(p: V3): void;
+  ammo: number;
+}
+interface HookFight {
+  ready: Promise<void>;
+  world: unknown;
+  player: HookTank | null;
+  enemies: HookTank[];
+  state(): { won: boolean | null; playerAlive: boolean; enemiesAlive: number };
+}
+interface HookGame {
+  screen(): string;
+  progress(): { levelsCompleted: number };
+  design(): { name: string };
+  startLevel(id: number): boolean;
+  fight: HookFight | null;
+}
+type W = Window & { __game?: HookGame };
+
+/** Collects page errors and console errors; GL driver chatter is ignored. */
+function watchErrors(page: Page): { errors: string[] } {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+  page.on('console', (m) => {
+    if (m.type() !== 'error') return;
+    const t = m.text();
+    if (/GL Driver Message|swiftshader|GPU stall|ReadPixels/i.test(t)) return;
+    errors.push(`console.error: ${t}`);
+  });
+  return { errors };
+}
+
+/** Seeds localStorage once per browser session, so a later reload keeps whatever the game saved. */
+async function seedStorage(page: Page, items: Record<string, string>): Promise<void> {
+  await page.addInitScript((entries) => {
+    if (sessionStorage.getItem('seeded')) return;
+    for (const [k, v] of Object.entries(entries)) localStorage.setItem(k, v);
+    sessionStorage.setItem('seeded', '1');
+  }, items);
+}
+
+const game = <T>(page: Page, fn: (g: HookGame) => T): Promise<T> =>
+  page.evaluate(`(${fn.toString()})(window.__game)`) as Promise<T>;
+
+/** Text of one row of the builder's Performance list. */
+const stat = (page: Page, name: string): Promise<string> =>
+  page.locator(`[data-testid=stats] dt:text-is("${name}") + dd`).innerText();
+const num = async (page: Page, name: string): Promise<number> => parseFloat((await stat(page, name)).split('/')[0]);
+
+async function openBuilder(page: Page): Promise<void> {
+  await page.goto('/');
+  await page.getByTestId('start').click();
+  await expect(page.getByTestId('errors')).toContainText('Design is ready.');
+}
+
+async function startLevelByUi(page: Page, id: number): Promise<void> {
+  await openBuilder(page);
+  await page.getByTestId('fight').click();
+  await page.getByTestId(`level-${id}`).click();
+  await page.waitForFunction(() => (window as W).__game?.fight?.world != null);
+  await page.evaluate(() => (window as W).__game!.fight!.ready);
+}
+
+test.describe('tank assembly', () => {
+  test('menu opens the builder with the Scout preset', async ({ page }) => {
+    const w = watchErrors(page);
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'Tank Assembly' })).toBeVisible();
+    expect(await game(page, (g) => g.screen())).toBe('menu');
+    expect(await game(page, (g) => g.progress())).toEqual({ levelsCompleted: 0 });
+    await page.getByTestId('start').click();
+    expect(await game(page, (g) => g.screen())).toBe('builder');
+    await expect(page.locator('canvas')).toBeVisible();
+    await expect(page.getByTestId('name')).toHaveValue('Scout');
+    await expect(page.getByTestId('errors')).toContainText('Design is ready.');
+    await expect(page.getByTestId('fight')).toBeEnabled();
+    await expect(page.getByTestId('test-drive')).toBeHidden(); // only the dev page offers a test drive
+    expect(await stat(page, 'Cost')).toBe('2786 / 5000');
+    expect(w.errors).toEqual([]);
+  });
+
+  test('a slider and a dragged shape point change the stats; undo restores them', async ({ page }) => {
+    const w = watchErrors(page);
+    await openBuilder(page);
+    const weight0 = await num(page, 'Weight');
+    const cost0 = await num(page, 'Cost');
+    const armor0 = await stat(page, 'Armor front / side / rear');
+
+    // Slider: thicker front armor.
+    await page.getByTestId('slider-armor-front').fill('120');
+    await expect.poll(() => num(page, 'Weight')).toBeGreaterThan(weight0);
+    expect(await num(page, 'Cost')).toBeGreaterThan(cost0);
+    expect(await stat(page, 'Armor front / side / rear')).not.toBe(armor0);
+
+    // Shape: pull the lower front corner of the side profile forward with the mouse.
+    const weight1 = await num(page, 'Weight');
+    const handle = page.getByTestId('pt-side-0');
+    const box = (await handle.boundingBox())!;
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 25, y, { steps: 5 });
+    await page.mouse.move(x + 60, y, { steps: 5 });
+    await page.mouse.up();
+    await expect.poll(() => num(page, 'Weight')).not.toBe(weight1);
+    await expect(page.getByTestId('errors')).toContainText('Design is ready.');
+
+    // One drag is one undo step.
+    await page.getByTestId('undo').click();
+    await expect.poll(() => num(page, 'Weight')).toBe(weight1);
+    expect(w.errors).toEqual([]);
+  });
+
+  test('adding a fuel tank in the Internals tab raises the cost and fuel', async ({ page }) => {
+    const w = watchErrors(page);
+    await openBuilder(page);
+    const cost0 = await num(page, 'Cost');
+    const fuel0 = await stat(page, 'Range');
+    await page.getByTestId('tab-internals').click();
+    await expect(page.getByTestId('internal-list').locator('button')).toHaveCount(4);
+    await page.getByTestId('add-fuel').click();
+    await expect(page.getByTestId('internal-list').locator('button')).toHaveCount(5);
+    await expect.poll(() => num(page, 'Cost')).toBeGreaterThan(cost0);
+    expect(await stat(page, 'Range')).not.toBe(fuel0);
+    await expect(page.getByTestId('errors')).toContainText('Design is ready.');
+    expect(w.errors).toEqual([]);
+  });
+
+  test('scout preset: level 1, drive, fire, win with real input', async ({ page }) => {
+    test.setTimeout(150_000);
+    const w = watchErrors(page);
+    await page.goto('/');
+    await page.getByTestId('start').click();
+    await page.getByTestId('preset-scout').click();
+    await expect(page.getByTestId('fight')).toBeEnabled();
+    await page.getByTestId('fight').click();
+    expect(await game(page, (g) => g.screen())).toBe('levels');
+    await expect(page.getByTestId('level-1')).toBeEnabled();
+    await expect(page.getByTestId('level-2')).toBeDisabled();
+    await expect(page.getByTestId('level-3')).toBeDisabled();
+    await expect(page.getByTestId('level-2-reason')).toContainText('Locked');
+    await page.getByTestId('level-1').click();
+
+    await page.waitForFunction(() => (window as W).__game?.fight?.world != null);
+    await page.evaluate(() => (window as W).__game!.fight!.ready);
+    expect(await game(page, (g) => g.screen())).toBe('fight');
+    expect(await game(page, (g) => g.fight!.enemies.length)).toBe(1);
+    const start = await game(page, (g) => ({ pos: g.fight!.player!.pose().pos, ammo: g.fight!.player!.ammo }));
+
+    // W and the left mouse button are real input events. The mouse never moves over the canvas, so the game
+    // keeps the aim set through the hook; an in-page loop (one call per rendered frame) points the guns at the
+    // enemy, standing in for the mouse so the test does not depend on the camera.
+    await page.evaluate(() => {
+      const tick = (): void => {
+        const f = (window as W).__game?.fight;
+        if (!f || f.state().won !== null) return;
+        // The enemy's ammo rack: a penetrating hit there can blow the tank up, so the fight ends reliably.
+        const enemy = f.enemies[0];
+        const rack = enemy.design.internals.find((i) => i.kind === 'ammo')!;
+        f.player!.aimAt(enemy.toWorld(rack.pos as V3));
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+    await page.mouse.down();
+    await page.keyboard.down('KeyW');
+    await page.waitForFunction(
+      () => {
+        const f = (window as W).__game!.fight!;
+        const a = f.player!.pose().pos;
+        const b = f.enemies[0].pose().pos;
+        return Math.hypot(a[0] - b[0], a[2] - b[2]) < 20 || f.state().won !== null;
+      },
+      undefined,
+      { timeout: 80_000 },
+    );
+    await page.keyboard.up('KeyW');
+    const moved = await game(page, (g) => g.fight!.player!.pose().pos);
+    expect(Math.hypot(moved[0] - start.pos[0], moved[2] - start.pos[2])).toBeGreaterThan(2);
+
+    await expect(page.getByTestId('result')).toBeVisible({ timeout: 80_000 });
+    await page.mouse.up();
+    await expect(page.getByTestId('result').getByRole('heading')).toHaveText('Victory!');
+    expect(await game(page, (g) => g.fight!.player!.ammo)).toBeLessThan(start.ammo);
+    expect(await game(page, (g) => g.progress())).toEqual({ levelsCompleted: 1 });
+    expect(await page.evaluate((k) => localStorage.getItem(k), PROGRESS_KEY)).toBe('{"levelsCompleted":1}');
+    expect(w.errors).toEqual([]);
+
+    // Level 2 is now open.
+    await page.getByTestId('builder').click();
+    await page.getByTestId('fight').click();
+    await expect(page.getByTestId('level-2')).toBeEnabled();
+  });
+
+  test('an over-budget design cannot enter a level, and the reason is shown', async ({ page }) => {
+    const w = watchErrors(page);
+    // Progress 1: the builder shows level 2's budget (8000), the Lee costs 5360, level 1 allows 5000.
+    await seedStorage(page, { [PROGRESS_KEY]: '{"levelsCompleted":1}' });
+    await openBuilder(page);
+    await page.getByTestId('preset-lee').click();
+    expect(await stat(page, 'Cost')).toBe('5360 / 8000');
+    await page.getByTestId('fight').click();
+    const l1 = page.getByTestId('level-1');
+    await expect(l1).toBeDisabled();
+    await expect(page.getByTestId('level-1-reason')).toContainText('Over budget');
+    await expect(page.getByTestId('level-1-reason')).toContainText('5360');
+    await expect(page.getByTestId('level-2')).toBeEnabled();
+    expect(await game(page, (g) => g.startLevel(1))).toBe(false);
+    expect(await game(page, (g) => g.screen())).toBe('levels');
+
+    // Without progress the builder itself refuses: Fight is disabled and the cost is flagged.
+    const p2 = await page.context().newPage();
+    await p2.goto('/');
+    await p2.evaluate(() => localStorage.clear());
+    await p2.goto('/');
+    await p2.getByTestId('start').click();
+    await p2.getByTestId('preset-lee').click();
+    await expect(p2.getByTestId('fight')).toBeDisabled();
+    await expect(p2.getByTestId('fight')).toHaveAttribute('title', /over budget/i);
+    await expect(p2.locator('[data-testid=stats] dd.over')).toHaveText('5360 / 5000');
+    await p2.close();
+    expect(w.errors).toEqual([]);
+  });
+
+  test('a design saved in a slot survives a reload and can be loaded', async ({ page }) => {
+    const w = watchErrors(page);
+    await openBuilder(page);
+    await page.getByTestId('name').fill('Slot Test');
+    await page.getByTestId('name').press('Enter');
+    await page.getByTestId('slider-armor-front').fill('77');
+    const cost = await stat(page, 'Cost');
+    await page.getByTestId('slot-2').click();
+    await page.getByTestId('save-slot').click();
+    await expect(page.getByTestId('toast')).toContainText('Saved "Slot Test" in slot 3');
+    await expect(page.getByTestId('slot-status')).toContainText('Slot Test');
+    expect(await page.evaluate((k) => localStorage.getItem(k), SLOT_KEY(2))).toContain('Slot Test');
+
+    await page.reload();
+    await page.getByTestId('start').click();
+    await expect(page.getByTestId('name')).toHaveValue('Scout');
+    expect(await stat(page, 'Cost')).not.toBe(cost);
+    await page.getByTestId('slot-2').click();
+    await expect(page.getByTestId('load-slot')).toBeEnabled();
+    await page.getByTestId('load-slot').click();
+    await expect(page.getByTestId('name')).toHaveValue('Slot Test');
+    await expect(page.getByTestId('slider-armor-front')).toHaveValue('77');
+    expect(await stat(page, 'Cost')).toBe(cost);
+    // An empty slot cannot be loaded.
+    await page.getByTestId('slot-0').click();
+    await expect(page.getByTestId('load-slot')).toBeDisabled();
+    expect(w.errors).toEqual([]);
+  });
+
+  test('corrupt data in localStorage does not break the app', async ({ page }) => {
+    const w = watchErrors(page);
+    await seedStorage(page, {
+      [SLOT_KEY(0)]: '{"version":2,"name":"Broken","hull":',
+      [SLOT_KEY(1)]: JSON.stringify({ version: 2, name: 'Partial', hull: { shape: [{ z: 1, y: NaN, w: -4 }] } }),
+      [SLOT_KEY(2)]: '[1,2,3]',
+      [PROGRESS_KEY]: 'not json at all',
+    });
+    await page.goto('/');
+    await expect(page.getByTestId('start')).toBeVisible();
+    expect(await game(page, (g) => g.progress())).toEqual({ levelsCompleted: 0 });
+    await page.getByTestId('start').click();
+    await expect(page.getByTestId('errors')).toContainText('Design is ready.');
+    await expect(page.getByTestId('fatal')).toHaveCount(0);
+    for (const i of [0, 1, 2]) {
+      await page.getByTestId(`slot-${i}`).click();
+      await expect(page.getByTestId('slot-status')).toContainText('empty');
+      await expect(page.getByTestId('load-slot')).toBeDisabled();
+    }
+    // The builder is still usable, and saving over a damaged slot works.
+    await page.getByTestId('slider-armor-front').fill('90');
+    await page.getByTestId('save-slot').click();
+    await expect(page.getByTestId('toast')).toContainText('Saved');
+    await page.getByTestId('fight').click();
+    await expect(page.getByTestId('level-1')).toBeEnabled();
+    expect(w.errors).toEqual([]);
+  });
+
+  test('shows a readable message instead of a blank page when WebGL is unavailable', async ({ page }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (e) => pageErrors.push(e.message));
+    await page.addInitScript(() => {
+      HTMLCanvasElement.prototype.getContext = function () {
+        return null;
+      } as typeof HTMLCanvasElement.prototype.getContext;
+    });
+    await page.goto('/');
+    await expect(page.getByTestId('start')).toBeVisible(); // the menu itself needs no WebGL
+    await page.getByTestId('start').click();
+    const fatal = page.getByTestId('fatal');
+    await expect(fatal).toBeVisible();
+    await expect(fatal).toContainText('WebGL is unavailable');
+    expect((await page.locator('#app').innerText()).trim().length).toBeGreaterThan(10);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('pause: Esc opens the menu and Quit goes back to the builder', async ({ page }) => {
+    const w = watchErrors(page);
+    await startLevelByUi(page, 1);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('pause-menu')).toBeVisible();
+    await page.getByTestId('quit').click();
+    expect(await game(page, (g) => g.screen())).toBe('builder');
+    expect(w.errors).toEqual([]);
+  });
+});

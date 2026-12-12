@@ -50,7 +50,18 @@ export const TUNING = {
   FLIP_SECONDS: 3,
   ARENA_HALF: 95,
   GROUND_HALF: 100,
+  /** Natural frequency (rad/s) of the soft spring that keeps two tanks apart. */
+  PUSH_OMEGA: 10,
+  /** Damping ratio of that spring (applied while the tanks close in). */
+  PUSH_DAMPING: 0.8,
 } as const;
+
+/** Collision groups: tank hulls collide with the ground and obstacles, never with each other (see SimWorld.pushApart). */
+const GROUP_WORLD = 0x0001;
+const GROUP_HULL = 0x0002;
+const HULL_GROUPS = (GROUP_HULL << 16) | GROUP_WORLD;
+/** Suspension rays see the world only, not other tanks' hulls. */
+const RAY_GROUPS = (0xffff << 16) | GROUP_WORLD;
 
 const T = TUNING;
 const STEEL = 7850; // kg/m3, as in tank/design.ts
@@ -282,7 +293,11 @@ export class SimTank {
             )
           : collider.setDensity(0);
       world.createCollider(
-        collider.setFriction(0).setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min).setRestitution(0),
+        collider
+          .setFriction(0)
+          .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
+          .setRestitution(0)
+          .setCollisionGroups(HULL_GROUPS),
         this.body,
       );
     });
@@ -360,6 +375,31 @@ export class SimTank {
     this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
   }
 
+  /** Ground-plane box under the hull and tracks: centre, forward and right unit vectors, half extents. */
+  footprint(): { c: [number, number]; f: [number, number]; r: [number, number]; hf: number; hr: number } | null {
+    const { pos, quat } = this.pose();
+    const f = qRotate(quat, [0, 0, 1]);
+    const len = Math.hypot(f[0], f[2]);
+    if (len < 0.3) return null;
+    const fx = f[0] / len;
+    const fz = f[2] / len;
+    const { min, max } = this.hullBounds;
+    const halfW = max[0] + this.design.running.trackWidth + 0.03;
+    const mid = (min[2] + max[2]) / 2;
+    return {
+      c: [pos[0] + fx * mid, pos[2] + fz * mid],
+      f: [fx, fz],
+      r: [fz, -fx],
+      hf: (max[2] - min[2]) / 2,
+      hr: halfW,
+    };
+  }
+
+  /** @internal Adds a horizontal impulse at the centre of mass. */
+  push(x: number, z: number): void {
+    this.body.applyImpulse({ x, y: 0, z }, true);
+  }
+
   private forward(): V3 {
     return qRotate(this.pose().quat, [0, 0, 1]);
   }
@@ -407,7 +447,7 @@ export class SimTank {
         ray.length,
         true,
         undefined,
-        undefined,
+        RAY_GROUPS,
         undefined,
         body,
       );
@@ -582,6 +622,53 @@ export class SimWorld {
     return hits;
   }
 
+  /**
+   * Tank hulls do not collide with each other in Rapier: two convex hulls ride up each other and launch
+   * a tank. Instead a soft spring pushes overlapping ground footprints apart, so tanks block each other
+   * (a full-throttle shove settles at a few centimetres of overlap) without a violent contact.
+   */
+  private pushApart(dt: number): void {
+    const n = this.tanks.length;
+    for (let i = 0; i < n; i++) {
+      const a = this.tanks[i];
+      const fa = a.footprint();
+      if (!fa) continue;
+      for (let j = i + 1; j < n; j++) {
+        const b = this.tanks[j];
+        const fb = b.footprint();
+        if (!fb) continue;
+        const dx = fb.c[0] - fa.c[0];
+        const dz = fb.c[1] - fa.c[1];
+        let depth = Infinity;
+        let axis: [number, number] = [0, 0];
+        for (const u of [fa.f, fa.r, fb.f, fb.r]) {
+          const sep = Math.abs(dx * u[0] + dz * u[1]);
+          const reach = (f: typeof fa): number =>
+            f.hf * Math.abs(f.f[0] * u[0] + f.f[1] * u[1]) + f.hr * Math.abs(f.r[0] * u[0] + f.r[1] * u[1]);
+          const overlap = reach(fa) + reach(fb) - sep;
+          if (overlap <= 0) {
+            depth = 0;
+            break;
+          }
+          if (overlap < depth) {
+            depth = overlap;
+            axis = dx * u[0] + dz * u[1] >= 0 ? [u[0], u[1]] : [-u[0], -u[1]];
+          }
+        }
+        if (depth <= 0 || !Number.isFinite(depth)) continue;
+        const va = a.body.linvel();
+        const vb = b.body.linvel();
+        const closing = (va.x - vb.x) * axis[0] + (va.z - vb.z) * axis[1];
+        const mu = (a.mass() * b.mass()) / (a.mass() + b.mass());
+        const w = T.PUSH_OMEGA;
+        const force = mu * w * w * Math.min(depth, 1) + 2 * T.PUSH_DAMPING * mu * w * Math.max(0, closing);
+        const j2 = force * dt;
+        a.push(-axis[0] * j2, -axis[1] * j2);
+        b.push(axis[0] * j2, axis[1] * j2);
+      }
+    }
+  }
+
   /** Advances the simulation by dt seconds in fixed 1/60 s sub-steps. */
   step(dt: number): void {
     this.acc = Math.min(this.acc + Math.max(0, dt), 0.25);
@@ -589,6 +676,7 @@ export class SimWorld {
     while (this.acc >= h - 1e-9) {
       this.acc -= h;
       for (const t of this.tanks) t.applyForces(h);
+      this.pushApart(h);
       this.rapier.step();
       for (const t of [...this.tanks]) t.postStep(h);
     }
