@@ -56,6 +56,16 @@ export class BuilderModel {
     return this.reshape(target, (shape) => shape.map((p, i) => (i === index ? next : p)));
   }
 
+  /** Sets the half widths of several points at once (a dragged side edge); all or nothing. */
+  setWidths(target: ShapeTarget, indices: number[], widths: number[]): boolean {
+    const shape = shapeOf(this.current, target);
+    if (!shape || !widths.every(Number.isFinite) || indices.some((i) => !shape[i])) return false;
+    const key = target === 'turret' ? 'turretW' : 'hullW';
+    return this.reshape(target, (s) =>
+      s.map((p, i) => (indices.includes(i) ? { ...p, w: clampTo(widths[indices.indexOf(i)], key) } : p)),
+    );
+  }
+
   addPoint(target: ShapeTarget, p: ShapePoint): boolean {
     if (!finite(p)) return false;
     return this.reshape(target, (shape) => [...shape, clampPoint(p, target)]);
