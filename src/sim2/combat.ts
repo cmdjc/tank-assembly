@@ -1,4 +1,5 @@
-import { raySolid, raySolids, type Solid } from '../tank/geometry';
+import { applyShell, HP, hitGun, hitTrack } from '../tank/damage';
+import { raySolid, raySolids, type Face, type Solid } from '../tank/geometry';
 import { gunSpec } from '../tank/parts';
 import type { GunSlot } from '../tank/design';
 import type { V3 } from '../tank/types';
@@ -63,37 +64,108 @@ export interface GunState {
   mount: V3;
 }
 
+const MANTLET_RADIUS = 0.35;
+
+const sub3 = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dot3 = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const lerp3 = (a: V3, b: V3, t: number): V3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+
+/** Distance from p to the infinite line through o along unit d. */
+function lineDistance(p: V3, o: V3, d: V3): number {
+  const v = sub3(p, o);
+  const along = dot3(v, d);
+  return Math.hypot(v[0] - d[0] * along, v[1] - d[1] * along, v[2] - d[2] * along);
+}
+
+/** Entry parameter of segment a->b into the barrel of gun g (a box round the tube), or null. */
+function segmentBarrel(t: SimTank, g: GunState, a: V3, b: V3): number | null {
+  const gun = g.slot === 'turret' ? t.design.turret?.gun : t.design.casemate?.gun;
+  if (!gun) return null;
+  const o = originLocal(t, g);
+  const f = dirLocal(g);
+  const right: V3 = [Math.cos(g.yaw), 0, -Math.sin(g.yaw)];
+  const up: V3 = [f[1] * right[2] - f[2] * right[1], f[2] * right[0] - f[0] * right[2], f[0] * right[1] - f[1] * right[0]];
+  const to = (p: V3): V3 => {
+    const v = sub3(p, o);
+    return [dot3(v, right), dot3(v, up), dot3(v, f)];
+  };
+  const r = (gun.caliber / 1000) * 0.8 * 1.35 + 0.013;
+  return segmentBox(to(a), to(b), [-r, -r, 0], [r, r, gunSpec(gun).barrel]);
+}
+
 /**
- * Finds where shell segment a->b (world coordinates) first enters `target`.
- * Stub: the first hull or turret solid crossed counts as a penetration. Task 8 replaces this.
+ * Resolves shell segment a->b (world coordinates) against `target`. Tracks and barrels take the
+ * hit when they are crossed before any armor; otherwise the first plate crossed decides between
+ * penetration, bounce and ricochet (see tank/damage.ts).
  */
-export let resolveHit: (target: SimTank, a: V3, b: V3, shell: Shell, rng: () => number) => HitEvent | null = (
-  target,
-  a,
-  b,
-  shell,
-) => {
+export function resolveHit(target: SimTank, a: V3, b: V3, shell: Shell, rng: () => number): HitEvent | null {
   const la = target.toLocal(a);
   const lb = target.toLocal(b);
-  let best: number | null = null;
+  const d = target.design;
+  const wasAlive = target.status().alive;
+
+  type Pick =
+    | { t: number; kind: 'hull'; face: Face; index: number }
+    | { t: number; kind: 'turret'; face: Face }
+    | { t: number; kind: 'track'; side: 'left' | 'right' }
+    | { t: number; kind: 'gun'; slot: GunSlot };
+  let best: Pick | null = null;
+  const consider = (p: Pick): void => {
+    if (!best || p.t < best.t) best = p;
+  };
+
   const hull = raySolids(target.hullSolids, la, lb);
-  if (hull) best = hull.t;
-  if (target.turretSolid) {
-    const pivot = target.turretPivotLocal()!;
-    const hit = raySolid(target.turretSolid, toTurretFrame(la, pivot, target.turretYaw), toTurretFrame(lb, pivot, target.turretYaw));
-    if (hit && (best === null || hit.t < best)) best = hit.t;
+  if (hull) consider({ t: hull.t, kind: 'hull', face: hull.face, index: hull.index });
+  const pivot = target.turretPivotLocal();
+  const yaw = target.turretYaw;
+  let ta: V3 | null = null;
+  let tb: V3 | null = null;
+  if (target.turretSolid && pivot) {
+    ta = toTurretFrame(la, pivot, yaw);
+    tb = toTurretFrame(lb, pivot, yaw);
+    const hit = raySolid(target.turretSolid, ta, tb);
+    if (hit) consider({ t: hit.t, kind: 'turret', face: hit.face });
   }
-  if (best === null) return null;
-  const local: V3 = [la[0] + (lb[0] - la[0]) * best, la[1] + (lb[1] - la[1]) * best, la[2] + (lb[2] - la[2]) * best];
-  return {
+  for (const box of target.trackBoxes) {
+    const u = segmentBox(la, lb, box.min, box.max);
+    if (u !== null) consider({ t: u, kind: 'track', side: box.side });
+  }
+  for (const g of target.guns) {
+    const u = segmentBarrel(target, g, la, lb);
+    if (u !== null) consider({ t: u, kind: 'gun', slot: g.slot });
+  }
+  const pick = best as Pick | null;
+  if (!pick) return null;
+
+  const local = lerp3(la, lb, pick.t);
+  const event = (result: HitEvent['result'], damaged: string[]): HitEvent => ({
     shooter: shell.owner,
     target: target.uid,
-    result: 'penetrated',
-    damaged: [],
-    killed: false,
+    result,
+    damaged,
+    killed: wasAlive && !target.status().alive,
     point: target.toWorld(local),
-  };
-};
+  });
+
+  if (pick.kind === 'track') return event('track', hitTrack(target.damage, pick.side, shell));
+  if (pick.kind === 'gun') return event('gun', hitGun(target.damage, pick.slot, shell));
+
+  // Mantlet: a front plate near the gun axis counts as the thicker of plate and mantlet.
+  const gun = pick.kind === 'turret' ? target.guns.find((g) => g.slot === 'turret') : target.guns.find((g) => g.slot === 'casemate');
+  let mantlet: number | undefined;
+  if (gun && pick.face.cls === 'front') {
+    const cfg = pick.kind === 'turret' ? d.turret?.gun : d.casemate?.gun;
+    if (cfg && lineDistance(local, originLocal(target, gun), dirLocal(gun)) <= MANTLET_RADIUS) mantlet = cfg.mantlet;
+  }
+  let res: { result: 'penetrated' | 'bounced' | 'ricochet'; damaged: string[] };
+  if (pick.kind === 'turret' && ta && tb) {
+    const p = lerp3(ta, tb, pick.t);
+    res = applyShell(d, target.damage, { solid: 'turret', face: pick.face, point: p, dir: sub3(tb, ta), mantlet, turretYaw: yaw }, shell, rng);
+  } else {
+    res = applyShell(d, target.damage, { solid: 'hull', face: pick.face, point: local, dir: sub3(lb, la), mantlet }, shell, rng);
+  }
+  return event(res.result, res.damaged);
+}
 
 /** Shortest signed angle difference a - b in (-pi, pi]. */
 function angleDiff(a: number, b: number): number {
@@ -128,6 +200,23 @@ function frontZ(solids: Solid[], y: number): number {
   return Math.max(...solids.flatMap((s) => s.faces.flatMap((f) => f.verts.map((v) => v[2]))), 0);
 }
 
+/** `disabled` reads from the tank's damage (barrel destroyed, or the tank exploded). */
+function gunState(t: SimTank, slot: GunSlot, mount: V3): GunState {
+  return {
+    slot,
+    yaw: 0,
+    pitch: 0,
+    reload: 0,
+    mount,
+    get disabled() {
+      return t.damage.exploded || t.damage.guns[slot] <= 0;
+    },
+    set disabled(v: boolean) {
+      t.damage.guns[slot] = v ? 0 : HP.gun;
+    },
+  };
+}
+
 /** Builds the gun list of a freshly spawned tank. */
 export function createGuns(t: SimTank): GunState[] {
   const out: GunState[] = [];
@@ -135,11 +224,11 @@ export function createGuns(t: SimTank): GunState[] {
   const pivot = t.turretPivotLocal();
   if (d.turret && pivot && t.turretSolid) {
     const y = Number.isFinite(d.turret.gunY) ? d.turret.gunY : 0;
-    out.push({ slot: 'turret', yaw: 0, pitch: 0, reload: 0, disabled: false, mount: [0, y, frontZ([t.turretSolid], y)] });
+    out.push(gunState(t, 'turret', [0, y, frontZ([t.turretSolid], y)]));
   }
   if (d.casemate && t.hullSolids.length) {
     const y = Number.isFinite(d.casemate.y) ? d.casemate.y : 0;
-    out.push({ slot: 'casemate', yaw: 0, pitch: 0, reload: 0, disabled: false, mount: [0, y, frontZ(t.hullSolids, y)] });
+    out.push(gunState(t, 'casemate', [0, y, frontZ(t.hullSolids, y)]));
   }
   return out;
 }
