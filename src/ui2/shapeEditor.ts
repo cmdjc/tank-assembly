@@ -18,6 +18,7 @@ export interface EditorLink {
 }
 
 export interface ShapeEditor {
+  el: HTMLElement;
   render(): void;
   dispose(): void;
 }
@@ -180,6 +181,24 @@ export function createShapeEditor(
     }
   }
 
+  /** Turret-mounted ammo racks, in the turret's own frame. */
+  function drawTurretRacks(d: Design): void {
+    const errors = model.errors();
+    for (const i of d.internals) {
+      if (i.mount !== 'turret') continue;
+      const b = internalBox(i, d);
+      const a = side ? 1 : 0;
+      if (![b.min[a], b.max[a], b.min[2], b.max[2]].every(Number.isFinite)) continue;
+      const bad = errors.some((e) => e.includes(`"${i.id}"`));
+      polygon(
+        [[b.min[2], b.min[a]], [b.max[2], b.min[a]], [b.max[2], b.max[a]], [b.min[2], b.max[a]]],
+        bad ? 'internal bad' : 'internal',
+      );
+      const [x, y] = toPx((b.min[2] + b.max[2]) / 2, (b.min[a] + b.max[a]) / 2);
+      draw('text', { class: bad ? 'internal-name bad' : 'internal-name', x, y: y + 3, 'text-anchor': 'middle' }, i.kind);
+    }
+  }
+
   /** Outline corners in view coordinates, each tagged with its shape index and half (top view). */
   function corners(): { index: number; mirror: number; at: XY }[] {
     const all = shape().flatMap((p, index) =>
@@ -196,6 +215,11 @@ export function createShapeEditor(
     svg.replaceChildren();
     drawGrid();
     if (target !== 'turret') drawContext(model.design);
+    else drawTurretRacks(model.design);
+    if (!shapeOf(model.design, target)) {
+      const hint = target === 'turret' ? 'This tank has no turret. Add one in the Turret tab.' : 'No superstructure. Add one in its tab.';
+      draw('text', { class: 'hint', x: svg.clientWidth / 2, y: svg.clientHeight / 2, 'text-anchor': 'middle' }, hint);
+    }
 
     const s = shape();
     polygon(
@@ -331,6 +355,7 @@ export function createShapeEditor(
   resizes.observe(svg);
 
   return {
+    el: box,
     render,
     dispose() {
       resizes.disconnect();

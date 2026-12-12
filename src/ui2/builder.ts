@@ -1,15 +1,19 @@
 import * as THREE from 'three';
 import { buildDesignMesh, disposeObject, type TankVisual } from '../render/tankMesh';
+import { maxCaliber } from '../tank/design';
 import { boundsOf, hullSolids } from '../tank/geometry';
+import { ammoSpec, engineSpec, fuelSpec, gunSpec } from '../tank/parts';
 import { casematePreset, leePreset, scoutPreset } from '../tank/presets';
 import { runningLayout } from '../tank/running';
-import { LIMITS, type Design, type Running } from '../tank/types';
+import { listDesigns, loadDesign, saveDesign, SLOT_COUNT } from '../tank/storage';
+import { LIMITS, type Design, type Internal, type Running } from '../tank/types';
 import { BuilderModel, clampTo, type ShapeTarget } from './builderModel';
+import { createInternalsView, KIND_NAME, type InternalsLink } from './internalsView';
 import { createShapeEditor, type EditorLink } from './shapeEditor';
 import { createViewEdit } from './viewEdit';
 
 const CSS = `
-.tk-wrap { display:grid; grid-template-columns:minmax(0,1fr) 340px; grid-template-rows:minmax(0,1fr) 290px; width:100%; height:100%; background:#1b1f24; color:#e8e8e8; font:13px system-ui,sans-serif; user-select:none; }
+.tk-wrap { display:grid; grid-template-columns:minmax(0,1fr) 380px; grid-template-rows:minmax(0,1fr) 290px; width:100%; height:100%; background:#1b1f24; color:#e8e8e8; font:13px system-ui,sans-serif; user-select:none; }
 .tk-view { position:relative; min-width:0; min-height:0; }
 .tk-view canvas { position:absolute; inset:0; width:100%; height:100%; cursor:default; touch-action:none; }
 .tk-readout { position:absolute; left:10px; bottom:10px; max-width:70%; background:#1b1f24d9; border:1px solid #4a525c; border-radius:4px; padding:5px 10px; color:#ffd35c; font-size:12px; pointer-events:none; opacity:0; transition:opacity .12s; }
@@ -21,7 +25,17 @@ const CSS = `
 .tk-editor-head { display:flex; gap:10px; align-items:baseline; padding:5px 8px; white-space:nowrap; overflow:hidden; }
 .tk-editor-head span { color:#8d9aa8; font-size:11px; overflow:hidden; text-overflow:ellipsis; }
 .tk-editor svg { flex:1; width:100%; min-height:0; touch-action:none; }
+.tk-editor[hidden] { display:none; }
 .tk-editor line { stroke-width:1; }
+.tk-editor .shape.upper { fill:#7c9a6026; stroke-dasharray:6 3; }
+.tk-editor rect.internal { stroke-dasharray:none; stroke-width:1.5; cursor:grab; }
+.tk-editor rect.k-engine { fill:#b04a3a66; stroke:#e0836f; }
+.tk-editor rect.k-fuel { fill:#d9a03266; stroke:#f0c565; }
+.tk-editor rect.k-ammo { fill:#c9b45866; stroke:#e6d58a; }
+.tk-editor rect.internal.sel { stroke:#fff; stroke-width:2.5; }
+.tk-editor rect.internal.bad { stroke:#ff4a3a; fill:#ff4a3a55; stroke-dasharray:5 3; }
+.tk-editor .internal-name { fill:#e8e0c0; font-size:10px; }
+.tk-editor .internal-name.bad { fill:#ffb0a4; }
 .tk-editor .minor { stroke:#272d35; } .tk-editor .major { stroke:#333b45; } .tk-editor .axis { stroke:#56616e; }
 .tk-editor text { font-size:10px; fill:#6f7c8a; pointer-events:none; }
 .tk-editor .hint { fill:#9fb0c0; font-size:11px; }
@@ -45,7 +59,8 @@ const CSS = `
 .tk-row { display:flex; gap:6px; margin-bottom:6px; align-items:center; }
 .tk-row > * { flex:1; min-width:0; }
 .tk-row > .tk-narrow { flex:none; }
-.tk-tabs { display:flex; gap:2px; padding:4px 10px 0; border-bottom:1px solid #4a525c; }
+.tk-tabs { display:flex; flex-wrap:wrap; gap:2px; padding:4px 10px 0; border-bottom:1px solid #4a525c; }
+.tk-tabs button { padding:4px 7px !important; font-size:12px; }
 .tk-panel .tk-tabs button { border-bottom:none; border-radius:4px 4px 0 0; }
 .tk-scroll { flex:1; min-height:0; overflow-y:auto; padding:8px 10px; }
 .tk-scroll h3 { margin:12px 0 5px; font-size:11px; text-transform:uppercase; letter-spacing:.08em; color:#9fb0c0; }
@@ -54,6 +69,17 @@ const CSS = `
 .tk-slider output { color:#ffd35c; font-variant-numeric:tabular-nums; }
 .tk-slider input { width:100%; margin:2px 0 0; accent-color:#8fd16a; }
 .tk-label { margin:6px 0 3px; }
+.tk-note { margin:4px 0 8px; color:#9fb0c0; font-size:12px; line-height:1.4; }
+.tk-note.warn { color:#ff9a8a; }
+.tk-list { display:flex; flex-direction:column; gap:3px; margin-bottom:6px; }
+.tk-list button { text-align:left; display:flex; justify-content:space-between; gap:8px; }
+.tk-list button.bad { border-color:#ff6b5a; color:#ffb0a4; }
+.tk-list button.on { background:#3d4f33; border-color:#8fd16a; color:#e8e8e8; }
+.tk-list button.bad.on { background:#5a2f2a; border-color:#ff6b5a; }
+.tk-slot { flex:none !important; width:34px; padding:5px 0 !important; text-align:center; }
+.tk-slot.full { border-color:#8fd16a; }
+.tk-check { display:flex; gap:8px; align-items:center; margin:2px 0 6px; }
+.tk-check input { flex:none; }
 .tk-stats { display:grid; grid-template-columns:auto 1fr; gap:2px 10px; margin:0; }
 .tk-stats dt { color:#9aa6b2; } .tk-stats dd { margin:0; text-align:right; font-variant-numeric:tabular-nums; }
 .tk-stats dd.over { color:#ff9a8a; }
@@ -75,6 +101,8 @@ interface Tab {
   id: string;
   label: string;
   target: ShapeTarget;
+  /** The bottom views show the internals instead of the shape. */
+  internals?: boolean;
   /** Fills the tab body and returns a function that updates it from the design. */
   build(body: HTMLElement): () => void;
 }
@@ -86,7 +114,7 @@ interface SliderSpec {
   step: number;
   get(d: Design): number;
   set(d: Design, value: number): void;
-  format(value: number): string;
+  format(value: number, d: Design): string;
 }
 
 export function mountBuilder(
@@ -138,7 +166,7 @@ export function mountBuilder(
   renderer.setPixelRatio(window.devicePixelRatio);
   const canvas = renderer.domElement;
   view.appendChild(canvas);
-  make('div', view, 'tk-tip', 'Drag empty space to orbit · wheel to zoom · drag a highlighted edge, barrel or end wheel to reshape · Ctrl+Z / Ctrl+Y undo, redo');
+  make('div', view, 'tk-tip', 'Drag empty space to orbit · wheel to zoom · drag a highlighted edge, barrel, end wheel or (in x-ray) internal part · Ctrl+Z / Ctrl+Y undo, redo');
   const readout = make('div', view, 'tk-readout');
   readout.dataset.testid = 'readout';
   const toast = make('div', view, 'tk-toast');
@@ -181,15 +209,21 @@ export function mountBuilder(
   let tank: THREE.Group | null = null;
   let visual: TankVisual | null = null;
   let drawn: Design | null = null;
+  let drawnXray = false;
+  let xrayOn = true;
+  const ilink: InternalsLink = { selected: null, dragging: false };
+  /** X-ray shows the internals; it is on while the Internals tab is open. */
+  const xrayNow = (): boolean => active.internals === true && xrayOn;
   function rebuildTank(): void {
     const d = model.design;
-    if (d === drawn) return;
+    if (d === drawn && drawnXray === xrayNow()) return;
     drawn = d;
+    drawnXray = xrayNow();
     if (tank) {
       scene.remove(tank);
       disposeObject(tank);
     }
-    visual = buildDesignMesh(d);
+    visual = buildDesignMesh(d, { xray: drawnXray });
     tank = visual.root;
     // Stand the tracks on the grid; hold still while dragging so the model does not slide under the pointer.
     const box = boundsOf(hullSolids(d));
@@ -217,6 +251,12 @@ export function mountBuilder(
     notify,
     onChange: () => refresh(),
     redraw: () => (dirty = true),
+    xray: () => drawnXray,
+    selected: () => (xrayNow() ? ilink.selected : null),
+    onSelect: (id) => {
+      ilink.selected = id;
+      refresh();
+    },
   });
 
   let orbit: { x: number; y: number } | null = null;
@@ -288,6 +328,44 @@ export function mountBuilder(
     });
   }
 
+  // Save slots: pick one, then Save or Load.
+  const slotRow = make('div', head, 'tk-row');
+  make('span', slotRow, 'tk-narrow', 'Save slot');
+  let slot = 0;
+  let saved = listDesigns(opts.store);
+  const slotButtons = Array.from({ length: SLOT_COUNT }, (_, i) => {
+    const b = button(slotRow, `slot-${i}`, String(i + 1), () => {
+      slot = i;
+      refresh();
+    });
+    b.className = 'tk-slot';
+    return b;
+  });
+  const slotActions = make('div', head, 'tk-row');
+  const saveButton = button(slotActions, 'save-slot', 'Save', () => {
+    if (saveDesign(slot, model.design, opts.store)) {
+      saved = listDesigns(opts.store);
+      notify(`Saved "${model.design.name}" in slot ${slot + 1}.`);
+    } else {
+      notify('Could not save: the browser is blocking or has filled its storage.');
+    }
+    refresh();
+  });
+  const loadButton = button(slotActions, 'load-slot', 'Load', () => {
+    const d = loadDesign(slot, opts.store);
+    saved = listDesigns(opts.store);
+    if (d) {
+      model.load(d);
+      notify(`Loaded "${d.name}" from slot ${slot + 1}.`);
+    } else {
+      notify(`Slot ${slot + 1} is empty or its data is damaged.`);
+    }
+    refresh();
+  });
+  const slotStatus = make('span', slotActions, 'tk-note');
+  slotStatus.dataset.testid = 'slot-status';
+  slotStatus.style.margin = '0';
+
   const tabBar = make('div', panel, 'tk-tabs');
   const scroll = make('div', panel, 'tk-scroll');
 
@@ -315,7 +393,7 @@ export function mountBuilder(
     return () => {
       const v = spec.get(model.design);
       input.value = String(v);
-      output.textContent = spec.format(v);
+      output.textContent = spec.format(v, model.design);
     };
   }
 
@@ -342,7 +420,199 @@ export function mountBuilder(
   const metres = (v: number): string => `${v.toFixed(2)} m`;
   const all = (updates: (() => void)[]) => () => updates.forEach((u) => u());
 
-  // Task 6 appends Turret, Hull gun and Internals tabs here.
+  /** Caliber, barrel length and mantlet sliders for a gun, with its derived numbers underneath. */
+  function gunControls(parent: HTMLElement, slot: 'turret' | 'casemate'): () => void {
+    const gun = (d: Design) => (slot === 'turret' ? d.turret! : d.casemate!).gun;
+    const updates = [
+      slider(parent, {
+        id: `${slot}-caliber`,
+        label: 'Caliber (shell diameter)',
+        range: LIMITS.caliber,
+        step: 1,
+        get: (d) => gun(d).caliber,
+        set: (d, v) => void (gun(d).caliber = v),
+        format: mm,
+      }),
+      slider(parent, {
+        id: `${slot}-length`,
+        label: 'Barrel length',
+        range: LIMITS.gunLength,
+        step: 1,
+        get: (d) => gun(d).length,
+        set: (d, v) => void (gun(d).length = v),
+        format: (v, d) => `${v} calibers, ${((v * gun(d).caliber) / 1000).toFixed(2)} m`,
+      }),
+      slider(parent, {
+        id: `${slot}-mantlet`,
+        label: 'Mantlet (armor around the gun)',
+        range: LIMITS.mantlet,
+        step: 1,
+        get: (d) => gun(d).mantlet,
+        set: (d, v) => void (gun(d).mantlet = v),
+        format: mm,
+      }),
+    ];
+    const note = make('p', parent, 'tk-note');
+    note.dataset.testid = `${slot}-gun-stats`;
+    return () => {
+      updates.forEach((u) => u());
+      const spec = gunSpec(gun(model.design));
+      note.textContent = `Penetrates ${spec.penetration.toFixed(0)} mm of armor · reload ${spec.reload.toFixed(1)} s · shell speed ${spec.shellSpeed.toFixed(0)} · gun weighs ${spec.mass.toFixed(0)} kg`;
+    };
+  }
+
+  /** Internals tab: add parts, pick one from the list, and adjust it. */
+  function buildInternalsTab(body: HTMLElement): () => void {
+    const check = make('label', body, 'tk-check');
+    const xray = make('input', check);
+    xray.type = 'checkbox';
+    xray.checked = true;
+    xray.dataset.testid = 'xray';
+    make('span', check, '', 'X-ray view: see through the armor and the wheels');
+    xray.addEventListener('change', () => {
+      xrayOn = xray.checked;
+      refresh();
+    });
+
+    make('h3', body, '', 'Add a part');
+    const addRow = make('div', body, 'tk-row');
+    const add = (kind: Internal['kind'], label: string, testid: string): HTMLButtonElement =>
+      button(addRow, testid, label, () => {
+        const id = model.addInternal(kind, 'hull');
+        if (id === null) notify(`There is no free spot for another ${KIND_NAME[kind].toLowerCase()} in the hull. Make room first.`);
+        else ilink.selected = id;
+        refresh();
+      });
+    add('engine', '+ Engine', 'add-engine');
+    add('fuel', '+ Fuel tank', 'add-fuel');
+    add('ammo', '+ Ammo rack', 'add-ammo');
+    const turretRow = make('div', body, 'tk-row');
+    const turretAdd = button(turretRow, 'add-ammo-turret', '+ Ammo rack in the turret', () => {
+      const id = model.addInternal('ammo', 'turret');
+      if (id === null) notify('There is no free spot in the turret.');
+      else ilink.selected = id;
+      refresh();
+    });
+
+    make('h3', body, '', 'Parts (click one, or click it in a view)');
+    const list = make('div', body, 'tk-list');
+    list.dataset.testid = 'internal-list';
+    const details = make('div', body);
+    details.dataset.testid = 'internal-details';
+    let built = '';
+    let detailUpdates: (() => void)[] = [];
+    let info: HTMLElement | null = null;
+    let problems: HTMLElement | null = null;
+
+    const part = (d: Design): Internal | undefined => d.internals.find((i) => i.id === ilink.selected);
+
+    function buildDetails(i: Internal): void {
+      details.replaceChildren();
+      const id = i.id;
+      const mine = (d: Design): Internal => d.internals.find((x) => x.id === id)!;
+      const field = (d: Design, key: string): number => (mine(d) as unknown as Record<string, number>)[key];
+      const setField = (d: Design, key: string, v: number): void => void ((mine(d) as unknown as Record<string, number>)[key] = v);
+      const num = (key: string, label: string, range: [number, number], step: number, unit: string, digits = 0) =>
+        slider(details, {
+          id: `internal-${key}`,
+          label,
+          range,
+          step,
+          get: (d) => field(d, key),
+          set: (d, v) => setField(d, key, v),
+          format: (v) => `${v.toFixed(digits)} ${unit}`.trim(),
+        });
+      make('h3', details, '', `${KIND_NAME[i.kind]} "${i.id}"${i.mount === 'turret' ? ' (in the turret)' : ''}`);
+      detailUpdates = [];
+      if (i.kind === 'engine') {
+        detailUpdates.push(num('cylinders', 'Cylinders', LIMITS.cylinders, 1, ''));
+        detailUpdates.push(num('bore', 'Bore (cylinder width)', LIMITS.bore, 1, 'mm'));
+        detailUpdates.push(num('stroke', 'Stroke (piston travel)', LIMITS.stroke, 1, 'mm'));
+      } else if (i.kind === 'fuel') {
+        detailUpdates.push(num('length', 'Tank length', LIMITS.fuelLength, 0.05, 'm', 2));
+        detailUpdates.push(num('radius', 'Tank radius', LIMITS.fuelRadius, 0.01, 'm', 2));
+      } else {
+        detailUpdates.push(num('rounds', 'Rounds', LIMITS.rounds, 1, ''));
+      }
+      info = make('p', details, 'tk-note');
+      info.dataset.testid = 'internal-info';
+      problems = make('p', details, 'tk-note warn');
+      problems.dataset.testid = 'internal-problems';
+
+      make('h3', details, '', 'Position (centre, metres)');
+      const turret = i.mount === 'turret';
+      const ranges: [number, number][] = turret
+        ? [[-LIMITS.turretW[1], LIMITS.turretW[1]], [0, LIMITS.turretY[1]], LIMITS.turretZ]
+        : [[-LIMITS.hullW[1], LIMITS.hullW[1]], LIMITS.hullY, LIMITS.hullZ];
+      (['x', 'y', 'z'] as const).forEach((axis, k) => {
+        detailUpdates.push(
+          slider(details, {
+            id: `internal-${axis}`,
+            label: { x: 'Left (+) / right (-)', y: 'Height', z: 'Along the hull (front is +)' }[axis],
+            range: ranges[k],
+            step: 0.05,
+            get: (d) => mine(d).pos[k],
+            set: (d, v) => void (mine(d).pos[k] = v),
+            format: metres,
+          }),
+        );
+      });
+      const row = make('div', details, 'tk-row');
+      button(row, 'rotate-internal', 'Turn 90°', () => {
+        model.rotateInternal(id);
+        refresh();
+      });
+      button(row, 'remove-internal', 'Remove', () => {
+        model.removeInternal(id);
+        ilink.selected = null;
+        refresh();
+      });
+    }
+
+    return () => {
+      const d = model.design;
+      turretAdd.hidden = !d.turret;
+      turretRow.hidden = !d.turret;
+      xray.checked = xrayOn;
+      if (!part(d)) ilink.selected = d.internals[0]?.id ?? null;
+      const errors = model.errors();
+      const fault = (id: string): string[] => errors.filter((e) => e.includes(`"${id}"`));
+
+      list.replaceChildren();
+      if (!d.internals.length) make('p', list, 'tk-note', 'No parts yet. A tank needs an engine, a fuel tank and an ammo rack.');
+      for (const i of d.internals) {
+        const b = button(list, `internal-${i.id}`, `${KIND_NAME[i.kind]} "${i.id}"`, () => {
+          ilink.selected = i.id;
+          refresh();
+        });
+        b.classList.toggle('on', i.id === ilink.selected);
+        b.classList.toggle('bad', fault(i.id).length > 0);
+        make('span', b, '', i.mount === 'turret' ? 'turret' : fault(i.id).length ? 'does not fit' : '');
+      }
+
+      const sel = part(d);
+      const key = sel ? `${sel.id}:${sel.kind}` : '';
+      if (key !== built) {
+        built = key;
+        details.replaceChildren();
+        info = problems = null;
+        detailUpdates = [];
+        if (sel) buildDetails(sel);
+      }
+      if (!sel) return;
+      detailUpdates.forEach((u) => u());
+      if (info) {
+        info.textContent =
+          sel.kind === 'engine'
+            ? `${engineSpec(sel).power.toFixed(0)} kW · ${engineSpec(sel).litres.toFixed(1)} L · burns ${engineSpec(sel).burn.toFixed(2)} L/s flat out · weighs ${engineSpec(sel).mass.toFixed(0)} kg`
+            : sel.kind === 'fuel'
+              ? `Holds ${fuelSpec(sel).litres.toFixed(0)} L · weighs ${fuelSpec(sel).mass.toFixed(0)} kg`
+              : `${sel.rounds} rounds for the biggest gun (${maxCaliber(d)} mm) · weighs ${ammoSpec(sel, maxCaliber(d)).mass.toFixed(0)} kg`;
+      }
+      if (problems) problems.textContent = fault(sel.id).join(' ');
+    };
+  }
+
   const tabs: Tab[] = [
     {
       id: 'hull',
@@ -442,6 +712,109 @@ export function mountBuilder(
         ]);
       },
     },
+    {
+      id: 'turret',
+      label: 'Turret',
+      target: 'turret',
+      build(body) {
+        const toggle = button(body, 'toggle-turret', '', () => {
+          model.setTurret(!model.design.turret);
+          refresh();
+        });
+        const section = make('div', body);
+        make('p', section, 'tk-note', 'The turret turns on a ring on the hull deck. Drag its points in the views below, or its barrel in the 3D view. Ammo racks can be placed inside it on the Internals tab.');
+        make('h3', section, '', 'Ring');
+        const ring = [
+          slider(section, {
+            id: 'turret-ring-z',
+            label: 'Ring position along the hull',
+            range: LIMITS.turretZ,
+            step: 0.05,
+            get: (d) => d.turret!.ringZ,
+            set: (d, v) => void (d.turret!.ringZ = v),
+            format: metres,
+          }),
+          slider(section, {
+            id: 'turret-ring-radius',
+            label: 'Ring radius',
+            range: LIMITS.ringRadius,
+            step: 0.01,
+            get: (d) => d.turret!.ringRadius,
+            set: (d, v) => void (d.turret!.ringRadius = v),
+            format: metres,
+          }),
+        ];
+        make('h3', section, '', 'Gun');
+        const gun = gunControls(section, 'turret');
+        const height = slider(section, {
+          id: 'turret-gun-y',
+          label: 'Gun height above the turret base',
+          range: [0, LIMITS.turretY[1]],
+          step: 0.01,
+          get: (d) => d.turret!.gunY,
+          set: (d, v) => void (d.turret!.gunY = v),
+          format: metres,
+        });
+        make('h3', section, '', 'Turret armor plate thickness');
+        const armor = (['front', 'side', 'rear', 'top'] as const).map((face) =>
+          slider(section, {
+            id: `turret-armor-${face}`,
+            label: { front: 'Front', side: 'Sides', rear: 'Rear', top: 'Top' }[face],
+            range: LIMITS.armor,
+            step: 1,
+            get: (d) => d.turret!.armor[face],
+            set: (d, v) => void (d.turret!.armor[face] = v),
+            format: mm,
+          }),
+        );
+        const updates = [...ring, gun, height, ...armor];
+        return () => {
+          const on = model.design.turret !== null;
+          toggle.textContent = on ? 'Remove turret (and the racks inside it)' : 'Add a turret';
+          toggle.classList.toggle('on', on);
+          section.hidden = !on;
+          if (on) updates.forEach((u) => u());
+        };
+      },
+    },
+    {
+      id: 'casemate',
+      label: 'Hull gun',
+      target: 'hull',
+      build(body) {
+        const toggle = button(body, 'toggle-casemate', '', () => {
+          model.setCasemate(!model.design.casemate);
+          refresh();
+        });
+        const section = make('div', body);
+        make('p', section, 'tk-note', 'A gun fixed in the front plate. It can only swing a few degrees, so the whole tank turns to aim it.');
+        make('h3', section, '', 'Gun');
+        const gun = gunControls(section, 'casemate');
+        const height = slider(section, {
+          id: 'casemate-y',
+          label: 'Mounting height on the front plate',
+          range: LIMITS.hullY,
+          step: 0.01,
+          get: (d) => d.casemate!.y,
+          set: (d, v) => void (d.casemate!.y = v),
+          format: metres,
+        });
+        return () => {
+          const on = model.design.casemate !== null;
+          toggle.textContent = on ? 'Remove hull gun' : 'Add a hull gun';
+          toggle.classList.toggle('on', on);
+          section.hidden = !on;
+          if (on) [gun, height].forEach((u) => u());
+        };
+      },
+    },
+    {
+      id: 'internals',
+      label: 'Internals',
+      target: 'hull',
+      internals: true,
+      build: buildInternalsTab,
+    },
   ];
 
   let active = tabs[0];
@@ -483,6 +856,10 @@ export function mountBuilder(
     }),
   );
 
+  const internalViews = (['side', 'top'] as const).map((v) =>
+    createInternalsView(editorRow, { view: v, model, link: ilink, onChange: () => refresh() }),
+  );
+
   function renderStats(errors: string[]): void {
     const s = model.stats();
     const overBudget = opts.budget !== undefined && s.cost > opts.budget;
@@ -498,6 +875,7 @@ export function mountBuilder(
         g.slot === 'turret' ? 'Turret gun' : 'Hull gun',
         `${g.penetration.toFixed(0)} mm pen, ${g.reload.toFixed(1)} s reload`,
       ]),
+      ...(s.turretTurnRate > 0 ? [['Turret turn rate', `${((s.turretTurnRate * 180) / Math.PI).toFixed(0)}° per second`] as [string, string]] : []),
       ['Ammunition', `${s.ammo} rounds`],
     ];
     statList.replaceChildren();
@@ -530,12 +908,34 @@ export function mountBuilder(
     undo.disabled = !model.canUndo;
     redo.disabled = !model.canRedo;
     renderStats(model.errors());
-    editors.forEach((e) => e.render());
+    editors.forEach((e) => {
+      e.el.hidden = active.internals === true;
+      if (!e.el.hidden) e.render();
+    });
+    internalViews.forEach((v) => {
+      v.el.hidden = active.internals !== true;
+      if (!v.el.hidden) v.render();
+    });
+    slotButtons.forEach((b, i) => {
+      b.classList.toggle('on', i === slot);
+      b.classList.toggle('full', saved[i] !== null);
+      b.title = saved[i] ? `Slot ${i + 1}: ${saved[i]!.name}` : `Slot ${i + 1}: empty`;
+    });
+    slotStatus.textContent = saved[slot] ? `Slot ${slot + 1}: ${saved[slot]!.name}` : `Slot ${slot + 1}: empty`;
+    loadButton.disabled = saved[slot] === null;
+    saveButton.title = `Save this design in slot ${slot + 1}`;
     dirty = true;
   }
 
   const onKey = (e: KeyboardEvent): void => {
-    if (!(e.ctrlKey || e.metaKey) || (e.target as HTMLElement).matches?.('input[type=text]')) return;
+    if ((e.target as HTMLElement).matches?.('input[type=text]')) return;
+    if (e.key === 'Delete' && active.internals && ilink.selected) {
+      model.removeInternal(ilink.selected);
+      ilink.selected = null;
+      refresh();
+      return;
+    }
+    if (!(e.ctrlKey || e.metaKey)) return;
     const key = e.key.toLowerCase();
     if (key !== 'z' && key !== 'y') return;
     e.preventDefault();
@@ -562,6 +962,7 @@ export function mountBuilder(
       window.clearTimeout(toastTimer);
       resizes.disconnect();
       editors.forEach((e) => e.dispose());
+      internalViews.forEach((v) => v.dispose());
       edit.dispose();
       if (tank) disposeObject(tank);
       grid.geometry.dispose();
