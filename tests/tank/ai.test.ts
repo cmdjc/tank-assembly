@@ -52,11 +52,11 @@ describe('decideAction', () => {
   });
 
   it('casemate-only tank: stops and turns the hull until the gun bears, then fires', () => {
-    const off = decideAction(view({ guns: [gun('casemate')], heading: deg(30) }), never);
+    const off = decideAction(view({ guns: [gun('casemate', deg(40))], heading: deg(30) }), never);
     expect(off.throttle).toBe(0);
     expect(off.steer).toBeGreaterThan(0);
     expect(off.fire.casemate).toBe(false);
-    const on = decideAction(view({ guns: [gun('casemate')], heading: deg(1) }), never);
+    const on = decideAction(view({ guns: [gun('casemate', deg(1))], heading: deg(1) }), never);
     expect(on.throttle).toBe(1);
     expect(on.fire.casemate).toBe(true);
   });
