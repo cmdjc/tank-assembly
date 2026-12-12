@@ -1,6 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { computeStats, maxCaliber, turretPivot, type Stats } from '../tank/design';
 import { boundsOf, buildSolid, hullSolids, type Solid } from '../tank/geometry';
+import { createDamageState, status as damageStatus, stepDamage, trackBoxes, HP, type DamageState, type TankStatus, type TrackBox } from '../tank/damage';
 import { createGuns, fireGun, muzzleOf, stepGuns, stepShells, type GunSlot, type GunState, type HitEvent, type Shell } from './combat';
 import { ammoSpec, engineSpec, fuelSpec, gunSpec } from '../tank/parts';
 import { runningLayout, TRACK_THICKNESS } from '../tank/running';
@@ -135,14 +136,59 @@ interface Ray {
 }
 
 export class SimTank {
-  /** Litres left; no drive at 0. */
-  fuel: number;
-  /** Working drive parts. */
-  mobility = { engine: true, leftTrack: true, rightTrack: true };
+  /** The single source of truth for damage; fuel, ammo, mobility and guns read from it. */
+  readonly damage: DamageState;
+  /** Hull-frame boxes round the drawn tracks. */
+  readonly trackBoxes: TrackBox[];
+  /** Working drive parts, derived from `damage` (writing false destroys the part, true repairs it). */
+  readonly mobility: { engine: boolean; leftTrack: boolean; rightTrack: boolean } = (() => {
+    const self = this;
+    const engines = () => self.design.internals.filter((i) => i.kind === 'engine');
+    return {
+      get engine() {
+        return !self.damage.exploded && engines().every((e) => self.damage.internals[e.id] > 0);
+      },
+      set engine(v: boolean) {
+        for (const e of engines()) self.damage.internals[e.id] = v ? HP.engine : 0;
+      },
+      get leftTrack() {
+        return self.damage.tracks.left > 0;
+      },
+      set leftTrack(v: boolean) {
+        self.damage.tracks.left = v ? HP.track : 0;
+      },
+      get rightTrack() {
+        return self.damage.tracks.right > 0;
+      },
+      set rightTrack(v: boolean) {
+        self.damage.tracks.right = v ? HP.track : 0;
+      },
+    };
+  })();
   /** Turret angle relative to the hull (rad); the turret gun's yaw. */
   turretYaw = 0;
+  /** Litres left; no drive at 0. */
+  get fuel(): number {
+    return this.damage.fuel;
+  }
+  set fuel(v: number) {
+    this.damage.fuel = v;
+  }
   /** Rounds left, shared by all guns. */
-  ammo: number;
+  get ammo(): number {
+    return this.damage.ammo;
+  }
+  set ammo(v: number) {
+    this.damage.ammo = v;
+  }
+  /** Drive and gun state derived from the damage. */
+  status(): TankStatus {
+    return damageStatus(this.design, this.damage);
+  }
+  /** True once the tank is destroyed (ammo explosion, or it can neither move nor shoot). */
+  get dead(): boolean {
+    return !this.status().alive;
+  }
   guns: GunState[];
   /** World point all guns try to point at. */
   aimTarget: V3 | null = null;
@@ -181,8 +227,8 @@ export class SimTank {
     const solids = hullSolids(design);
     if (!buildSolid(design.hull.shape)) throw new Error('Cannot spawn a tank: the hull shape is not a solid.');
     this.stats = computeStats(design);
-    this.fuel = this.stats.fuel;
-    this.ammo = this.stats.ammo;
+    this.damage = createDamageState(design);
+    this.trackBoxes = trackBoxes(design);
     this.turretTurnRate = this.stats.turretTurnRate;
     this.hullSolids = solids;
     this.turretSolid = design.turret ? buildSolid(design.turret.shape) : null;
@@ -342,7 +388,7 @@ export class SimTank {
     const fwd = qRotate(quat, [0, 0, 1]);
     const share = body.mass() / this.rays.length;
 
-    const powered = this.mobility.engine && this.fuel > 0;
+    const powered = this.mobility.engine && this.fuel > 0 && !this.dead;
     const { throttle, steer } = this.input;
     if (powered) {
       const load = Math.max(Math.abs(throttle), Math.abs(steer));
@@ -526,7 +572,10 @@ export class SimWorld {
     const hits: HitEvent[] = [];
     while (this.combatAcc >= h - 1e-9) {
       this.combatAcc -= h;
-      for (const t of this.tanks) stepGuns(t, h);
+      for (const t of this.tanks) {
+        stepGuns(t, h);
+        stepDamage(t.design, t.damage, h);
+      }
       this.shells = stepShells(this.tanks, this.shells, h, hits, this.obstacles, this.rng);
     }
     for (const e of hits) this.onHit?.(e);

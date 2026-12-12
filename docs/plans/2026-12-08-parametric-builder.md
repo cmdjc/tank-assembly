@@ -27,7 +27,7 @@ Stage 2: internals and guns
 - [x] Task 7: Aiming, elevation and shells
 
 Stage 3: combat game
-- [ ] Task 8: Penetration and internal damage
+- [x] Task 8: Penetration and internal damage
 - [ ] Task 9: AI, levels, budgets, balance
 - [ ] Task 10: App flow swap, fight HUD, delete old game
 - [ ] Task 11: End-to-end tests and README
@@ -258,6 +258,8 @@ export function status(d, s): { alive; canDrive; leftTrack; rightTrack; canFire:
 ```
 After penetration the segment continues through the solid; internals whose AABB it crosses (nearest first) take `shell.damage`*1.2 and each costs 30 mm of leftover penetration; stop when none left. Engine/fuel hp 100, ammo 80, track 150, gun 100. Fuel hit: leaks; 35% fire. Ammo hit with ammo>0: 40% explode → dead. Front faces within 0.35 m of a gun axis use max(mantlet, plate). Track boxes (both sides) and barrel boxes intercept shells before armor. Dead = exploded, or cannot move (engine/fuel/both tracks) and no gun can fire (disabled or out of ammo). `SimTank.status()` wraps `status`; mobility/guns/fuel/ammo read from the DamageState (single source of truth).
 **Tests:** head-on 50 mm vs pen 49 bounces / 51 penetrates; same plate at 60° needs >100; 75° ricochets; rear engine hit from behind; ammo explosion with rng→0, none with rng→1 or ammo 0; fire damages neighbours then stops; fuel leak to 0 stops tank; status death cases; mantlet.
+
+_Done. `src/tank/damage.ts` adds `createDamageState`, `penetrate`, `applyShell` (hit gains optional `mantlet`, `turretYaw`), `hitTrack`, `hitGun`, `stepDamage`, `status`, `trackBoxes`; `DamageState` gains `leaks: string[]` (holed fuel tank ids). `resolveHit` is now a real function in `sim2/combat.ts` (tracks and barrels intercept first; mantlet within 0.35 m of the gun axis). `SimTank` has `damage`, `status()`, `dead`; `fuel`, `ammo`, `mobility.*` and `GunState.disabled` are accessors over `damage` (writing false/true destroys/repairs). `stepCombat` runs `stepDamage` per tank. A turret hit continues into hull internals only if its path leaves through the turret base inside the ring. Destroyed fuel tank / ammo rack removes its litres / rounds. Fire does not detonate ammo (only shells do). Gun names: 'Turret gun', 'Hull gun'._
 
 ### Task 9: AI, levels, budgets, balance
 
