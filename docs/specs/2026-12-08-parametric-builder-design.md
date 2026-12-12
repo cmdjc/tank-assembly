@@ -46,8 +46,15 @@ Numbers below are starting values; tuning is left to the builder.
 - Turret: same editor with smaller limits; placed by sliding it along the hull's top deck; its ring diameter must fit the deck.
 - Every face is a plate classed front, side, rear, top or bottom from its normal. Hull and turret each have a thickness slider per class (bottom follows top).
 
+- Superstructure (added 2026-12-08 after the user's reference video): an optional second shapeable block on top of the lower hull, so a raised superstructure can sit behind a lower, flatter nose. Same editor and same convexity rule; it uses the hull's armor thicknesses (my call).
+- Direct 3D editing (same video): edges of hull, superstructure and turret can be grabbed on the 3D model and dragged to angle plates, with the edge highlighted. The plate's angle and effective thickness are shown while dragging (my addition). The side and top views remain.
+
+- Barrel dragging (user's second video): grab a gun barrel on the 3D model and drag along it to lengthen or shorten it; the muzzle carries a muzzle brake. Caliber stays a slider (my call).
+
 ### Running gear
 Road wheels: count 3 to 8, radius slider, style large / small bogie / interleaved (differ in mass, cost, ground pressure, speed). Sprocket front or rear (sets which end of the track a hit can disable first). Track width slider (grip versus mass). Wheels that cannot fit the hull length are rejected.
+
+Track ends (user's third video): grab the front or rear end wheel on the 3D model (highlighted orange) and drag it forward/back and up/down; the track follows. Road wheels stay put. A longer track adds mass and cost and is a bigger target (my call).
 
 ### Internals
 All are cylinders lying along the tank's length or across it (rotate toggle), dragged in an x-ray view, never overlapping each other or poking out of the hull.
