@@ -1,5 +1,5 @@
-import { EnemyController } from '../../src/sim2/enemyController';
-import { createWorld, type SimTank } from '../../src/sim2/world';
+import { EnemyController } from '../../src/sim/enemyController';
+import { createWorld, type SimTank } from '../../src/sim/world';
 import type { LevelDef } from '../../src/tank/levels';
 import type { Design } from '../../src/tank/types';
 

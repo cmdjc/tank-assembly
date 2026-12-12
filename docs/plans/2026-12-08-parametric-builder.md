@@ -29,7 +29,7 @@ Stage 2: internals and guns
 Stage 3: combat game
 - [x] Task 8: Penetration and internal damage
 - [x] Task 9: AI, levels, budgets, balance
-- [ ] Task 10: App flow swap, fight HUD, delete old game
+- [x] Task 10: App flow swap, fight HUD, delete old game
 - [ ] Task 11: End-to-end tests and README
 
 Order: 1 → 2 → (3, 4) → 5 → 5b → (6, 7, 8) → 9 → 10 → 11.
@@ -282,6 +282,8 @@ _Done. `src/tank/ai.ts` (`decideAction`, `AI`), `src/sim2/enemyController.ts` (`
 Level select shows each budget and disables levels the design's cost exceeds, with the reason. Builder shows cost against the next unbeaten level's budget. Fight: mouse ray picks a 3D point (enemy solids, else ground), left click fires turret gun (casemate if no turret), right click or Space casemate gun; a marker per gun shows where it points; HUD shows ammo, fuel, component status and hit messages ("Bounced", "Ricochet", "Penetrated: engine"). `window.__game` hook keeps its shape (screen, progress, design, startLevel, fight{ready, world, player, enemies, state(), paused(), simTime()}).
 **Tests:** unit-test a pure `hitMessage(e: HitEvent): string` and `canEnter(level, design, progress): string | null`.
 **Verify:** play level 1 in a real browser; screenshot builder, fight HUD.
+
+_Done. Old game deleted, `sim2`->`sim`, `ui2`->`ui`; old e2e removed (Task 11 rewrites it). `canEnter` is in `src/tank/levels.ts`; `hitMessage` in `src/ui/hitMessage.ts` (pure, no perspective: the HUD prefixes "You:"/"Enemy:"); `componentRows` in `src/ui/hudModel.ts`; `pickPoint` in `src/ui/fight.ts`. Hook `fight.state()` is `{won, playerAlive, playerHpFraction, enemiesAlive}` (hp fraction = mean component health, 0 when dead); `__game.design()` is the design last sent with Fight!. Builder budget = next unbeaten level's. Game aims from the mouse only after it has moved over the canvas (a test that sets `player.aimAt` must not move the mouse). Driving straight at an enemy can launch the tank off its hull (convex hulls colliding); not addressed._
 
 ### Task 11: End-to-end tests and README
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { scoutPreset } from '../../src/tank/presets';
 import type { Shape } from '../../src/tank/types';
-import { edgeSegment, edgesOf, plateInfo } from '../../src/ui2/edgeDrag';
+import { edgeSegment, edgesOf, plateInfo } from '../../src/ui/edgeDrag';
 
 const box: Shape = [
   { z: 2, y: 0, w: 1 },
