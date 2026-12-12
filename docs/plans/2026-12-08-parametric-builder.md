@@ -19,7 +19,7 @@ Stage 1: shape and drive
 - [x] Task 2: Derived stats, validation, fit, presets
 - [x] Task 3: Tank meshes
 - [x] Task 4: Sim: body and driving
-- [ ] Task 5: Builder: hull shaping, running gear, test drive
+- [x] Task 5: Builder: hull shaping, running gear, test drive
 - [ ] Task 5b: Superstructure and 3D edge dragging
 
 Stage 2: internals and guns

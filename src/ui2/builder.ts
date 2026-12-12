@@ -160,7 +160,7 @@ export function mountBuilder(
   const target = new THREE.Vector3(0, 0.6, 0);
   let theta = 0.95;
   let phi = 1.2;
-  let distance = 10;
+  let distance = 8.5;
   let dirty = true;
   const updateCamera = (): void => {
     phi = Math.min(Math.max(phi, 0.15), Math.PI / 2 - 0.02);
@@ -444,7 +444,7 @@ export function mountBuilder(
       ['Power to weight', `${(s.powerToWeight * 1000).toFixed(1)} kW/t`],
       ['Top speed', `${(s.topSpeed * 3.6).toFixed(0)} km/h`],
       ['Range', `${(s.range / 1000).toFixed(1)} km on ${s.fuel.toFixed(0)} L`],
-      ['Armor front / side / rear', `${[s.armor.front, s.armor.side, s.armor.rear].map(Math.round).join(' / ')} mm`],
+      ['Armor front / side / rear', `${[s.armor.front, s.armor.side, s.armor.rear].map((a) => (a > 0 ? Math.round(a) : 'none')).join(' / ')} mm`],
       ...s.guns.map((g): [string, string] => [
         g.slot === 'turret' ? 'Turret gun' : 'Hull gun',
         `${g.penetration.toFixed(0)} mm pen, ${g.reload.toFixed(1)} s reload`,
