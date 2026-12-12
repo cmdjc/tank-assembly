@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { deckY, internalBox } from '../tank/design';
 import { bounds, buildSolid, raySolid, type Solid } from '../tank/geometry';
 import { gunSpec, size } from '../tank/parts';
+import { runningLayout, TRACK_THICKNESS } from '../tank/running';
 import type { Design, FaceClass, Gun, Internal, Running, Shape, V3 } from '../tank/types';
 
 export interface TankVisual {
@@ -33,8 +34,6 @@ const RUBBER = 0x2a2d31;
 const WHEEL = 0x56644a;
 const METAL = 0x6b6b72;
 const GUN = 0x4a5240;
-const TRACK_THICKNESS = 0.05;
-const TRACK_GAP = 0.03;
 
 const mat = (color: number): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ color, flatShading: true });
 
@@ -186,37 +185,22 @@ function trackBand(circles: Circle[], width: number): THREE.Group {
   return band;
 }
 
-/**
- * Wheels and tracks beside the hull. Road wheel axles are level with the lowest hull
- * point; the sprocket and idler sit higher, at the ends.
- */
+/** Wheels and tracks beside the hull, placed by tank/running.ts. */
 function addRunningGear(root: THREE.Group, running: Running, hull: Solid | null): THREE.Mesh[] {
   const { min, max } = hull ? bounds(hull) : { min: [-1, 0, -2] as V3, max: [1, 1, 2] as V3 };
-  const count = Math.min(Math.round(size(running.wheelCount)), 16);
-  const r = Math.min(size(running.wheelRadius), 1) || 0.3;
-  const width = Math.min(size(running.trackWidth), 2) || 0.4;
+  const layout = runningLayout(running, min, max);
+  const { radius: r, trackWidth: width, roadZ, pitch, axleY } = layout;
   const interleaved = running.wheelStyle === 'interleaved';
-  const length = max[2] - min[2];
-  const midZ = (min[2] + max[2]) / 2;
-  const axleY = min[1];
-
-  // Distance covered by the road wheels, from the first rim to the last.
-  const span = interleaved
-    ? Math.min(length * 0.82, 2 * r + (count - 1) * 1.6 * r)
-    : Math.max(length * 0.82, count * 2.04 * r);
-  const pitch = count > 1 ? (span - 2 * r) / (count - 1) : 0;
-  const roadZ = Array.from({ length: count }, (_, i) => (count > 1 ? midZ - span / 2 + r + i * pitch : midZ));
-
-  const end = running.sprocket === 'front' ? 1 : -1;
+  const count = roadZ.length;
   const ends = [
-    { name: 'sprocket' as const, z: midZ + end * (span / 2 + 0.72 * r), y: axleY + 0.7 * r, r: 0.8 * r },
-    { name: 'idler' as const, z: midZ - end * (span / 2 + 0.72 * r), y: axleY + 0.7 * r, r: 0.65 * r },
+    { name: 'sprocket' as const, ...layout.sprocket },
+    { name: 'idler' as const, ...layout.idler },
   ];
 
   const road: THREE.Mesh[] = [];
   const drive: THREE.Mesh[] = [];
   for (const side of [1, -1]) {
-    const x = side * (max[0] + TRACK_GAP + width / 2);
+    const x = side * layout.x;
     roadZ.forEach((z, i) => {
       // Interleaved wheels alternate between an outer and an inner layer.
       const layer = interleaved ? width * 0.4 : width * 0.8;
@@ -245,7 +229,7 @@ function addRunningGear(root: THREE.Group, running: Running, hull: Solid | null)
 
   // Axles tie the wheels to the hull.
   for (const z of roadZ) {
-    const axle = disc(r * 0.16, 2 * (max[0] + TRACK_GAP + width / 2), METAL, 8);
+    const axle = disc(r * 0.16, 2 * layout.x, METAL, 8);
     axle.position.set(0, axleY, z);
     root.add(named(axle, 'axle'));
   }
