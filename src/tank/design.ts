@@ -1,4 +1,5 @@
-import { bounds, buildSolid, contains, raySolid, topAt, type Solid } from './geometry';
+import { bounds, boundsOf, buildSolid, contains, hullSolids, overlapping, raySolids, topOfSolids, type Solid } from './geometry';
+import { endsFit, trackExtra } from './running';
 import { ammoSpec, engineSpec, fuelSpec, gunSpec, size } from './parts';
 import { LIMITS, type Armor, type Design, type Gun, type Internal, type Running, type Shape, type V3 } from './types';
 
@@ -60,8 +61,7 @@ export function internalBox(i: Internal, d: Design): { min: V3; max: V3 } {
 /** Hull deck height under the turret ring; null without a turret or deck. */
 export function deckY(d: Design): number | null {
   if (!d.turret) return null;
-  const hull = buildSolid(d.hull.shape);
-  const top = hull && topAt(hull, d.turret.ringZ);
+  const top = topOfSolids(hullSolids(d), d.turret.ringZ);
   return top && Number.isFinite(top.y) ? top.y : null;
 }
 
@@ -78,9 +78,10 @@ function armorMass(s: Solid | null, armor: Armor): number {
   );
 }
 
-function effectiveArmor(s: Solid | null, armor: Armor): Stats['armor'] {
+function effectiveArmor(solids: Solid[], armor: Armor): Stats['armor'] {
   const weakest = (cls: 'front' | 'side' | 'rear', axis: 0 | 2): number => {
-    const plates = (s?.faces ?? [])
+    const plates = solids
+      .flatMap((s) => s.faces)
       .filter((f) => f.cls === cls)
       .map((f) => size(armor[cls]) / Math.abs(f.normal[axis]));
     return plates.length ? Math.min(...plates) : 0;
@@ -89,22 +90,28 @@ function effectiveArmor(s: Solid | null, armor: Armor): Stats['armor'] {
 }
 
 function hullLength(d: Design): number {
-  const z = d.hull.shape.map((p) => p.z).filter(Number.isFinite);
+  const z = [...d.hull.shape, ...(d.hull.upper ?? [])].map((p) => p.z).filter(Number.isFinite);
   return z.length ? size(Math.max(...z) - Math.min(...z)) : 0;
 }
 
 /** Finite for any design, valid or not. */
 export function computeStats(d: Design): Stats {
-  const hull = buildSolid(d.hull.shape);
+  const solids = hullSolids(d);
+  const upperSolid = d.hull.upper ? buildSolid(d.hull.upper) : null;
   const turretSolid = d.turret ? buildSolid(d.turret.shape) : null;
-  const hullArmorKg = armorMass(hull, d.hull.armor);
+  // The upper block's bottom sits inside the lower one.
+  const hullArmorKg =
+    armorMass(buildSolid(d.hull.shape), d.hull.armor) +
+    (upperSolid ? armorMass({ ...upperSolid, faces: upperSolid.faces.filter((f) => f.cls !== 'bottom') }, d.hull.armor) : 0);
   const turretArmorKg = d.turret ? armorMass(turretSolid, d.turret.armor) : 0;
 
   const r = d.running;
   const style = STYLE[r.wheelStyle] ?? STYLE.large;
+  const box = boundsOf(solids);
+  const extra = box ? trackExtra(r, box.min, box.max) : 0;
   const runningKg =
     size(r.wheelCount) * 2 * size(r.wheelRadius) ** 2 * 600 * style.mass +
-    size(r.trackWidth) * hullLength(d) * 2 * 250;
+    size(r.trackWidth) * Math.max(hullLength(d) + (Number.isFinite(extra) ? extra : 0), 0) * 2 * 250;
 
   const caliber = maxCaliber(d);
   let internalKg = 0;
@@ -151,7 +158,7 @@ export function computeStats(d: Design): Stats {
     fuel,
     range: burn > 0 ? (fuel / burn) * topSpeed : 0,
     ammo,
-    armor: effectiveArmor(hull, d.hull.armor),
+    armor: effectiveArmor(solids, d.hull.armor),
     guns: guns.map(({ slot, penetration, reload, damage }) => ({ slot, penetration, reload, damage })),
     turretTurnRate: d.turret ? Math.min(Math.max(4000 / turretKg, 0.3), 1.8) : 0,
   };
@@ -160,9 +167,9 @@ export function computeStats(d: Design): Stats {
 const INTERNAL_NAME: Record<Internal['kind'], string> = { engine: 'Engine', fuel: 'Fuel tank', ammo: 'Ammo rack' };
 const nameOf = (i: Internal): string => `${INTERNAL_NAME[i.kind]} "${i.id}"`;
 
-function checkLimit(errors: string[], what: string, value: number, key: string, whole = false): void {
+function checkLimit(errors: string[], what: string, value: number | undefined, key: string, whole = false): void {
   const [min, max] = LIMITS[key];
-  if (value >= min && value <= max && (!whole || Number.isInteger(value))) return;
+  if (value !== undefined && value >= min && value <= max && (!whole || Number.isInteger(value))) return;
   errors.push(`${what} must be ${whole ? 'a whole number ' : ''}between ${min} and ${max}.`);
 }
 
@@ -184,20 +191,24 @@ function checkGun(errors: string[], what: string, g: Gun): void {
 }
 
 /** The deck must be wide and level enough along the whole ring. */
-function ringFits(hull: Solid, z: number, radius: number): boolean {
+function ringFits(hull: Solid[], z: number, radius: number): boolean {
   const heights: number[] = [];
   for (const at of [z - radius, z, z + radius]) {
-    const top = topAt(hull, at);
+    const top = topOfSolids(hull, at);
     if (!top || !(top.halfWidth >= radius - EPS)) return false;
     heights.push(top.y);
   }
   return Math.max(...heights) - Math.min(...heights) <= 0.15 + EPS;
 }
 
-function insideSolid(s: Solid, box: { min: V3; max: V3 }): boolean {
-  for (let corner = 0; corner < 8; corner++) {
-    const p: V3 = [0, 1, 2].map((a) => (corner & (1 << a) ? box.max[a] : box.min[a])) as V3;
-    if (!contains(s, p)) return false;
+/** Corners and edge midpoints of the box must each lie in some solid. */
+function insideSolids(s: Solid[], box: { min: V3; max: V3 }): boolean {
+  const pick = (m: number, a: number): number => (m === 0 ? box.min[a] : m === 1 ? box.max[a] : (box.min[a] + box.max[a]) / 2);
+  for (let i = 0; i < 27; i++) {
+    const m = [i % 3, Math.floor(i / 3) % 3, Math.floor(i / 9)];
+    if (m.filter((v) => v === 2).length >= 2) continue; // face centres and the centre are not checked
+    const p: V3 = [pick(m[0], 0), pick(m[1], 1), pick(m[2], 2)];
+    if (!s.some((solid) => contains(solid, p))) return false;
   }
   return true;
 }
@@ -209,17 +220,34 @@ const overlaps = (a: { min: V3; max: V3 }, b: { min: V3; max: V3 }): boolean =>
 export function validate(d: Design): string[] {
   const errors: string[] = [];
   const hull = buildSolid(d.hull.shape);
+  const solids = hullSolids(d);
   const turret = d.turret;
   const turretSolid = turret ? buildSolid(turret.shape) : null;
 
   if (!hull) errors.push('The hull shape is not a solid with 4 to 8 corner points.');
   checkPlates(errors, 'Hull', d.hull.shape, d.hull.armor, 'hull');
+  if (d.hull.upper) {
+    const upper = buildSolid(d.hull.upper);
+    if (!upper) errors.push('The superstructure shape is not a solid with 4 to 8 corner points.');
+    checkPlates(errors, 'Superstructure', d.hull.upper, d.hull.armor, 'hull');
+    if (upper && hull && !overlapping(hull, upper)) {
+      errors.push('The superstructure must reach down into the lower hull.');
+    }
+  }
 
   const r = d.running;
   checkLimit(errors, 'Wheel count', r.wheelCount, 'wheelCount', true);
   checkLimit(errors, 'Wheel radius', r.wheelRadius, 'wheelRadius');
   checkLimit(errors, 'Track width', r.trackWidth, 'trackWidth');
   const overlap = r.wheelStyle === 'interleaved' ? 0.7 : 1;
+  for (const end of ['front', 'rear'] as const) {
+    checkLimit(errors, `Track ${end} end forward offset`, r.ends?.[end]?.z, 'endZ');
+    checkLimit(errors, `Track ${end} end height offset`, r.ends?.[end]?.y, 'endY');
+  }
+  const box = boundsOf(solids);
+  if (box && !errors.some((e) => e.startsWith('Track ')) && !endsFit(r, box.min, box.max)) {
+    errors.push('A track end wheel overlaps a road wheel or hangs below them.');
+  }
   if (r.wheelCount * 2 * r.wheelRadius * overlap > hullLength(d) * 1.1) {
     errors.push('The road wheels do not fit along the hull.');
   }
@@ -235,14 +263,14 @@ export function validate(d: Design): string[] {
         errors.push('The turret gun height must be within the turret.');
       }
     }
-    if (hull && !ringFits(hull, turret.ringZ, turret.ringRadius)) {
+    if (solids.length && !ringFits(solids, turret.ringZ, turret.ringRadius)) {
       errors.push('The turret ring does not fit on a level part of the hull deck.');
     }
   }
   if (d.casemate) {
     checkGun(errors, 'Hull gun', d.casemate.gun);
     const y = d.casemate.y;
-    if (hull && raySolid(hull, [0, y, 100], [0, y, -100])?.face.cls !== 'front') {
+    if (solids.length && raySolids(solids, [0, y, 100], [0, y, -100])?.face.cls !== 'front') {
       errors.push('The hull gun must be mounted on the front of the hull.');
     }
   }
@@ -271,8 +299,8 @@ export function validate(d: Design): string[] {
       if (i.kind !== 'ammo') errors.push(`${name} cannot go in the turret; only ammo racks can.`);
       if (!turret) errors.push(`${name} is mounted in a turret but the tank has no turret.`);
     }
-    const solid = i.mount === 'turret' ? turretSolid : hull;
-    if (solid && !insideSolid(solid, boxes[n])) errors.push(`${name} does not fit inside the ${i.mount}.`);
+    const inside = i.mount === 'turret' ? (turretSolid ? [turretSolid] : []) : solids;
+    if (inside.length && !insideSolids(inside, boxes[n])) errors.push(`${name} does not fit inside the ${i.mount}.`);
 
     for (let m = n + 1; m < d.internals.length; m++) {
       if (d.internals[m].mount === i.mount && overlaps(boxes[n], boxes[m])) {
