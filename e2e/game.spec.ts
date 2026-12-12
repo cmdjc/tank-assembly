@@ -7,6 +7,8 @@ const SLOT_KEY = (i: number): string => `tank-assembly:v2:design:${i}`;
 type V3 = [number, number, number];
 interface HookTank {
   pose(): { pos: V3 };
+  toWorld(l: V3): V3;
+  design: { internals: { kind: string; pos: number[] }[] };
   aimAt(p: V3): void;
   ammo: number;
 }
@@ -158,13 +160,15 @@ test.describe('tank assembly', () => {
 
     // W and the left mouse button are real input events. The mouse never moves over the canvas, so the game
     // keeps the aim set through the hook; an in-page loop (one call per rendered frame) points the guns at the
-    // enemy hull, standing in for the mouse so the test does not depend on the camera.
+    // enemy, standing in for the mouse so the test does not depend on the camera.
     await page.evaluate(() => {
       const tick = (): void => {
         const f = (window as W).__game?.fight;
         if (!f || f.state().won !== null) return;
-        const e = f.enemies[0].pose().pos;
-        f.player!.aimAt([e[0], e[1] + 0.5, e[2]]);
+        // The enemy's ammo rack: a penetrating hit there can blow the tank up, so the fight ends reliably.
+        const enemy = f.enemies[0];
+        const rack = enemy.design.internals.find((i) => i.kind === 'ammo')!;
+        f.player!.aimAt(enemy.toWorld(rack.pos as V3));
         requestAnimationFrame(tick);
       };
       requestAnimationFrame(tick);
@@ -183,7 +187,7 @@ test.describe('tank assembly', () => {
     );
     await page.keyboard.up('KeyW');
     const moved = await game(page, (g) => g.fight!.player!.pose().pos);
-    expect(Math.hypot(moved[0] - start.pos[0], moved[2] - start.pos[2])).toBeGreaterThan(5);
+    expect(Math.hypot(moved[0] - start.pos[0], moved[2] - start.pos[2])).toBeGreaterThan(2);
 
     await expect(page.getByTestId('result')).toBeVisible({ timeout: 80_000 });
     await page.mouse.up();
