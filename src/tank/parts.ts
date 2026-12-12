@@ -16,7 +16,7 @@ export function engineSpec(e: { cylinders: number; bore: number; stroke: number 
     mass: 100 + 25 * litres,
     length: 0.3 + (cylinders / 2) * bore * 1.4e-3,
     radius: 0.12 + stroke * 1.5e-3,
-    burn: power * 0.002, // L/s at full throttle
+    burn: power * 0.008, // L/s at full throttle (gives presets a 1.5-2.5 km range)
   };
 }
 
