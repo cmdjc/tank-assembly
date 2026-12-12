@@ -1,20 +1,12 @@
 import RAPIER from '@dimforge/rapier3d-compat';
-import { getPart } from '../parts/catalog';
-import type { PlacedPart, TankDesign } from '../parts/types';
-import { cellsOf, computeStats } from '../logic/design';
-import { capabilities, createTankState, type TankState } from '../logic/damage';
-import {
-  aimTank,
-  fireTank,
-  muzzlesOf,
-  stepShells,
-  stepTurret,
-  type HitEvent,
-  type Shell,
-  type StaticBoxInfo,
-} from './combat';
+import { computeStats, maxCaliber, turretPivot, type Stats } from '../tank/design';
+import { boundsOf, buildSolid, hullSolids, type Solid } from '../tank/geometry';
+import { createDamageState, status as damageStatus, stepDamage, trackBoxes, HP, type DamageState, type TankStatus, type TrackBox } from '../tank/damage';
+import { createGuns, fireGun, muzzleOf, stepGuns, stepShells, type GunSlot, type GunState, type HitEvent, type Shell } from './combat';
+import { ammoSpec, engineSpec, fuelSpec, gunSpec } from '../tank/parts';
+import { runningLayout, TRACK_THICKNESS } from '../tank/running';
+import type { Armor, Design, V3 } from '../tank/types';
 
-type V3 = [number, number, number];
 type Q4 = [number, number, number, number];
 
 export interface TankInput {
@@ -22,27 +14,34 @@ export interface TankInput {
   steer: number;
 }
 
-/** Tuned constants (see report). */
+export interface StaticBoxInfo {
+  center: V3;
+  half: V3;
+  yaw: number;
+  pitch: number;
+}
+
 export const TUNING = {
   FIXED_DT: 1 / 60,
-  CELL_M: 0.5,
-  /** Ray length below the track mid-height, beyond half the track height. */
+  /** Ray length below a wheel's bottom plus the part of it that is taken up at rest. */
   SUSP_TRAVEL: 0.35,
   /** Spring compression (m) at which the springs carry the static weight. */
   SUSP_REST_COMPRESSION: 0.2,
   /** Damping ratio of the suspension (1 = critical). */
   SUSP_DAMPING_RATIO: 0.6,
-  /** Spacing of suspension rays along a track (m). */
-  RAY_SPACING: 1.0,
-  /** Max total drive force = DRIVE_FRAC * engine W / topSpeed. */
-  DRIVE_FRAC: 0.6,
+  /** Max total drive force = DRIVE_FRAC * engine W / topSpeed (above 1: low gears). */
+  DRIVE_FRAC: 3,
   /** Speed error (m/s) at which the drive force saturates. */
   DRIVE_SAT_SPEED: 1.0,
   /** Lateral grip relative to the track grip. */
   LATERAL_GRIP_SCALE: 0.6,
   /** Fraction of lateral slip removed per step (impulse model). */
   LATERAL_STIFFNESS: 0.8,
-  /** Braking (m/s^2 equivalent) when the tank cannot drive. */
+  /** Lever arm of the lateral grip about the centre of mass; below 1 lets long hulls turn. */
+  LATERAL_ARM: 0.4,
+  /** Yaw rate (rad/s) that full steer asks the tracks for. */
+  TURN_RATE: 1.8,
+  /** Braking (m/s^2 equivalent) on a track that cannot drive. */
   ROLL_BRAKE: 0.3,
   ANGULAR_DAMPING: 1.2,
   LINEAR_DAMPING: 0.05,
@@ -54,6 +53,7 @@ export const TUNING = {
 } as const;
 
 const T = TUNING;
+const STEEL = 7850; // kg/m3, as in tank/design.ts
 
 function qRotate(q: Q4, v: V3): V3 {
   const [x, y, z, w] = q;
@@ -73,7 +73,9 @@ const cross = (a: V3, b: V3): V3 => [
   a[2] * b[0] - a[0] * b[2],
   a[0] * b[1] - a[1] * b[0],
 ];
+const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const scale = (a: V3, k: number): V3 => [a[0] * k, a[1] * k, a[2] * k];
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 function norm(a: V3): V3 {
   const l = Math.hypot(a[0], a[1], a[2]);
@@ -82,72 +84,177 @@ function norm(a: V3): V3 {
 function yawQuat(yaw: number): Q4 {
   return [0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)];
 }
+const xyz = (v: V3) => ({ x: v[0], y: v[1], z: v[2] });
 
-interface Ray {
-  uid: string;
-  /** +1 for tracks on the +x side of the hull, -1 otherwise. */
-  side: 1 | -1;
-  /** Ray origin in design (= body) coordinates, meters. */
-  local: V3;
-  length: number;
-  grip: number;
+/** Mass-weighted centre of the components, hull-local. */
+function centreOfMass(d: Design, hull: Solid[], stats: Stats): V3 {
+  const { min, max } = boundsOf(hull)!;
+  const pivot = turretPivot(d) ?? [0, max[1], 0];
+  let sum: V3 = [0, 0, 0];
+  let total = 0;
+  const put = (kg: number, at: V3): void => {
+    sum = add(sum, scale(at, kg));
+    total += kg;
+  };
+  const plates = (s: Solid | null, armor: Armor, offset: V3): void => {
+    for (const f of s?.faces ?? []) {
+      const centre = scale(f.verts.reduce<V3>(add, [0, 0, 0]), 1 / f.verts.length);
+      const mm = armor[f.cls === 'bottom' ? 'top' : f.cls];
+      put(f.area * (mm / 1000) * STEEL, add(centre, offset));
+    }
+  };
+
+  hull.forEach((solid, i) =>
+    plates(
+      i === 0 ? solid : { ...solid, faces: solid.faces.filter((f) => f.cls !== 'bottom') },
+      d.hull.armor,
+      [0, 0, 0],
+    ),
+  );
+  if (d.turret) {
+    plates(buildSolid(d.turret.shape), d.turret.armor, pivot);
+    put(gunSpec(d.turret.gun).mass, add(pivot, [0, d.turret.gunY, 0]));
+  }
+  if (d.casemate) put(gunSpec(d.casemate.gun).mass, [0, d.casemate.y, max[2]]);
+  for (const i of d.internals) {
+    const spec = i.kind === 'engine' ? engineSpec(i) : i.kind === 'fuel' ? fuelSpec(i) : ammoSpec(i, maxCaliber(d));
+    put(spec.mass, i.mount === 'turret' ? add(i.pos, pivot) : i.pos);
+  }
+  // What is left of the total is the running gear, level with the wheel centres.
+  put(Math.max(0, stats.mass - total), [0, min[1], (min[2] + max[2]) / 2]);
+  return scale(sum, 1 / total);
 }
 
-function boundsOf(p: PlacedPart): { min: V3; max: V3 } | null {
-  const cells = cellsOf(p);
-  if (!cells.length) return null;
-  const min: V3 = [Infinity, Infinity, Infinity];
-  const max: V3 = [-Infinity, -Infinity, -Infinity];
-  for (const c of cells)
-    for (let a = 0; a < 3; a++) {
-      min[a] = Math.min(min[a], c[a]);
-      max[a] = Math.max(max[a], c[a] + 1);
-    }
-  return { min: min.map((v) => v * T.CELL_M) as V3, max: max.map((v) => v * T.CELL_M) as V3 };
+interface Ray {
+  /** This spring's share of the weight, relative to the average. */
+  load: number;
+  /** +1 is the left track (+x), -1 the right. */
+  side: 1 | -1;
+  /** Ray origin in design (= body) coordinates. */
+  local: V3;
+  length: number;
 }
 
 export class SimTank {
-  uid: string;
-  team: 'player' | 'enemy';
-  design: TankDesign;
-  state: TankState;
+  /** The single source of truth for damage; fuel, ammo, mobility and guns read from it. */
+  readonly damage: DamageState;
+  /** Hull-frame boxes round the drawn tracks. */
+  readonly trackBoxes: TrackBox[];
+  /** Working drive parts, derived from `damage` (writing false destroys the part, true repairs it). */
+  readonly mobility: { engine: boolean; leftTrack: boolean; rightTrack: boolean } = (() => {
+    const self = this;
+    const engines = () => self.design.internals.filter((i) => i.kind === 'engine');
+    return {
+      get engine() {
+        return !self.damage.exploded && engines().every((e) => self.damage.internals[e.id] > 0);
+      },
+      set engine(v: boolean) {
+        for (const e of engines()) self.damage.internals[e.id] = v ? HP.engine : 0;
+      },
+      get leftTrack() {
+        return self.damage.tracks.left > 0;
+      },
+      set leftTrack(v: boolean) {
+        self.damage.tracks.left = v ? HP.track : 0;
+      },
+      get rightTrack() {
+        return self.damage.tracks.right > 0;
+      },
+      set rightTrack(v: boolean) {
+        self.damage.tracks.right = v ? HP.track : 0;
+      },
+    };
+  })();
+  /** Turret angle relative to the hull (rad); the turret gun's yaw. */
+  turretYaw = 0;
+  /** Litres left; no drive at 0. */
+  get fuel(): number {
+    return this.damage.fuel;
+  }
+  set fuel(v: number) {
+    this.damage.fuel = v;
+  }
+  /** Rounds left, shared by all guns. */
+  get ammo(): number {
+    return this.damage.ammo;
+  }
+  set ammo(v: number) {
+    this.damage.ammo = v;
+  }
+  /** Drive and gun state derived from the damage. */
+  status(): TankStatus {
+    return damageStatus(this.design, this.damage);
+  }
+  /** True once the tank is destroyed (ammo explosion, or it can neither move nor shoot). */
+  get dead(): boolean {
+    return !this.status().alive;
+  }
+  guns: GunState[];
+  /** World point all guns try to point at. */
+  aimTarget: V3 | null = null;
+  /** Hull blocks, lower first. */
+  readonly hullSolids: Solid[];
+  readonly turretSolid: Solid | null;
+  /** rad/s */
+  readonly turretTurnRate: number;
+  /** Set by SimWorld: where fired shells go. */
+  spawnShell: (s: Shell) => void = () => {};
 
+  private readonly world: RAPIER.World;
+  private readonly hullBounds: { min: V3; max: V3 };
   private input: TankInput = { throttle: 0, steer: 0 };
-  private colliders = new Map<string, RAPIER.Collider>();
   private rays: Ray[] = [];
-  private stats: ReturnType<typeof computeStats>;
+  private stats: Stats;
+  /** L/s at full input. */
+  private burn: number;
   private springK: number;
   private springC: number;
   private driveCapPerRay: number;
   private flipTimer = 0;
   private lastGood: { pos: V3; quat: Q4 };
 
-  /** Turret yaw relative to the hull (rad, 0 = +z, atan2(x,z) convention). */
-  turretYaw = 0;
-  /** @internal combat state, driven by combat.ts */
-  aimTarget: V3 | null = null;
-  /** @internal seconds until the guns are loaded */
-  reload = 0;
-  /** @internal set by SimWorld so fire() can spawn shells */
-  shellSink: (s: Shell) => void = () => {};
-
   /** @internal */
   readonly body: RAPIER.RigidBody;
 
+  /** Throws if the hull shape is not a solid. */
   constructor(
-    private world: RAPIER.World,
-    uid: string,
-    d: TankDesign,
+    world: RAPIER.World,
+    readonly uid: string,
+    readonly design: Design,
     pos: V3,
-    team: 'player' | 'enemy',
+    readonly team: 'player' | 'enemy',
   ) {
-    this.uid = uid;
-    this.team = team;
-    this.design = d;
-    this.state = createTankState(d);
-    this.stats = computeStats(d);
+    const solids = hullSolids(design);
+    if (!buildSolid(design.hull.shape)) throw new Error('Cannot spawn a tank: the hull shape is not a solid.');
+    this.stats = computeStats(design);
+    this.damage = createDamageState(design);
+    this.trackBoxes = trackBoxes(design);
+    this.turretTurnRate = this.stats.turretTurnRate;
+    this.hullSolids = solids;
+    this.turretSolid = design.turret ? buildSolid(design.turret.shape) : null;
+    this.burn = design.internals.reduce((sum, i) => sum + (i.kind === 'engine' ? engineSpec(i).burn : 0), 0);
 
-    // Body origin = design origin; Rapier derives the center of mass from the colliders.
+    this.hullBounds = boundsOf(solids)!;
+    const { min, max } = this.hullBounds;
+    const { wheelRadius, trackWidth } = design.running;
+    const length = max[2] - min[2];
+
+    const lift = T.SUSP_TRAVEL - T.SUSP_REST_COMPRESSION; // so the tracks touch the ground at rest
+    // Stiffer springs toward the heavy end, so the tank rests level.
+    const com = centreOfMass(design, solids, this.stats);
+    const points = this.trackPoints();
+    const mean = points.reduce((sum, p) => sum + p[2], 0) / points.length;
+    const variance = points.reduce((sum, p) => sum + (p[2] - mean) ** 2, 0) / points.length;
+    const tilt = variance > 0 ? (com[2] - mean) / variance : 0;
+    for (const [x, y, z] of points) {
+      this.rays.push({
+        load: clamp(1 + tilt * (z - mean), 0.25, 1.75),
+        side: x > 0 ? 1 : -1,
+        local: [x, y + wheelRadius + TRACK_THICKNESS + lift, z],
+        length: wheelRadius + TRACK_THICKNESS + T.SUSP_TRAVEL,
+      });
+    }
+
     this.body = world.createRigidBody(
       RAPIER.RigidBodyDesc.dynamic()
         .setTranslation(pos[0], pos[1], pos[2])
@@ -157,55 +264,60 @@ export class SimTank {
     );
     this.lastGood = { pos: [...pos], quat: [0, 0, 0, 1] };
 
-    let hullCx: number | null = null;
-    for (const p of d.parts) {
-      const def = getPart(p.defId);
-      const b = boundsOf(p);
-      if (!def || !b) continue;
-      if (def.kind === 'hull' && hullCx === null) hullCx = (b.min[0] + b.max[0]) / 2;
-      const hx = (b.max[0] - b.min[0]) / 2;
-      const hy = (b.max[1] - b.min[1]) / 2;
-      const hz = (b.max[2] - b.min[2]) / 2;
-      const col = world.createCollider(
-        RAPIER.ColliderDesc.cuboid(hx, hy, hz)
-          .setTranslation((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2)
-          .setMass(def.mass)
-          .setFriction(0)
-          .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
-          .setRestitution(0),
+    // Inertia of a uniform box spanning the hull, tracks and wheels.
+    const m = this.stats.mass;
+    const w = 2 * (max[0] + trackWidth);
+    const h = max[1] - min[1] + wheelRadius;
+    // One convex collider per block; the first carries all the mass.
+    solids.forEach((solid, index) => {
+      const corners = solid.faces.flatMap((f) => f.verts.flat());
+      let collider = RAPIER.ColliderDesc.convexHull(new Float32Array(corners))!;
+      collider =
+        index === 0
+          ? collider.setMassProperties(
+              m,
+              xyz(com),
+              xyz(scale([h * h + length * length, w * w + length * length, w * w + h * h], m / 12)),
+              { x: 0, y: 0, z: 0, w: 1 },
+            )
+          : collider.setDensity(0);
+      world.createCollider(
+        collider.setFriction(0).setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min).setRestitution(0),
         this.body,
       );
-      this.colliders.set(p.uid, col);
-    }
-    const centerX = hullCx ?? this.stats.cog[0];
+    });
+    this.world = world;
+    this.guns = createGuns(this);
 
-    for (const p of d.parts) {
-      const def = getPart(p.defId);
-      const b = boundsOf(p);
-      if (!def || !b || def.kind !== 'track') continue;
-      const ex = b.max[0] - b.min[0];
-      const ez = b.max[2] - b.min[2];
-      const h = b.max[1] - b.min[1];
-      const alongZ = ez >= ex;
-      const len = alongZ ? ez : ex;
-      const n = Math.max(2, Math.round(len / T.RAY_SPACING));
-      const cx = (b.min[0] + b.max[0]) / 2;
-      const side: 1 | -1 = cx > centerX ? 1 : -1;
-      for (let i = 0; i < n; i++) {
-        const t = (i + 0.5) / n;
-        const local: V3 = alongZ
-          ? [cx, b.min[1] + h / 2, b.min[2] + t * ez]
-          : [b.min[0] + t * ex, b.min[1] + h / 2, (b.min[2] + b.max[2]) / 2];
-        this.rays.push({ uid: p.uid, side, local, length: h / 2 + T.SUSP_TRAVEL, grip: def.grip ?? 0.5 });
-      }
-    }
+    const n = this.rays.length;
+    this.springK = (m * 9.81) / (n * T.SUSP_REST_COMPRESSION);
+    this.springC = 2 * T.SUSP_DAMPING_RATIO * Math.sqrt(this.springK * (m / n));
+    this.driveCapPerRay = (T.DRIVE_FRAC * this.stats.power * 1000) / Math.max(this.stats.topSpeed, 1) / n;
+  }
 
-    const n0 = Math.max(1, this.rays.length);
-    const m = this.stats.mass;
-    this.springK = (m * 9.81) / (n0 * T.SUSP_REST_COMPRESSION);
-    this.springC = 2 * T.SUSP_DAMPING_RATIO * Math.sqrt(this.springK * (m / n0));
-    const vtop = Math.max(this.stats.topSpeed, 1);
-    this.driveCapPerRay = (T.DRIVE_FRAC * this.stats.power * 1000) / vtop / n0;
+  /** Turret ring centre, hull-local; null without a turret that sits on a deck. */
+  turretPivotLocal(): V3 | null {
+    return turretPivot(this.design);
+  }
+
+  /** Points every gun at a world point (turret yaw, elevation, casemate within its arc). */
+  aimAt(world: V3): void {
+    if (world.every(Number.isFinite)) this.aimTarget = [...world];
+  }
+
+  /** Fires one gun if it exists, is ready and there is ammo. */
+  fire(slot: GunSlot): boolean {
+    return fireGun(this, slot, this.spawnShell);
+  }
+
+  /** Barrel tip and unit direction in world coordinates; null if the slot has no gun. */
+  muzzle(slot: GunSlot): { pos: V3; dir: V3 } | null {
+    return muzzleOf(this, slot);
+  }
+
+  /** Where the drawn tracks meet the ground at rest (hull-local), one per road wheel. */
+  trackPoints(): V3[] {
+    return runningLayout(this.design.running, this.hullBounds.min, this.hullBounds.max).contacts;
   }
 
   setInput(i: TankInput): void {
@@ -213,78 +325,24 @@ export class SimTank {
     this.input = { throttle: f(i.throttle), steer: f(i.steer) };
   }
 
-  removePart(uid: string): void {
-    const col = this.colliders.get(uid);
-    if (!col) return;
-    // Rapier recomputes mass and center of mass from the remaining colliders; the body origin
-    // (the design origin) does not move, so the pose cannot jump.
-    this.world.removeCollider(col, true);
-    this.colliders.delete(uid);
-    this.rays = this.rays.filter((r) => r.uid !== uid);
-  }
-
-  aimAt(point: V3): void {
-    aimTank(this, point);
-  }
-
-  fire(): boolean {
-    return fireTank(this, (s) => this.shellSink(s));
-  }
-
-  reloadRemaining(): number {
-    return this.reload;
-  }
-
-  muzzlePoses(): { pos: V3; dir: V3 }[] {
-    return muzzlesOf(this);
-  }
-
-  /** Turret ring pivot (ring center x/z, ring base y) in hull-local meters; origin if no ring. */
-  turretPivotLocal(): V3 {
-    const ring = this.design.parts.find((p) => getPart(p.defId)?.kind === 'turretRing');
-    const b = ring && boundsOf(ring);
-    return b ? [(b.min[0] + b.max[0]) / 2, b.min[1], (b.min[2] + b.max[2]) / 2] : [0, 0, 0];
-  }
-
-  /** Turret ring pivot in world coordinates. */
-  turretPivot(): V3 {
-    return this.toWorld(this.turretPivotLocal());
-  }
-
-  /** @internal hull-local box of a part (meters). */
-  partBox(uid: string): { min: V3; max: V3 } | null {
-    const p = this.design.parts.find((x) => x.uid === uid);
-    return p ? boundsOf(p) : null;
-  }
-
-  /** @internal true while the part's collider exists (not yet removed). */
-  hasCollider(uid: string): boolean {
-    return this.colliders.has(uid);
-  }
-
-  /** @internal */
   toWorld(l: V3): V3 {
-    const t = this.body.translation();
-    const r = this.body.rotation();
-    const v = qRotate([r.x, r.y, r.z, r.w], l);
-    return [t.x + v[0], t.y + v[1], t.z + v[2]];
+    const { pos, quat } = this.pose();
+    return add(pos, qRotate(quat, l));
   }
 
-  /** @internal */
   toLocal(w: V3): V3 {
-    const t = this.body.translation();
-    const r = this.body.rotation();
-    return qRotate([-r.x, -r.y, -r.z, r.w], [w[0] - t.x, w[1] - t.y, w[2] - t.z]);
+    const { pos, quat } = this.pose();
+    return qRotate([-quat[0], -quat[1], -quat[2], quat[3]], sub(w, pos));
   }
 
   mass(): number {
-    // Sum of live part masses (Rapier's own mass() only refreshes on the next step).
-    let m = 0;
-    for (const uid of this.colliders.keys()) {
-      const p = this.design.parts.find((x) => x.uid === uid);
-      m += (p && getPart(p.defId)?.mass) || 0;
-    }
-    return m;
+    return this.stats.mass;
+  }
+
+  /** In world coordinates; valid after the first step. */
+  centerOfMass(): V3 {
+    const c = this.body.worldCom();
+    return [c.x, c.y, c.z];
   }
 
   /** Pose of the design origin. */
@@ -296,15 +354,14 @@ export class SimTank {
 
   /** Teleport (also used for respawn); zeroes velocities. */
   setPose(pos: V3, quat: Q4): void {
-    this.body.setTranslation({ x: pos[0], y: pos[1], z: pos[2] }, true);
+    this.body.setTranslation(xyz(pos), true);
     this.body.setRotation({ x: quat[0], y: quat[1], z: quat[2], w: quat[3] }, true);
     this.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
     this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
   }
 
   private forward(): V3 {
-    const r = this.body.rotation();
-    return qRotate([r.x, r.y, r.z, r.w], [0, 0, 1]);
+    return qRotate(this.pose().quat, [0, 0, 1]);
   }
 
   /** Forward speed in m/s along the tank's +z. */
@@ -322,34 +379,31 @@ export class SimTank {
   /** @internal called by SimWorld before each physics step. */
   applyForces(dt: number): void {
     const body = this.body;
-    const caps = capabilities(this.state, this.design);
-    const rot = body.rotation();
-    const q: Q4 = [rot.x, rot.y, rot.z, rot.w];
-    const tr = body.translation();
-    const org: V3 = [tr.x, tr.y, tr.z];
+    const { pos, quat } = this.pose();
     const lv = body.linvel();
     const av = body.angvel();
-    const wc = body.worldCom();
-    const com: V3 = [wc.x, wc.y, wc.z];
+    const com = this.centerOfMass();
     const lin: V3 = [lv.x, lv.y, lv.z];
     const ang: V3 = [av.x, av.y, av.z];
-    const fwd = qRotate(q, [0, 0, 1]);
-    const mass = body.mass();
-    const n0 = Math.max(1, this.rays.length);
+    const fwd = qRotate(quat, [0, 0, 1]);
+    const share = body.mass() / this.rays.length;
 
-    const pf = caps.canDrive ? caps.powerFraction : 0;
+    const powered = this.mobility.engine && this.fuel > 0 && !this.dead;
     const { throttle, steer } = this.input;
-    // steer > 0 turns toward -x, so the +x tracks speed up and the -x tracks slow down.
-    const cmdPlus = clamp(throttle + steer, -1, 1);
-    const cmdMinus = clamp(throttle - steer, -1, 1);
-    const vtop = this.stats.topSpeed * pf;
+    if (powered) {
+      const load = Math.max(Math.abs(throttle), Math.abs(steer));
+      this.fuel = Math.max(0, this.fuel - this.burn * load * dt);
+    }
+    // steer > 0 turns toward -x, so the +x track speeds up and the -x track slows down.
+    const top = this.stats.topSpeed;
+    const turn = steer * Math.min(top, T.TURN_RATE * Math.abs(this.rays[0].local[0]));
+    const targetPlus = clamp(top * throttle + turn, -top, top);
+    const targetMinus = clamp(top * throttle - turn, -top, top);
 
     for (const ray of this.rays) {
-      if (this.state.destroyed.has(ray.uid)) continue;
-      const o = qRotate(q, ray.local);
-      const origin: V3 = [org[0] + o[0], org[1] + o[1], org[2] + o[2]];
+      const origin = add(pos, qRotate(quat, ray.local));
       const hit = this.world.castRayAndGetNormal(
-        new RAPIER.Ray({ x: origin[0], y: origin[1], z: origin[2] }, { x: 0, y: -1, z: 0 }),
+        new RAPIER.Ray(xyz(origin), { x: 0, y: -1, z: 0 }),
         ray.length,
         true,
         undefined,
@@ -362,50 +416,38 @@ export class SimTank {
       if (compression <= 0) continue;
       const n: V3 = [hit.normal.x, hit.normal.y, hit.normal.z];
       const contact: V3 = [origin[0], origin[1] - hit.timeOfImpact, origin[2]];
-      const pv: V3 = (() => {
-        const w = cross(ang, sub(contact, com));
-        return [lin[0] + w[0], lin[1] + w[1], lin[2] + w[2]];
-      })();
+      const pv = add(lin, cross(ang, sub(contact, com)));
 
       // Suspension.
-      const fs = Math.max(0, this.springK * compression - this.springC * dot(pv, n));
-      let force: V3 = [n[0] * fs, n[1] * fs, n[2] * fs];
+      const fs = Math.max(0, ray.load * this.springK * compression - this.springC * dot(pv, n));
 
       // Ground-plane axes.
-      const f = norm(sub(fwd, [n[0] * dot(fwd, n), n[1] * dot(fwd, n), n[2] * dot(fwd, n)]));
+      const f = norm(sub(fwd, scale(n, dot(fwd, n))));
       const s = norm(cross(n, f));
       const vf = dot(pv, f);
       const vs = dot(pv, s);
 
       // Drive.
-      const mu = ray.grip;
-      const maxTraction = mu * fs;
+      const mu = this.stats.grip;
+      const track = ray.side > 0 ? this.mobility.leftTrack : this.mobility.rightTrack;
       let fd: number;
-      if (pf > 0) {
-        const cmd = ray.side > 0 ? cmdPlus : cmdMinus;
-        const err = vtop * cmd - vf;
+      if (powered && track) {
+        const err = (ray.side > 0 ? targetPlus : targetMinus) - vf;
         const gain = this.driveCapPerRay / T.DRIVE_SAT_SPEED;
-        fd = clamp(gain * err, -this.driveCapPerRay * pf, this.driveCapPerRay * pf);
+        fd = clamp(gain * err, -this.driveCapPerRay, this.driveCapPerRay);
       } else {
         // Cannot drive: only rolling resistance.
-        fd = clamp(-vf * (mass / n0) / dt, -T.ROLL_BRAKE * (mass / n0), T.ROLL_BRAKE * (mass / n0));
+        fd = clamp((-vf * share) / dt, -T.ROLL_BRAKE * share, T.ROLL_BRAKE * share);
       }
-      fd = clamp(fd, -maxTraction, maxTraction);
+      fd = clamp(fd, -mu * fs, mu * fs);
 
       // Lateral friction (impulse that removes a fraction of the slip, capped by grip).
       const latCap = mu * T.LATERAL_GRIP_SCALE * fs;
-      const fl = clamp((-vs * (mass / n0) * T.LATERAL_STIFFNESS) / dt, -latCap, latCap);
+      const fl = clamp((-vs * share * T.LATERAL_STIFFNESS) / dt, -latCap, latCap);
 
-      force = [
-        force[0] + f[0] * fd + s[0] * fl,
-        force[1] + f[1] * fd + s[1] * fl,
-        force[2] + f[2] * fd + s[2] * fl,
-      ];
-      body.applyImpulseAtPoint(
-        { x: force[0] * dt, y: force[1] * dt, z: force[2] * dt },
-        { x: contact[0], y: contact[1], z: contact[2] },
-        true,
-      );
+      body.applyImpulseAtPoint(xyz(scale(add(scale(n, fs), scale(f, fd)), dt)), xyz(contact), true);
+      const arm = sub(contact, scale(f, dot(sub(contact, com), f) * (1 - T.LATERAL_ARM)));
+      body.applyImpulseAtPoint(xyz(scale(s, fl * dt)), xyz(arm), true);
     }
   }
 
@@ -439,7 +481,7 @@ export class SimTank {
         const f = this.forward();
         if (Math.hypot(f[0], f[2]) < 0.2) {
           const r = qRotate(p.quat, [1, 0, 0]);
-          yaw = Math.atan2(r[2], -r[0]) ;
+          yaw = Math.atan2(r[2], -r[0]);
         }
         this.setPose([p.pos[0], p.pos[1] + 1, p.pos[2]], yawQuat(yaw));
         return;
@@ -459,11 +501,14 @@ export class SimWorld {
   readonly rapier: RAPIER.World;
   private nextId = 1;
   private acc = 0;
-  private combatAcc = 0;
-  /** Live shells (read-only view for rendering). */
-  shells: Shell[] = [];
   /** Static obstacles added via addStaticBox (read-only view). */
   readonly obstacles: StaticBoxInfo[] = [];
+  shells: Shell[] = [];
+  /** Called for every hit stepCombat returns. */
+  onHit: ((e: HitEvent) => void) | null = null;
+  /** Random source for hit resolution (Task 8); replace for deterministic tests. */
+  rng: () => number = Math.random;
+  private combatAcc = 0;
 
   constructor() {
     this.rapier = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
@@ -481,7 +526,6 @@ export class SimWorld {
   /**
    * Adds a fixed cuboid (half extents, meters). Rotation is yaw about y applied after pitch;
    * positive pitch raises the +z end (a ramp that a tank facing +z drives up at yaw 0).
-   * Only boxes with yaw 0 and pitch 0 block shells.
    */
   addStaticBox(center: V3, half: V3, yaw = 0, pitch = 0): void {
     const qy = yawQuat(yaw);
@@ -504,9 +548,9 @@ export class SimWorld {
     this.obstacles.push({ center: [...center], half: [...half], yaw, pitch });
   }
 
-  spawnTank(d: TankDesign, pos: V3, team: 'player' | 'enemy'): SimTank {
+  spawnTank(d: Design, pos: V3, team: 'player' | 'enemy'): SimTank {
     const t = new SimTank(this.rapier, `tank-${this.nextId++}`, d, pos, team);
-    t.shellSink = (s) => this.shells.push(s);
+    t.spawnShell = (s) => this.shells.push(s);
     this.tanks.push(t);
     return t;
   }
@@ -519,8 +563,8 @@ export class SimWorld {
   }
 
   /**
-   * Advances turrets, reload timers and shells by dt in fixed 1/60 s sub-steps and returns the
-   * hits that happened in this call. Call it after step(dt) each frame.
+   * Advances guns and shells by dt seconds in fixed 1/60 s sub-steps and returns the hits.
+   * Call it next to step(); it does not move tanks.
    */
   stepCombat(dt: number): HitEvent[] {
     this.combatAcc = Math.min(this.combatAcc + Math.max(0, dt), 0.25);
@@ -528,9 +572,13 @@ export class SimWorld {
     const hits: HitEvent[] = [];
     while (this.combatAcc >= h - 1e-9) {
       this.combatAcc -= h;
-      for (const t of this.tanks) stepTurret(t, h);
-      this.shells = stepShells(this.tanks, this.shells, h, hits, this.obstacles);
+      for (const t of this.tanks) {
+        stepGuns(t, h);
+        stepDamage(t.design, t.damage, h);
+      }
+      this.shells = stepShells(this.tanks, this.shells, h, hits, this.obstacles, this.rng);
     }
+    for (const e of hits) this.onHit?.(e);
     return hits;
   }
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { casematePreset, leePreset, scoutPreset } from '../../src/tank/presets';
 import type { Design } from '../../src/tank/types';
-import { BuilderModel } from '../../src/ui2/builderModel';
+import { BuilderModel } from '../../src/ui/builderModel';
 
 const noInternals = (d: Design): Design => ({ ...d, internals: [] });
 const problems = (m: BuilderModel, id: string): string[] => m.errors().filter((e) => e.includes(`"${id}"`));

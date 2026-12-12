@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BuilderModel, edgeInsertCandidates, hullOutline } from '../../src/ui2/builderModel';
+import { BuilderModel, edgeInsertCandidates, hullOutline } from '../../src/ui/builderModel';
 import { buildSolid } from '../../src/tank/geometry';
 import { casematePreset, leePreset, scoutPreset } from '../../src/tank/presets';
 import type { Design, Shape } from '../../src/tank/types';
