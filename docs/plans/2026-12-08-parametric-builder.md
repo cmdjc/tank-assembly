@@ -20,7 +20,7 @@ Stage 1: shape and drive
 - [x] Task 3: Tank meshes
 - [x] Task 4: Sim: body and driving
 - [x] Task 5: Builder: hull shaping, running gear, test drive
-- [ ] Task 5b: Superstructure and 3D edge dragging
+- [x] Task 5b: Superstructure and 3D edge dragging
 
 Stage 2: internals and guns
 - [ ] Task 6: Builder: internals, turret, guns, save slots
@@ -203,6 +203,8 @@ Track-end drag: `Running` gains `ends: { front: { z: number; y: number }; rear: 
 At least one preset (Lee or a new one) uses an upper block with a flat lower nose.
 **Tests:** union ray hits the lower nose below the step and the upper front above it; ring on the upper deck; internal spanning both blocks is valid, poking out at the step is not; detached upper rejected; edgesOf on a box; superstructure toggle and undo.
 **Verify:** real browser: drag a front edge back and screenshot before and after.
+
+_Done. `hullSolids`, `raySolids`, `topOfSolids` (plus `boundsOf`, `overlapping`) are in `geometry.ts`; `runningLayout` applies `Running.ends` and takes union bounds; `trackLoop`, `trackLength`, `trackExtra`, `endsFit` are in `running.ts` (track mass and cost use the length change from the automatic ends). Model: `setUpper`, `setGunLength`, `setTrackEnd`, plus `setWidths` for side-edge drags. 3D interaction is in `src/ui2/viewEdit.ts`; `edgeDrag.ts` holds the pure edge list and plate slope. Lee now has a flat lower nose, a raised block, and its hull gun at y 0.5. The muzzle brake is the last stretch of the barrel (mesh `muzzleBrake`; the `barrel` mesh is shorter). Rejected drags slide along the limit (tries 1, 1/2, 1/4 of the move)._
 
 ### Task 6: Builder: internals, turret, guns, save slots
 

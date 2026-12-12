@@ -291,7 +291,7 @@ export function createViewEdit(opts: {
         const w = shape[h.edge.points[0]].w;
         return `Width ${(2 * w).toFixed(2)} m`;
       }
-      return parts.map((p, i) => `${p} → ${eff[i]}`).join(' · ') || 'Edge';
+      return parts.map((p, i) => `${p} → ${eff[i]}`).join(' · ') || 'Nearly flat: counts as top armor';
     }
     if (h.kind === 'barrel') {
       const g = gunOf(d, h.slot);
@@ -336,10 +336,12 @@ export function createViewEdit(opts: {
       const shape = shapeOf(d, h.body)!;
       const off = offsetOf(h.body);
       if (h.edge.kind === 'cross') {
-        const hit = planeHit(ray, new THREE.Plane(new THREE.Vector3(1, 0, 0), 0));
-        if (!hit) return null;
+        // Drag in the plane through the point of the edge under the pointer, so the edge stays under it.
         const p = shape[h.edge.points[0]];
-        return { ...base, hit0: hit, d0: [p.z - (hit.z - off[2]), p.y - (hit.y - off[1])] };
+        const x = lineParam(ray, new THREE.Vector3(0, p.y + off[1], p.z + off[2]), new THREE.Vector3(1, 0, 0)) ?? 0;
+        const hit = planeHit(ray, new THREE.Plane(new THREE.Vector3(1, 0, 0), -x));
+        if (!hit) return null;
+        return { ...base, hit0: hit, d0: [p.z - (hit.z - off[2]), p.y - (hit.y - off[1])], s0: x };
       }
       const [a, b] = edgeSegment(shape, h.edge, h.side);
       const hit = planeHit(ray, new THREE.Plane(new THREE.Vector3(0, 1, 0), -(a[1] + b[1]) / 2 - off[1]));
@@ -366,13 +368,16 @@ export function createViewEdit(opts: {
     group.updateWorldMatrix(true, false);
     const o = group.getWorldPosition(new THREE.Vector3());
     o.y -= opts.tankY();
+    return lineParam(ray, o, new THREE.Vector3(0, 0, 1));
+  }
+
+  /** Parameter s of the point o + s * u on the line that is nearest the pointer ray; null if parallel. */
+  function lineParam(ray: THREE.Ray, o: THREE.Vector3, u: THREE.Vector3): number | null {
     const w0 = o.clone().sub(ray.origin);
-    const b = ray.direction.z; // axis (0,0,1) . ray direction
+    const b = u.dot(ray.direction);
     const denom = 1 - b * b;
-    if (denom < 0.03) return null; // looking straight along the barrel
-    const dd = w0.z;
-    const ee = w0.dot(ray.direction);
-    return (b * ee - dd) / denom;
+    if (denom < 0.03) return null; // looking straight along the line
+    return (b * w0.dot(ray.direction) - u.dot(w0)) / denom;
   }
 
   function move(e: PointerEvent): void {
@@ -385,7 +390,7 @@ export function createViewEdit(opts: {
       if (!shape) return;
       const off = offsetOf(h.body);
       if (h.edge.kind === 'cross') {
-        const hit = planeHit(ray, new THREE.Plane(new THREE.Vector3(1, 0, 0), 0));
+        const hit = planeHit(ray, new THREE.Plane(new THREE.Vector3(1, 0, 0), -drag.s0));
         if (!hit) return;
         const i = h.edge.points[0];
         const cur = shape[i];
