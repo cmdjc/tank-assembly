@@ -1,0 +1,96 @@
+import { describe, it, expect } from 'vitest';
+import { AI, angleDiff, decideAction, type AiGunView, type AiView } from '../../src/tank/ai';
+import type { V3 } from '../../src/tank/types';
+
+const never = () => 0.5;
+const deg = (d: number): number => (d * Math.PI) / 180;
+
+/** Gun at (0,1,0) pointing along world `yaw`/`pitch`. */
+function gun(slot: 'turret' | 'casemate', yaw = 0, pitch = 0, ready = true): AiGunView {
+  const c = Math.cos(pitch);
+  return { slot, pos: [0, 1, 0], dir: [Math.sin(yaw) * c, Math.sin(pitch), Math.cos(yaw) * c], ready };
+}
+
+function view(over: Partial<AiView['self']> = {}, target: V3 | null = [0, 1, 30], preferredRange = 15): AiView {
+  return {
+    self: { pos: [0, 0, 0], heading: 0, canDrive: true, ammo: 10, guns: [gun('turret')], ...over },
+    target,
+    preferredRange,
+  };
+}
+
+describe('decideAction', () => {
+  it('idles without a target', () => {
+    const a = decideAction(view({}, null), never);
+    expect(a).toEqual({ throttle: 0, steer: 0, aimAt: null, fire: { turret: false, casemate: false } });
+  });
+
+  it('turret tank: drives at a far target, steers toward it, fires when the gun is on target', () => {
+    const a = decideAction(view({ heading: deg(-30) }), never);
+    expect(a.throttle).toBe(1);
+    expect(a.steer).toBeLessThan(0); // target is at heading 0: heading must increase
+    expect(a.fire.turret).toBe(true);
+    expect(a.fire.casemate).toBe(false);
+  });
+
+  it('turret tank: does not fire while the gun points elsewhere or is not ready', () => {
+    expect(decideAction(view({ guns: [gun('turret', deg(20))] }), never).fire.turret).toBe(false);
+    expect(decideAction(view({ guns: [gun('turret', 0, 0, false)] }), never).fire.turret).toBe(false);
+  });
+
+  it('aims at the target hull centre height', () => {
+    const a = decideAction(view({}, [3, 1.7, 30]), never);
+    expect(a.aimAt![1]).toBeCloseTo(1.7);
+  });
+
+  it('inaccuracy moves the aim point within its radius', () => {
+    let i = 0;
+    const seq = [0.25, 1, 0.5];
+    const a = decideAction(view({}, [0, 1, 30]), () => seq[i++ % 3], 4);
+    expect(Math.hypot(a.aimAt![0], a.aimAt![2] - 30)).toBeCloseTo(4);
+    expect(Math.abs(a.aimAt![1] - 1)).toBeLessThanOrEqual(4 * AI.VERTICAL_ERROR + 1e-9);
+  });
+
+  it('casemate-only tank: stops and turns the hull until the gun bears, then fires', () => {
+    const off = decideAction(view({ guns: [gun('casemate')], heading: deg(30) }), never);
+    expect(off.throttle).toBe(0);
+    expect(off.steer).toBeGreaterThan(0);
+    expect(off.fire.casemate).toBe(false);
+    const on = decideAction(view({ guns: [gun('casemate')], heading: deg(1) }), never);
+    expect(on.throttle).toBe(1);
+    expect(on.fire.casemate).toBe(true);
+  });
+
+  it('tank with both guns fires each when it is on target', () => {
+    const both = view({ guns: [gun('turret', deg(30)), gun('casemate')] });
+    expect(decideAction(both, never).fire).toEqual({ turret: false, casemate: true });
+    both.self.guns = [gun('turret'), gun('casemate')];
+    expect(decideAction(both, never).fire).toEqual({ turret: true, casemate: true });
+    both.self.guns = [gun('turret'), gun('casemate', 0, 0, false)];
+    expect(decideAction(both, never).fire).toEqual({ turret: true, casemate: false });
+  });
+
+  it('does not fire at a target above the elevation range or beyond range', () => {
+    expect(decideAction(view({}, [0, 40, 30]), never).fire.turret).toBe(false);
+    expect(decideAction(view({}, [0, 1, 80]), never).fire.turret).toBe(false);
+  });
+
+  it('out of ammo: never fires, backs away when close, idles when far; without fuel it stays put', () => {
+    const close = decideAction(view({ ammo: 0 }, [0, 1, 20]), never);
+    expect(close.fire.turret).toBe(false);
+    expect(close.throttle).toBeLessThan(0);
+    expect(decideAction(view({ ammo: 0 }, [0, 1, 40]), never).throttle).toBe(0);
+    const dry = decideAction(view({ canDrive: false, heading: deg(40) }), never);
+    expect(dry.throttle).toBe(0);
+    expect(dry.steer).toBe(0);
+  });
+
+  it('backs off when too close and holds position at the preferred range', () => {
+    expect(decideAction(view({}, [0, 1, 5]), never).throttle).toBeLessThan(0);
+    expect(decideAction(view({}, [0, 1, 15]), never).throttle).toBe(0);
+  });
+
+  it('angleDiff wraps', () => {
+    expect(angleDiff(deg(350), deg(10))).toBeCloseTo(deg(-20));
+  });
+});
