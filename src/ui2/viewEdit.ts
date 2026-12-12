@@ -448,7 +448,7 @@ export function createViewEdit(opts: {
       const part = d.internals.find((i) => i.id === h.id);
       if (!part) return;
       const off = offsetOf(part.mount === 'turret' ? 'turret' : 'hull');
-      const snap5 = (v: number): number => Math.round(v / 0.05) * 0.05;
+      const snap5 = (v: number): number => Math.round(v * 20) / 20;
       if (e.shiftKey) {
         const yNow = lineParam(ray, new THREE.Vector3(part.pos[0] + off[0], 0, part.pos[2] + off[2]), new THREE.Vector3(0, 1, 0));
         if (yNow !== null) model.moveInternal(part.id, [part.pos[0], snap5(drag.p0[1] + (yNow - drag.s0)), part.pos[2]]);

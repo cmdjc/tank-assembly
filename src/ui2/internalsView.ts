@@ -166,7 +166,7 @@ export function createInternalsView(
   };
   function pick([x, y]: XY): string | null {
     const found = hits.filter((h) => x >= h.x0 && x <= h.x1 && y >= h.y0 && y <= h.y1);
-    // The smallest box wins, so a small tank inside a big rack can still be grabbed.
+    // The smallest box wins, so a small one inside a big one can still be reached.
     found.sort((p, q) => (p.x1 - p.x0) * (p.y1 - p.y0) - (q.x1 - q.x0) * (q.y1 - q.y0));
     return found[0]?.id ?? null;
   }
