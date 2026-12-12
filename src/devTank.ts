@@ -1,11 +1,11 @@
 // Dev page (?dev=tank): the parametric builder and a free test drive.
 import * as THREE from 'three';
 import { buildDesignMesh, disposeObject } from './render/tankMesh';
-import { createWorld, type SimTank } from './sim2/world';
+import { createWorld, type SimTank } from './sim/world';
 import { scoutPreset } from './tank/presets';
 import type { Design, V3 } from './tank/types';
-import { mountBuilder } from './ui2/builder';
-import { BuilderModel } from './ui2/builderModel';
+import { mountBuilder } from './ui/builder';
+import { BuilderModel } from './ui/builderModel';
 
 interface DevHandle {
   model: BuilderModel;

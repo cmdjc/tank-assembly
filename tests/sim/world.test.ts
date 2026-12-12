@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { buildDesignMesh } from '../../src/render/tankMesh';
-import { createWorld, SimTank, SimWorld } from '../../src/sim2/world';
+import { createWorld, SimTank, SimWorld } from '../../src/sim/world';
 import { computeStats, validate } from '../../src/tank/design';
 import { casematePreset, leePreset, scoutPreset } from '../../src/tank/presets';
 import type { Design, V3 } from '../../src/tank/types';
@@ -57,7 +57,7 @@ function boxDesign(halfLength: number, height: number): Design {
   };
 }
 
-describe('sim2 SimWorld', () => {
+describe('SimWorld', () => {
   it.each(PRESETS)('%s settles upright without drifting', async (_name, make) => {
     const { w, t } = await settled(make());
     const p0 = t.pose().pos;

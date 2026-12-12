@@ -1,6 +1,6 @@
 /**
  * Pure enemy decision logic. Conventions: forward +z, heading = atan2(fwd.x, fwd.z), steer > 0 decreases heading.
- * No Three, no Rapier: the controller in sim2 builds an AiView from a SimTank.
+ * No Three, no Rapier: the controller in sim builds an AiView from a SimTank.
  */
 import type { GunSlot } from './design';
 import type { V3 } from './types';
