@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { deckY, internalBox } from '../tank/design';
 import { bounds, buildSolid, raySolid, type Solid } from '../tank/geometry';
 import { gunSpec, size } from '../tank/parts';
-import { runningLayout, TRACK_THICKNESS } from '../tank/running';
+import { runningLayout, trackLoop, TRACK_THICKNESS, type Circle } from '../tank/running';
 import type { Design, FaceClass, Gun, Internal, Running, Shape, V3 } from '../tank/types';
 
 export interface TankVisual {
@@ -138,41 +138,10 @@ function wheel(name: 'roadWheel' | 'sprocket' | 'idler', radius: number, width: 
   return w;
 }
 
-interface Circle {
-  z: number;
-  y: number;
-  r: number;
-}
-
-/** Convex outline (z, y) of the circles. */
-function outline(circles: Circle[]): [number, number][] {
-  const points = circles.flatMap((c) =>
-    Array.from({ length: 16 }, (_, i): [number, number] => {
-      const a = (i / 16) * Math.PI * 2;
-      return [c.z + Math.cos(a) * c.r, c.y + Math.sin(a) * c.r];
-    }),
-  );
-  points.sort((p, q) => p[0] - q[0] || p[1] - q[1]);
-  const chain = (list: [number, number][]): [number, number][] => {
-    const out: [number, number][] = [];
-    for (const c of list) {
-      while (out.length >= 2) {
-        const [o, m] = [out[out.length - 2], out[out.length - 1]];
-        if ((m[0] - o[0]) * (c[1] - o[1]) - (m[1] - o[1]) * (c[0] - o[0]) > 1e-9) break;
-        out.pop();
-      }
-      out.push(c);
-    }
-    out.pop();
-    return out;
-  };
-  return [...chain(points), ...chain([...points].reverse())];
-}
-
 /** A closed band around the wheels, one box per outline edge. */
 function trackBand(circles: Circle[], width: number): THREE.Group {
   const band = new THREE.Group();
-  const loop = outline(circles.map((c) => ({ ...c, r: c.r + TRACK_THICKNESS / 2 })));
+  const loop = trackLoop(circles.map((c) => ({ ...c, r: c.r + TRACK_THICKNESS / 2 })));
   const material = mat(RUBBER);
   loop.forEach(([z, y], i) => {
     const [z2, y2] = loop[(i + 1) % loop.length];

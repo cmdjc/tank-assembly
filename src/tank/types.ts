@@ -26,6 +26,8 @@ export interface Running {
   wheelStyle: 'large' | 'bogie' | 'interleaved';
   sprocket: 'front' | 'rear';
   trackWidth: number;
+  /** Offsets in metres of the end wheels from their automatic place; z positive = outward, y positive = up. */
+  ends: { front: { z: number; y: number }; rear: { z: number; y: number } };
 }
 
 export interface Gun {
@@ -66,7 +68,8 @@ export interface Casemate {
 export interface Design {
   version: 2;
   name: string;
-  hull: { shape: Shape; armor: Armor };
+  /** `upper` is an optional superstructure block, in hull coordinates, with the hull's armor. */
+  hull: { shape: Shape; upper: Shape | null; armor: Armor };
   running: Running;
   turret: Turret | null;
   casemate: Casemate | null;
@@ -95,4 +98,6 @@ export const LIMITS: Record<string, [number, number]> = {
   turretZ: [-2, 2],
   turretY: [0, 1.4],
   turretW: [0.3, 1.6],
+  endZ: [-0.4, 1.2],
+  endY: [-0.2, 0.8],
 };

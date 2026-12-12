@@ -45,8 +45,8 @@ function boxDesign(halfLength: number, height: number): Design {
   return {
     version: 2,
     name: 'Box',
-    hull: { shape, armor: { front: 20, side: 15, rear: 15, top: 10 } },
-    running: { wheelCount: 3, wheelRadius: 0.2, wheelStyle: 'large', sprocket: 'rear', trackWidth: 0.25 },
+    hull: { shape, upper: null, armor: { front: 20, side: 15, rear: 15, top: 10 } },
+    running: { wheelCount: 3, wheelRadius: 0.2, wheelStyle: 'large', sprocket: 'rear', trackWidth: 0.25, ends: { front: { z: 0, y: 0 }, rear: { z: 0, y: 0 } } },
     turret: null,
     casemate: { gun: { caliber: 20, length: 20, mantlet: 20 }, y: 0.4 },
     internals: [
