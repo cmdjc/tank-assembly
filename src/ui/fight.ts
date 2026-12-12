@@ -137,7 +137,7 @@ export function startFight(
       return {
         won,
         playerAlive: player ? !player.dead : true,
-        playerHpFraction: player ? healthFraction(player.design, player.damage) : 1,
+        playerHpFraction: player ? (player.dead ? 0 : healthFraction(player.design, player.damage)) : 1,
         enemiesAlive: enemies.filter((t) => !t.dead).length,
       };
     },
@@ -283,8 +283,8 @@ export function startFight(
       }
     };
     const explosion = (at: THREE.Vector3): void => {
-      spawn(at, { color: 0xffe9a0, size: 1.2, life: 0.35, grow: 6, opacity: 1 });
-      spawn(at, { color: 0xff7a1a, size: 1.5, life: 0.9, grow: 5 });
+      spawn(at, { color: 0xffe9a0, size: 0.9, life: 0.3, grow: 3, opacity: 0.8 });
+      spawn(at, { color: 0xff7a1a, size: 1.0, life: 0.8, grow: 3, opacity: 0.7 });
       for (let i = 0; i < 14; i++) {
         spawn(at, {
           color: i % 3 ? 0xff9933 : 0x333333,
