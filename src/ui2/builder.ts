@@ -1,16 +1,18 @@
 import * as THREE from 'three';
-import { buildDesignMesh, disposeObject } from '../render/tankMesh';
-import { bounds, buildSolid } from '../tank/geometry';
+import { buildDesignMesh, disposeObject, type TankVisual } from '../render/tankMesh';
+import { boundsOf, hullSolids } from '../tank/geometry';
 import { casematePreset, leePreset, scoutPreset } from '../tank/presets';
 import { runningLayout } from '../tank/running';
 import { LIMITS, type Design, type Running } from '../tank/types';
 import { BuilderModel, clampTo, type ShapeTarget } from './builderModel';
 import { createShapeEditor, type EditorLink } from './shapeEditor';
+import { createViewEdit } from './viewEdit';
 
 const CSS = `
 .tk-wrap { display:grid; grid-template-columns:minmax(0,1fr) 340px; grid-template-rows:minmax(0,1fr) 290px; width:100%; height:100%; background:#1b1f24; color:#e8e8e8; font:13px system-ui,sans-serif; user-select:none; }
 .tk-view { position:relative; min-width:0; min-height:0; }
-.tk-view canvas { position:absolute; inset:0; width:100%; height:100%; cursor:grab; }
+.tk-view canvas { position:absolute; inset:0; width:100%; height:100%; cursor:default; touch-action:none; }
+.tk-readout { position:absolute; left:10px; bottom:10px; max-width:70%; background:#1b1f24d9; border:1px solid #4a525c; border-radius:4px; padding:5px 10px; color:#ffd35c; font-size:12px; pointer-events:none; opacity:0; transition:opacity .12s; }
 .tk-tip { position:absolute; left:10px; top:8px; color:#aab6c2; font-size:12px; pointer-events:none; }
 .tk-toast { position:absolute; left:50%; bottom:10px; transform:translateX(-50%); background:#5a2f2a; border:1px solid #a5564a; border-radius:4px; padding:6px 12px; white-space:nowrap; pointer-events:none; opacity:0; transition:opacity .2s; }
 .tk-toast.on { opacity:1; }
@@ -136,7 +138,9 @@ export function mountBuilder(
   renderer.setPixelRatio(window.devicePixelRatio);
   const canvas = renderer.domElement;
   view.appendChild(canvas);
-  make('div', view, 'tk-tip', 'Drag to orbit · wheel to zoom · Ctrl+Z / Ctrl+Y undo, redo');
+  make('div', view, 'tk-tip', 'Drag empty space to orbit · wheel to zoom · drag a highlighted edge, barrel or end wheel to reshape · Ctrl+Z / Ctrl+Y undo, redo');
+  const readout = make('div', view, 'tk-readout');
+  readout.dataset.testid = 'readout';
   const toast = make('div', view, 'tk-toast');
   toast.dataset.testid = 'toast';
   let toastTimer = 0;
@@ -175,6 +179,7 @@ export function mountBuilder(
   };
 
   let tank: THREE.Group | null = null;
+  let visual: TankVisual | null = null;
   let drawn: Design | null = null;
   function rebuildTank(): void {
     const d = model.design;
@@ -184,31 +189,56 @@ export function mountBuilder(
       scene.remove(tank);
       disposeObject(tank);
     }
-    tank = buildDesignMesh(d).root;
-    // Stand the tracks on the grid.
-    const hull = buildSolid(d.hull.shape);
-    if (hull) {
-      const { min, max } = bounds(hull);
-      tank.position.y = -(runningLayout(d.running, min, max).contacts[0]?.[1] ?? 0);
-      target.y = tank.position.y + (min[1] + max[1]) / 2;
+    visual = buildDesignMesh(d);
+    tank = visual.root;
+    // Stand the tracks on the grid; hold still while dragging so the model does not slide under the pointer.
+    const box = boundsOf(hullSolids(d));
+    if (edit.active) tank.position.y = liftY;
+    else if (box) {
+      const { min, max } = box;
+      liftY = -(runningLayout(d.running, min, max).contacts[0]?.[1] ?? 0);
+      tank.position.y = liftY;
+      target.y = liftY + (min[1] + max[1]) / 2;
     }
     scene.add(tank);
+    tank.updateMatrixWorld(true);
     updateCamera();
+    edit.refresh();
   }
+  let liftY = 0;
+  const edit = createViewEdit({
+    canvas,
+    camera,
+    scene,
+    model,
+    visual: () => visual,
+    tankY: () => liftY,
+    readout,
+    notify,
+    onChange: () => refresh(),
+    redraw: () => (dirty = true),
+  });
 
   let orbit: { x: number; y: number } | null = null;
   canvas.addEventListener('pointerdown', (e) => {
-    orbit = { x: e.clientX, y: e.clientY };
     canvas.setPointerCapture(e.pointerId);
+    if (edit.pointerDown(e)) return;
+    orbit = { x: e.clientX, y: e.clientY };
   });
+  canvas.addEventListener('pointerup', () => edit.pointerUp());
+  canvas.addEventListener('pointerleave', () => edit.leave());
   canvas.addEventListener('pointermove', (e) => {
-    if (!orbit) return;
+    if (edit.active) return edit.pointerMove(e);
+    if (!orbit) return edit.pointerMove(e);
     theta -= (e.clientX - orbit.x) * 0.008;
     phi -= (e.clientY - orbit.y) * 0.008;
     orbit = { x: e.clientX, y: e.clientY };
     updateCamera();
   });
-  canvas.addEventListener('lostpointercapture', () => (orbit = null));
+  canvas.addEventListener('lostpointercapture', () => {
+    orbit = null;
+    edit.pointerUp();
+  });
   canvas.addEventListener(
     'wheel',
     (e) => {
@@ -345,6 +375,25 @@ export function mountBuilder(
           }),
         );
         return all([width, ...armor]);
+      },
+    },
+    {
+      id: 'upper',
+      label: 'Superstructure',
+      target: 'upper',
+      build(body) {
+        make('h3', body, '', 'Raised block on top of the hull');
+        const hint = make('p', body, '', 'A second shape that sits on the lower hull. Drag its edges in the 3D view or its points below. It uses the hull armor.');
+        hint.style.color = '#9fb0c0';
+        const toggle = button(body, 'toggle-upper', '', () => {
+          model.setUpper(!model.design.hull.upper);
+          refresh();
+        });
+        return () => {
+          const on = model.design.hull.upper !== null;
+          toggle.textContent = on ? 'Remove superstructure' : 'Add superstructure';
+          toggle.classList.toggle('on', on);
+        };
       },
     },
     {
@@ -513,6 +562,7 @@ export function mountBuilder(
       window.clearTimeout(toastTimer);
       resizes.disconnect();
       editors.forEach((e) => e.dispose());
+      edit.dispose();
       if (tank) disposeObject(tank);
       grid.geometry.dispose();
       (grid.material as THREE.Material).dispose();
