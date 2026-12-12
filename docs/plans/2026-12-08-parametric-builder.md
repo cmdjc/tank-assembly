@@ -24,7 +24,7 @@ Stage 1: shape and drive
 
 Stage 2: internals and guns
 - [ ] Task 6: Builder: internals, turret, guns, save slots
-- [ ] Task 7: Aiming, elevation and shells
+- [x] Task 7: Aiming, elevation and shells
 
 Stage 3: combat game
 - [ ] Task 8: Penetration and internal damage
@@ -240,6 +240,8 @@ export interface HitEvent { shooter: string; target: string; result: 'penetrated
 ```
 Guns rotate/elevate at limited rate toward the aim point, computed in hull-local space (hull tilt included), clamped to limits. Barrel points where the shell goes. Turret hit solid rotates with turretYaw. Ground and yaw=0,pitch=0 boxes stop shells; friendly fire off; segment test, no tunnelling; ammo decrements, 0 → fire false.
 **Tests:** shell hits a point 20 m away within 0.3 m; low and high targets change pitch and clamp at limits; casemate stops at ±10° and turret gun reaches 180°; rotated turret is hit where drawn; no self/friendly hits; reload and ammo; fire() false for a missing slot.
+
+_Done. `stepCombat(dt)` runs guns and shells on its own 1/60 s accumulator; call it beside `step(dt)`. It returns the HitEvents and also calls `world.onHit`. `resolveHit(target, a, b, shell, rng)` takes world-space a, b and returns a world-space `point`; `target.hullSolids`, `target.turretSolid`, `turretPivotLocal()`, `turretYaw` and `toTurretFrame`/`fromTurretFrame` (combat.ts) are what Task 8 needs. `world.rng` feeds it. Extra: ELEV_RATE 0.35 rad/s, CASEMATE_RATE 0.5 rad/s, turret yaw rate is `stats.turretTurnRate`; GRAVITY is 1.0 m/s^2. Guns carry a `mount` (barrel base, turret-local for the turret gun). Ammo is one shared pool; Task 8 should make `ammo`/`disabled` read from DamageState._
 
 ### Task 8: Penetration and internal damage
 
