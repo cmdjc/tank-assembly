@@ -39,7 +39,7 @@ export function componentRows(d: Design, s: DamageState): CompRow[] {
   row('fuel', 'Fuel', fuelFraction, `${litres.toFixed(0)} L (${pct}%)`, fuelState === 'ok' && s.leaks.length > 0 ? 'damaged' : fuelState);
 
   const rounds = Math.max(0, Math.floor(s.ammo));
-  row('ammo', 'Ammo', worst(d, s, 'ammo'), `${rounds} rounds`);
+  row('ammo', 'Ammo', s.exploded ? 0 : worst(d, s, 'ammo'), `${rounds} rounds`);
   row('leftTrack', 'Left track', s.tracks.left / HP.track);
   row('rightTrack', 'Right track', s.tracks.right / HP.track);
   if (d.turret) row('turretGun', 'Turret gun', s.guns.turret / HP.gun);
