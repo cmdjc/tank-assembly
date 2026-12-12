@@ -160,7 +160,7 @@ export function computeStats(d: Design): Stats {
     ammo,
     armor: effectiveArmor(solids, d.hull.armor),
     guns: guns.map(({ slot, penetration, reload, damage }) => ({ slot, penetration, reload, damage })),
-    turretTurnRate: d.turret ? Math.min(Math.max(4000 / turretKg, 0.3), 1.8) : 0,
+    turretTurnRate: d.turret ? Math.min(Math.max(1400 / turretKg, 0.3), 1.8) : 0,
   };
 }
 

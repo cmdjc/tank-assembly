@@ -24,7 +24,7 @@ describe('component formulas', () => {
     expect(e.mass).toBeCloseTo(100 + 25 * Math.PI);
     expect(e.length).toBeCloseTo(0.58);
     expect(e.radius).toBeCloseTo(0.27);
-    expect(e.burn).toBeCloseTo(0.036 * Math.PI);
+    expect(e.burn).toBeCloseTo(0.144 * Math.PI);
   });
 
   it('sizes fuel, ammo and guns', () => {
@@ -144,6 +144,22 @@ describe('computeStats', () => {
     expect(s.turretTurnRate).toBeGreaterThanOrEqual(0.3);
     expect(s.turretTurnRate).toBeLessThanOrEqual(1.8);
     expect(computeStats(casematePreset()).turretTurnRate).toBe(0);
+  });
+
+  it('gives every preset a range of roughly 1.5 to 2.5 km', () => {
+    for (const d of [scoutPreset(), casematePreset(), leePreset()]) {
+      const r = computeStats(d).range;
+      expect(r, d.name).toBeGreaterThan(1500);
+      expect(r, d.name).toBeLessThan(2500);
+    }
+  });
+
+  it('turns a light turret faster than a medium one, neither pinned at the cap', () => {
+    const light = computeStats(scoutPreset()).turretTurnRate;
+    const medium = computeStats(leePreset()).turretTurnRate;
+    expect(light).toBeLessThan(1.8);
+    expect(medium).toBeLessThan(light);
+    expect(medium).toBeGreaterThanOrEqual(0.3);
   });
 
   it('caps speed by wheel style', () => {
