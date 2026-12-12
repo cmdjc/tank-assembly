@@ -17,6 +17,8 @@ if (typeof document !== 'undefined') {
     const fail = (e: unknown) => showFatal(e instanceof Error ? e.message : String(e));
     if (dev === 'builder') {
       import('./devBuilder').then((m) => m.startDevBuilder(app)).catch(fail);
+    } else if (dev === 'tank') {
+      import('./devTank').then((m) => m.startDevTank(app)).catch(fail);
     } else if (dev === 'drive') {
       import('./devDrive').then((m) => m.startDevDrive(app)).catch(fail);
     } else {
