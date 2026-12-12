@@ -139,8 +139,8 @@ describe('aiming and shells', () => {
     target.turretYaw = Math.PI / 2;
     const solid = buildSolid(target.design.turret!.shape)!;
     const pivot = target.turretPivotLocal()!;
-    // The turret's long axis now points along local +x; shoot at it from that side.
-    const aim = target.toWorld([pivot[0] + 0.3, pivot[1] + 0.3, pivot[2]]);
+    // The turret long axis now points along local +x; shoot below the barrel (which would take the hit).
+    const aim = target.toWorld([pivot[0] + 0.3, pivot[1] + 0.15, pivot[2]]);
     const shell: Shell = { pos: [aim[0] + 15, aim[1], aim[2]], vel: [-100, 0, 0], owner: 'x', team: 'player', penetration: 100, damage: 40, caliber: 40, age: 0 };
     w.shells.push(shell);
     const hits = combat(w, 1);
