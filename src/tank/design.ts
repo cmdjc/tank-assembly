@@ -191,7 +191,7 @@ function checkGun(errors: string[], what: string, g: Gun): void {
 }
 
 /** The deck must be wide and level enough along the whole ring. */
-function ringFits(hull: Solid[], z: number, radius: number): boolean {
+export function ringFits(hull: Solid[], z: number, radius: number): boolean {
   const heights: number[] = [];
   for (const at of [z - radius, z, z + radius]) {
     const top = topOfSolids(hull, at);
@@ -215,6 +215,19 @@ function insideSolids(s: Solid[], box: { min: V3; max: V3 }): boolean {
 
 const overlaps = (a: { min: V3; max: V3 }, b: { min: V3; max: V3 }): boolean =>
   [0, 1, 2].every((i) => a.min[i] < b.max[i] - EPS && b.min[i] < a.max[i] - EPS);
+
+/** True if the internal lies inside its mount and clear of the other internals in it. */
+export function internalFits(d: Design, i: Internal, solids: Solid[] = hullSolids(d)): boolean {
+  let inside = solids;
+  if (i.mount === 'turret') {
+    const turret = d.turret ? buildSolid(d.turret.shape) : null;
+    if (!turret || i.kind !== 'ammo') return false;
+    inside = [turret];
+  }
+  const box = internalBox(i, d);
+  if (!inside.length || ![...box.min, ...box.max].every(Number.isFinite) || !insideSolids(inside, box)) return false;
+  return !d.internals.some((o) => o.id !== i.id && o.mount === i.mount && overlaps(box, internalBox(o, d)));
+}
 
 /** One sentence per problem; an empty list means the design is valid. */
 export function validate(d: Design): string[] {
