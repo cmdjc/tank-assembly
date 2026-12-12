@@ -1,8 +1,8 @@
 // The builder's state and edit rules; no DOM.
-import { cloneDesign, computeStats, validate, type Stats } from '../tank/design';
-import { boundsOf, buildSolid, hullSolids } from '../tank/geometry';
+import { cloneDesign, computeStats, internalFits, ringFits, validate, type Stats } from '../tank/design';
+import { boundsOf, buildSolid, hullSolids, raySolids } from '../tank/geometry';
 import { endsFit } from '../tank/running';
-import { LIMITS, type Design, type Shape, type ShapePoint } from '../tank/types';
+import { LIMITS, type Design, type Internal, type Shape, type ShapePoint, type V3 } from '../tank/types';
 
 export type ShapeTarget = 'hull' | 'upper' | 'turret';
 
@@ -111,6 +111,121 @@ export class BuilderModel {
     if (!box || !endsFit(draft.running, box.min, box.max)) return false;
     this.commit(draft);
     return true;
+  }
+
+  /**
+   * Adds an internal in the first free spot that fits (0.1 m grid: low first, then near the centreline,
+   * then rear to front) and returns its id; null, and no change, if there is none.
+   * Turret-mounted ones are ammo racks only, in turret coordinates.
+   */
+  addInternal(kind: Internal['kind'], mount: 'hull' | 'turret' = 'hull'): string | null {
+    const d = this.current;
+    if (mount === 'turret' && (!d.turret || kind !== 'ammo')) return null;
+    const solids = mount === 'turret' ? [buildSolid(d.turret!.shape)].filter((x) => x !== null) : hullSolids(d);
+    const box = boundsOf(solids);
+    if (!box) return null;
+    let n = 1;
+    while (d.internals.some((i) => i.id === `${kind}-${n}`)) n++;
+    const base = { id: `${kind}-${n}`, pos: [0, 0, 0] as V3, axis: 'z' as const, mount };
+    const proto: Internal =
+      kind === 'engine'
+        ? { ...base, kind, cylinders: 6, bore: 100, stroke: 110 }
+        : kind === 'fuel'
+          ? { ...base, kind, length: 0.8, radius: 0.2 }
+          : { ...base, kind, rounds: 10 };
+
+    const tenth = (v: number): number => Math.round(v * 10);
+    const range = (a: number, b: number): number[] => Array.from({ length: Math.max(0, tenth(b) - tenth(a) + 1) }, (_, k) => (tenth(a) + k) / 10);
+    const xs = range(box.min[0], box.max[0]).sort((a, b) => Math.abs(a) - Math.abs(b) || a - b);
+    for (const y of range(box.min[1], box.max[1])) {
+      for (const x of xs) {
+        for (const z of range(box.min[2], box.max[2])) {
+          for (const axis of ['z', 'x'] as const) {
+            const candidate = { ...proto, axis, pos: [x, y, z] as V3 } as Internal;
+            if (!internalFits(d, candidate, solids)) continue;
+            const draft = cloneDesign(d);
+            draft.internals.push(candidate);
+            this.commit(draft);
+            return candidate.id;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  /** Not checked against the hull: a misplaced internal shows up as a validation error. Clamped to ±6 m. */
+  moveInternal(id: string, pos: V3): void {
+    if (pos.length !== 3 || !pos.every(Number.isFinite)) return;
+    const at = pos.map((v) => Math.min(Math.max(v, -6), 6)) as V3;
+    this.editInternal(id, (i) => void (i.pos = at));
+  }
+
+  rotateInternal(id: string): void {
+    this.editInternal(id, (i) => void (i.axis = i.axis === 'z' ? 'x' : 'z'));
+  }
+
+  removeInternal(id: string): boolean {
+    if (!this.current.internals.some((i) => i.id === id)) return false;
+    this.update((d) => void (d.internals = d.internals.filter((i) => i.id !== id)));
+    return true;
+  }
+
+  /** Adds a default turret on a level part of the deck, or removes it with the racks inside it. */
+  setTurret(on: boolean): void {
+    const d = this.current;
+    if (on === (d.turret !== null)) return;
+    const draft = cloneDesign(d);
+    if (!on) {
+      draft.turret = null;
+      draft.internals = draft.internals.filter((i) => i.mount !== 'turret');
+      return this.commit(draft);
+    }
+    const solids = hullSolids(d);
+    const ringRadius = 0.6;
+    const zs = Array.from({ length: 41 }, (_, k) => (k - 20) / 10).sort((a, b) => Math.abs(a) - Math.abs(b));
+    const ringZ = zs.find((z) => ringFits(solids, z, ringRadius)) ?? 0;
+    draft.turret = {
+      shape: [
+        { z: 0.75, y: 0, w: 0.65 },
+        { z: 0.5, y: 0.55, w: 0.48 },
+        { z: -0.65, y: 0.55, w: 0.52 },
+        { z: -0.8, y: 0, w: 0.65 },
+      ],
+      ringZ,
+      ringRadius,
+      armor: { front: 40, side: 25, rear: 20, top: 12 },
+      gun: { caliber: 50, length: 45, mantlet: 45 },
+      gunY: 0.28,
+    };
+    this.commit(draft);
+  }
+
+  /** Adds a default gun in the front plate, at mid height of the plate, or removes it. */
+  setCasemate(on: boolean): void {
+    const d = this.current;
+    if (on === (d.casemate !== null)) return;
+    const draft = cloneDesign(d);
+    if (!on) {
+      draft.casemate = null;
+      return this.commit(draft);
+    }
+    const solids = hullSolids(d);
+    const top = boundsOf(solids)?.max[1] ?? 1;
+    const ys: number[] = [];
+    for (let k = 0; k * 0.05 <= top; k++) {
+      const y = Math.round(k * 5) / 100;
+      if (raySolids(solids, [0, y, 100], [0, y, -100])?.face.cls === 'front') ys.push(y);
+    }
+    draft.casemate = { gun: { caliber: 75, length: 32, mantlet: 60 }, y: ys.length ? ys[Math.floor(ys.length / 2)] : 0.5 };
+    this.commit(draft);
+  }
+
+  private editInternal(id: string, change: (i: Internal) => void): void {
+    if (!this.current.internals.some((i) => i.id === id)) return;
+    const draft = cloneDesign(this.current);
+    change(draft.internals.find((i) => i.id === id)!);
+    this.commit(draft);
   }
 
   /** For sliders and other fields. An edit that would break a shape is ignored. */
