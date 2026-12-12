@@ -1,17 +1,19 @@
 // The builder's state and edit rules; no DOM.
 import { cloneDesign, computeStats, validate, type Stats } from '../tank/design';
-import { buildSolid } from '../tank/geometry';
+import { boundsOf, buildSolid, hullSolids } from '../tank/geometry';
+import { endsFit } from '../tank/running';
 import { LIMITS, type Design, type Shape, type ShapePoint } from '../tank/types';
 
-export type ShapeTarget = 'hull' | 'turret';
+export type ShapeTarget = 'hull' | 'upper' | 'turret';
 
 export const clampTo = (v: number, key: string): number => Math.min(Math.max(v, LIMITS[key][0]), LIMITS[key][1]);
 
 export const shapeOf = (d: Design, target: ShapeTarget): Shape | null =>
-  target === 'hull' ? d.hull.shape : (d.turret?.shape ?? null);
+  target === 'hull' ? d.hull.shape : target === 'upper' ? d.hull.upper : (d.turret?.shape ?? null);
 
 function clampPoint(p: ShapePoint, target: ShapeTarget): ShapePoint {
-  return { z: clampTo(p.z, `${target}Z`), y: clampTo(p.y, `${target}Y`), w: clampTo(p.w, `${target}W`) };
+  const key = target === 'turret' ? 'turret' : 'hull';
+  return { z: clampTo(p.z, `${key}Z`), y: clampTo(p.y, `${key}Y`), w: clampTo(p.w, `${key}W`) };
 }
 
 const finite = (p: Partial<ShapePoint>): boolean => Object.values(p).every((v) => Number.isFinite(v));
@@ -64,11 +66,48 @@ export class BuilderModel {
     return this.reshape(target, (shape) => shape.filter((_, i) => i !== index));
   }
 
+  /** Adds or removes the superstructure block. A new one sits on the lower hull's flat top. */
+  setUpper(on: boolean): void {
+    if (!on) {
+      if (this.current.hull.upper) this.update((d) => void (d.hull.upper = null));
+      return;
+    }
+    if (this.current.hull.upper) return;
+    const upper = defaultUpper(this.current.hull.shape);
+    if (upper) this.update((d) => void (d.hull.upper = upper));
+  }
+
+  /** Barrel length in calibers, clamped to the limits. False if the slot is empty or the value not finite. */
+  setGunLength(slot: 'turret' | 'casemate', calibers: number): boolean {
+    if (!Number.isFinite(calibers)) return false;
+    const gun = slot === 'turret' ? this.current.turret?.gun : this.current.casemate?.gun;
+    if (!gun) return false;
+    const length = clampTo(calibers, 'gunLength');
+    const draft = cloneDesign(this.current);
+    (slot === 'turret' ? draft.turret!.gun : draft.casemate!.gun).length = length;
+    this.commit(draft);
+    return true;
+  }
+
+  /**
+   * Moves a track end wheel (offsets in metres from its automatic place), clamped to the limits.
+   * False and unchanged if not finite, or the wheel would overlap a road wheel or dip below them.
+   */
+  setTrackEnd(which: 'front' | 'rear', z: number, y: number): boolean {
+    if (!Number.isFinite(z) || !Number.isFinite(y)) return false;
+    const draft = cloneDesign(this.current);
+    draft.running.ends[which] = { z: clampTo(z, 'endZ'), y: clampTo(y, 'endY') };
+    const box = boundsOf(hullSolids(draft));
+    if (!box || !endsFit(draft.running, box.min, box.max)) return false;
+    this.commit(draft);
+    return true;
+  }
+
   /** For sliders and other fields. An edit that would break a shape is ignored. */
   update(mutate: (draft: Design) => void): void {
     const draft = cloneDesign(this.current);
     mutate(draft);
-    for (const target of ['hull', 'turret'] as const) {
+    for (const target of ['hull', 'upper', 'turret'] as const) {
       const shape = shapeOf(draft, target);
       const before = shapeOf(this.current, target);
       if (shape && !buildSolid(shape) && before && buildSolid(before)) return;
@@ -115,6 +154,7 @@ export class BuilderModel {
     if (!buildSolid(shape)) return false;
     const draft = cloneDesign(this.current);
     if (target === 'hull') draft.hull.shape = shape;
+    else if (target === 'upper') draft.hull.upper = shape;
     else draft.turret!.shape = shape;
     this.commit(draft);
     return true;
@@ -178,4 +218,27 @@ export function edgeInsertCandidates(
     ny = -ny;
   }
   return nudges.map((n) => ({ ...at, z: at.z + nz * n, y: at.y + ny * n }));
+}
+
+/** A block on the flat top of the lower hull, a little narrower, reaching just into it. */
+export function defaultUpper(lower: Shape): Shape | null {
+  const topY = Math.max(...lower.map((p) => p.y));
+  const top = lower.filter((p) => p.y > topY - 1e-6);
+  let zMax = Math.max(...top.map((p) => p.z));
+  let zMin = Math.min(...top.map((p) => p.z));
+  if (zMax - zMin < 0.8) {
+    const mid = (zMax + zMin) / 2;
+    [zMin, zMax] = [mid - 0.4, mid + 0.4];
+  }
+  const w = clampTo(0.8 * Math.min(...top.map((p) => p.w)), 'hullW');
+  const bottom = Math.max(topY - 0.15, 0);
+  const roof = Math.min(topY + 0.5, LIMITS.hullY[1]);
+  const [front, rear] = [zMax - 0.15, zMin + 0.15];
+  const shape: Shape = [
+    { z: front, y: bottom, w },
+    { z: front - 0.3, y: roof, w },
+    { z: rear + 0.3, y: roof, w },
+    { z: rear, y: bottom, w },
+  ];
+  return buildSolid(shape) ? shape : null;
 }
