@@ -78,8 +78,10 @@ describe('buildDesignMesh', () => {
     ] as const;
     for (const [group, gun] of guns) {
       const b = localBox(mesh(group, 'barrel'));
+      const brake = localBox(mesh(group, 'muzzleBrake'));
       expect(b.min.z).toBeCloseTo(0, 5);
-      expect(b.max.z).toBeCloseTo(gunSpec(gun).barrel, 5);
+      expect(brake.min.z).toBeCloseTo(b.max.z, 5); // the brake continues the barrel
+      expect(brake.max.z).toBeCloseTo(gunSpec(gun).barrel, 5);
     }
   });
 
@@ -178,5 +180,38 @@ describe('buildDesignMesh', () => {
     mesh(v.root, 'hull').geometry.addEventListener('dispose', () => disposed++);
     disposeObject(v.root);
     expect(disposed).toBe(1);
+  });
+
+  it('draws the superstructure inside its own solid, and none when there is none', () => {
+    const d = leePreset();
+    const v = buildDesignMesh(d);
+    const upper = mesh(v.root, 'upper');
+    const solid = buildSolid(d.hull.upper!)!;
+    const pos = upper.geometry.getAttribute('position');
+    for (let i = 0; i < pos.count; i++) {
+      expect(contains(solid, [pos.getX(i), pos.getY(i), pos.getZ(i)], 1e-4)).toBe(true);
+    }
+    expect(buildDesignMesh(scoutPreset()).root.getObjectByName('upper')).toBeUndefined();
+  });
+
+  it('mounts the Lee hull gun on the flat lower nose', () => {
+    const d = leePreset();
+    const v = buildDesignMesh(d);
+    const nose = buildSolid(d.hull.shape)!;
+    const z = raySolid(nose, [0, d.casemate!.y, 100], [0, d.casemate!.y, -100])!.point[2];
+    expect(v.casemateGun!.position.z).toBeCloseTo(z, 5);
+  });
+
+  it('moves the end wheels and stretches the track with the end offsets', () => {
+    const d = scoutPreset();
+    const before = buildDesignMesh(d);
+    const front = (v: TankVisual) => v.wheels.filter((w) => w.name === 'idler' || w.name === 'sprocket');
+    const z0 = Math.max(...front(before).map((w) => w.position.z));
+    d.running.ends.front = { z: 0.5, y: 0.3 };
+    const after = buildDesignMesh(d);
+    const moved = front(after).find((w) => w.position.z > z0 + 0.4)!;
+    expect(moved.position.z).toBeCloseTo(z0 + 0.5, 5);
+    const trackBox = (v: TankVisual) => box(v.root.getObjectByName('track')!);
+    expect(trackBox(after).max.z).toBeGreaterThan(trackBox(before).max.z + 0.4);
   });
 });

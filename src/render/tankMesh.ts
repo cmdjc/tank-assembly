@@ -1,9 +1,9 @@
 // Low-poly mesh of a parametric design, in design coordinates (+z forward, +y up).
 import * as THREE from 'three';
 import { deckY, internalBox } from '../tank/design';
-import { bounds, buildSolid, raySolid, type Solid } from '../tank/geometry';
+import { bounds, boundsOf, buildSolid, hullSolids, raySolids, type Solid } from '../tank/geometry';
 import { gunSpec, size } from '../tank/parts';
-import { runningLayout, TRACK_THICKNESS } from '../tank/running';
+import { runningLayout, trackLoop, TRACK_THICKNESS, type Circle } from '../tank/running';
 import type { Design, FaceClass, Gun, Internal, Running, Shape, V3 } from '../tank/types';
 
 export interface TankVisual {
@@ -81,23 +81,41 @@ function solidMesh(solid: Solid | null, xray: boolean): THREE.Mesh {
 }
 
 /** z of the front plate on the centreline at height y; falls back to the nose, or 0. */
-function frontZ(solid: Solid | null, y: number): number {
-  if (!solid) return 0;
-  return raySolid(solid, [0, y, 100], [0, y, -100])?.point[2] ?? bounds(solid).max[2];
+function frontZ(solids: Solid[], y: number): number {
+  if (!solids.length) return 0;
+  return raySolids(solids, [0, y, 100], [0, y, -100])?.point[2] ?? boundsOf(solids)!.max[2];
 }
 
 /** Barrel and mantlet; the group origin is on the front plate, the barrel runs along +z. */
-function gunGroup(gun: Gun, y: number, solid: Solid | null): THREE.Group {
+function gunGroup(gun: Gun, y: number, solids: Solid[]): THREE.Group {
   const g = new THREE.Group();
   const height = Number.isFinite(y) ? y : 0;
-  g.position.set(0, height, frontZ(solid, height));
+  g.position.set(0, height, frontZ(solids, height));
   const { barrel } = gunSpec(gun);
   const bore = size(gun.caliber) / 1000;
   const radius = bore * 0.8 + 0.01;
 
-  const tube = new THREE.CylinderGeometry(radius * 0.8, radius, barrel, 10);
-  tube.rotateX(Math.PI / 2).translate(0, 0, barrel / 2);
+  // The muzzle brake is the last stretch of the barrel: a fatter sleeve with dark vents.
+  const brakeLength = Math.min(radius * 3 + 0.04, barrel * 0.3);
+  const tubeLength = barrel - brakeLength;
+  const tube = new THREE.CylinderGeometry(radius * 0.8, radius, tubeLength, 10);
+  tube.rotateX(Math.PI / 2).translate(0, 0, tubeLength / 2);
   g.add(named(new THREE.Mesh(tube, mat(GUN)), 'barrel'));
+  const brake = new THREE.CylinderGeometry(radius * 1.35, radius * 1.35, brakeLength, 10);
+  brake.rotateX(Math.PI / 2).translate(0, 0, tubeLength + brakeLength / 2);
+  const brakeMesh = named(new THREE.Mesh(brake, mat(METAL)), 'muzzleBrake');
+  for (let i = 0; i < 3; i++) {
+    const slot = new THREE.Mesh(
+      new THREE.BoxGeometry(radius * 3, radius * 0.5, brakeLength * 0.14),
+      mat(RUBBER),
+    );
+    slot.position.set(0, 0, tubeLength + brakeLength * (0.2 + 0.3 * i));
+    brakeMesh.add(slot);
+    const slotUp = slot.clone();
+    slotUp.rotation.z = Math.PI / 2;
+    brakeMesh.add(slotUp);
+  }
+  g.add(brakeMesh);
 
   // The mantlet reaches back into the plate so a sloped front leaves no gap.
   const depth = 0.08 + size(gun.mantlet) / 1000;
@@ -138,41 +156,10 @@ function wheel(name: 'roadWheel' | 'sprocket' | 'idler', radius: number, width: 
   return w;
 }
 
-interface Circle {
-  z: number;
-  y: number;
-  r: number;
-}
-
-/** Convex outline (z, y) of the circles. */
-function outline(circles: Circle[]): [number, number][] {
-  const points = circles.flatMap((c) =>
-    Array.from({ length: 16 }, (_, i): [number, number] => {
-      const a = (i / 16) * Math.PI * 2;
-      return [c.z + Math.cos(a) * c.r, c.y + Math.sin(a) * c.r];
-    }),
-  );
-  points.sort((p, q) => p[0] - q[0] || p[1] - q[1]);
-  const chain = (list: [number, number][]): [number, number][] => {
-    const out: [number, number][] = [];
-    for (const c of list) {
-      while (out.length >= 2) {
-        const [o, m] = [out[out.length - 2], out[out.length - 1]];
-        if ((m[0] - o[0]) * (c[1] - o[1]) - (m[1] - o[1]) * (c[0] - o[0]) > 1e-9) break;
-        out.pop();
-      }
-      out.push(c);
-    }
-    out.pop();
-    return out;
-  };
-  return [...chain(points), ...chain([...points].reverse())];
-}
-
 /** A closed band around the wheels, one box per outline edge. */
 function trackBand(circles: Circle[], width: number): THREE.Group {
   const band = new THREE.Group();
-  const loop = outline(circles.map((c) => ({ ...c, r: c.r + TRACK_THICKNESS / 2 })));
+  const loop = trackLoop(circles.map((c) => ({ ...c, r: c.r + TRACK_THICKNESS / 2 })));
   const material = mat(RUBBER);
   loop.forEach(([z, y], i) => {
     const [z2, y2] = loop[(i + 1) % loop.length];
@@ -186,8 +173,8 @@ function trackBand(circles: Circle[], width: number): THREE.Group {
 }
 
 /** Wheels and tracks beside the hull, placed by tank/running.ts. */
-function addRunningGear(root: THREE.Group, running: Running, hull: Solid | null): THREE.Mesh[] {
-  const { min, max } = hull ? bounds(hull) : { min: [-1, 0, -2] as V3, max: [1, 1, 2] as V3 };
+function addRunningGear(root: THREE.Group, running: Running, box: { min: V3; max: V3 } | null): THREE.Mesh[] {
+  const { min, max } = box ?? { min: [-1, 0, -2] as V3, max: [1, 1, 2] as V3 };
   const layout = runningLayout(running, min, max);
   const { radius: r, trackWidth: width, roadZ, pitch, axleY } = layout;
   const interleaved = running.wheelStyle === 'interleaved';
@@ -259,24 +246,27 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
   const xray = opts.xray ?? false;
   const root = new THREE.Group();
   const hull = buildSolid(d.hull.shape);
+  const upper = d.hull.upper ? buildSolid(d.hull.upper) : null;
+  const solids = hullSolids(d);
   root.add(named(solidMesh(hull, xray), 'hull'));
-  const wheels = addRunningGear(root, d.running, hull);
+  if (upper) root.add(named(solidMesh({ ...upper, faces: upper.faces.filter((f) => f.cls !== 'bottom') }, xray), 'upper'));
+  const wheels = addRunningGear(root, d.running, boundsOf(solids));
 
   let turret: THREE.Group | null = null;
   let turretGun: THREE.Group | null = null;
   if (d.turret) {
     const solid = buildSolid(d.turret.shape);
     turret = named(new THREE.Group(), 'turret');
-    turret.position.set(0, deckY(d) ?? topOf(d.hull.shape), Number.isFinite(d.turret.ringZ) ? d.turret.ringZ : 0);
+    turret.position.set(0, deckY(d) ?? topOf([...d.hull.shape, ...(d.hull.upper ?? [])]), Number.isFinite(d.turret.ringZ) ? d.turret.ringZ : 0);
     turret.add(named(solidMesh(solid, xray), 'turretHull'));
-    turretGun = gunGroup(d.turret.gun, d.turret.gunY, solid);
+    turretGun = gunGroup(d.turret.gun, d.turret.gunY, solid ? [solid] : []);
     turret.add(turretGun);
     root.add(turret);
   }
 
   let casemateGun: THREE.Group | null = null;
   if (d.casemate) {
-    casemateGun = gunGroup(d.casemate.gun, d.casemate.y, hull);
+    casemateGun = gunGroup(d.casemate.gun, d.casemate.y, solids);
     root.add(casemateGun);
   }
 
