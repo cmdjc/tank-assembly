@@ -28,7 +28,7 @@ Stage 2: internals and guns
 
 Stage 3: combat game
 - [x] Task 8: Penetration and internal damage
-- [ ] Task 9: AI, levels, budgets, balance
+- [x] Task 9: AI, levels, budgets, balance
 - [ ] Task 10: App flow swap, fight HUD, delete old game
 - [ ] Task 11: End-to-end tests and README
 
@@ -272,6 +272,8 @@ AI aims at the target's hull centre height plus error; a casemate-only AI turns 
 **Tests:** AI cases above; every enemy design validates; headless fights with fixed seeds: scout or casemate preset wins level 1; a recommended design ≤ budget wins levels 2 and 3 (define them in the test); the scout preset does not reliably win level 3.
 
 Tuning carried over from Task 2: preset range is 8 to 9 km (raise engine burn so range is roughly 1.5 to 2.5 km), and turret turn rate is pinned at 1.8 for light turrets (rescale so light and medium differ).
+
+_Done. `src/tank/ai.ts` (`decideAction`, `AI`), `src/sim2/enemyController.ts` (`EnemyController`, `hullCentre`), `src/tank/levels.ts` (`LEVELS` with `budget`, enemy design builders, `completeLevel`, `isLevelAvailable`, `Progress`). Burn factor now 0.008 (presets 2.0-2.3 km); turn rate is clamp(1400/turretKg, 0.3, 1.8). Balance helpers in `tests/helpers/{harness2,recommended}.ts`; the player in the harness is the same AI. Enemy reaction/inaccuracy are tuned so tracks are not shot off in the first seconds (more aim error at low reaction made things worse)._
 
 ### Task 10: App flow swap, fight HUD, delete old game
 
