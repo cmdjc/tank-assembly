@@ -296,3 +296,36 @@ describe('SimWorld', () => {
     expect(ok).toBe(true);
   });
 });
+
+describe('tank-on-tank collisions', () => {
+  const faceEachOther = async (a: () => Design, b: () => Design): Promise<{ w: SimWorld; p: SimTank; q: SimTank }> => {
+    const w = await createWorld();
+    const p = w.spawnTank(a(), [0, 0.6, -6], 'player');
+    const q = w.spawnTank(b(), [0, 0.6, 6], 'enemy');
+    q.setPose([0, 0.6, 6], [0, 1, 0, 0]); // yaw pi: faces -z
+    run(w, 2);
+    return { w, p, q };
+  };
+
+  it.each([
+    ['scout vs scout', scoutPreset, scoutPreset],
+    ['lee vs scout', leePreset, scoutPreset],
+    ['casemate vs lee', casematePreset, leePreset],
+  ] as [string, () => Design, () => Design][])('%s: driving head-on does not launch or flip either tank', async (_n, a, b) => {
+    const { w, p, q } = await faceEachOther(a, b);
+    const base = [p.pose().pos[1], q.pose().pos[1]];
+    let lift = 0;
+    let minUp = 1;
+    p.setInput({ throttle: 1, steer: 0 });
+    q.setInput({ throttle: 1, steer: 0 });
+    run(w, 14, () => {
+      lift = Math.max(lift, p.pose().pos[1] - base[0], q.pose().pos[1] - base[1]);
+      minUp = Math.min(minUp, upY(p), upY(q));
+    });
+    expect(finite(p) && finite(q)).toBe(true);
+    expect(lift).toBeLessThan(0.5);
+    expect(minUp).toBeGreaterThan(0.8);
+    // They really met: neither drove through the other.
+    expect(q.pose().pos[2] - p.pose().pos[2]).toBeGreaterThan(3);
+  });
+});
