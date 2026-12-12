@@ -2,7 +2,8 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { computeStats, maxCaliber, turretPivot, type Stats } from '../tank/design';
 import { bounds, buildSolid, type Solid } from '../tank/geometry';
 import { ammoSpec, engineSpec, fuelSpec, gunSpec } from '../tank/parts';
-import type { Armor, Design, Running, V3 } from '../tank/types';
+import { runningLayout, TRACK_THICKNESS } from '../tank/running';
+import type { Armor, Design, V3 } from '../tank/types';
 
 type Q4 = [number, number, number, number];
 
@@ -116,31 +117,6 @@ function centreOfMass(d: Design, hull: Solid, stats: Stats): V3 {
   return scale(sum, 1 / total);
 }
 
-// Running gear as drawn by addRunningGear in render/tankMesh.ts (a test keeps the two in step).
-const TRACK_THICKNESS = 0.05;
-const TRACK_GAP = 0.03;
-
-/** Underside of the track below each road wheel, hull-local; the +x side first. */
-function trackLayout(running: Running, min: V3, max: V3): V3[] {
-  const { wheelCount: count, wheelRadius: r, trackWidth, wheelStyle } = running;
-  const length = max[2] - min[2];
-  const midZ = (min[2] + max[2]) / 2;
-  // Distance covered by the road wheels, from the first rim to the last.
-  const span =
-    wheelStyle === 'interleaved'
-      ? Math.min(length * 0.82, 2 * r + (count - 1) * 1.6 * r)
-      : Math.max(length * 0.82, count * 2.04 * r);
-  const pitch = count > 1 ? (span - 2 * r) / (count - 1) : 0;
-  const y = min[1] - r - TRACK_THICKNESS;
-  return [1, -1].flatMap((side) =>
-    Array.from({ length: count }, (_, i): V3 => [
-      side * (max[0] + TRACK_GAP + trackWidth / 2),
-      y,
-      count > 1 ? midZ - span / 2 + r + i * pitch : midZ,
-    ]),
-  );
-}
-
 interface Ray {
   /** This spring's share of the weight, relative to the average. */
   load: number;
@@ -243,7 +219,7 @@ export class SimTank {
 
   /** Where the drawn tracks meet the ground at rest (hull-local), one per road wheel. */
   trackPoints(): V3[] {
-    return trackLayout(this.design.running, this.hullBounds.min, this.hullBounds.max);
+    return runningLayout(this.design.running, this.hullBounds.min, this.hullBounds.max).contacts;
   }
 
   setInput(i: TankInput): void {
