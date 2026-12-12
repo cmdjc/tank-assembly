@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { runningLayout, TRACK_GAP, TRACK_THICKNESS } from '../../src/tank/running';
 import type { Running, V3 } from '../../src/tank/types';
 
-const running: Running = { wheelCount: 4, wheelRadius: 0.4, wheelStyle: 'large', sprocket: 'front', trackWidth: 0.4 };
+const running: Running = { wheelCount: 4, wheelRadius: 0.4, wheelStyle: 'large', sprocket: 'front', trackWidth: 0.4, ends: { front: { z: 0, y: 0 }, rear: { z: 0, y: 0 } } };
 const min: V3 = [-1, 0.1, -2];
 const max: V3 = [1, 1, 2];
 

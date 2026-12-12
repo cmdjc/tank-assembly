@@ -163,3 +163,62 @@ describe('shape editor geometry', () => {
     expect(splits(s, 2, 3, 'top')).toBe(true);
   });
 });
+
+describe('superstructure, barrel and track end editing', () => {
+  it('toggles the superstructure with undo', () => {
+    const m = new BuilderModel(scoutPreset());
+    m.setUpper(true);
+    expect(m.design.hull.upper).not.toBeNull();
+    expect(m.errors()).toEqual([]);
+    m.undo();
+    expect(m.design.hull.upper).toBeNull();
+    m.redo();
+    m.setUpper(false);
+    expect(m.design.hull.upper).toBeNull();
+  });
+
+  it('moves, adds and removes points of the upper block, rejecting broken shapes', () => {
+    const m = new BuilderModel(leePreset());
+    expect(m.movePoint('upper', 1, { z: 0.8 })).toBe(true);
+    expect(m.design.hull.upper![1].z).toBeCloseTo(0.8);
+    const before = JSON.stringify(m.design);
+    expect(m.movePoint('upper', 1, { z: NaN })).toBe(false);
+    expect(m.movePoint('upper', 0, { z: 0, y: 1.2 })).toBe(false); // would bury a corner
+    expect(JSON.stringify(m.design)).toBe(before);
+    expect(new BuilderModel(scoutPreset()).movePoint('upper', 0, { z: 1 })).toBe(false);
+  });
+
+  it('sets the gun length clamped, rejects non-finite values and is one undo step', () => {
+    const m = new BuilderModel(leePreset());
+    expect(m.setGunLength('turret', 1000)).toBe(true);
+    expect(m.design.turret!.gun.length).toBe(70);
+    expect(m.setGunLength('casemate', -5)).toBe(true);
+    expect(m.design.casemate!.gun.length).toBe(20);
+    const before = JSON.stringify(m.design);
+    expect(m.setGunLength('turret', NaN)).toBe(false);
+    expect(m.setGunLength('turret', Infinity)).toBe(false);
+    expect(JSON.stringify(m.design)).toBe(before);
+    m.beginDrag();
+    for (const v of [30, 35, 40]) m.setGunLength('turret', v);
+    m.endDrag();
+    m.undo();
+    expect(m.design.turret!.gun.length).toBe(70);
+    expect(new BuilderModel(casematePreset()).setGunLength('turret', 40)).toBe(false);
+  });
+
+  it('moves a track end within limits, rejects overlap, and undoes in one step', () => {
+    const m = new BuilderModel(scoutPreset());
+    expect(m.setTrackEnd('front', 5, 5)).toBe(true);
+    expect(m.design.running.ends.front).toEqual({ z: 1.2, y: 0.8 });
+    const before = JSON.stringify(m.design);
+    expect(m.setTrackEnd('rear', NaN, 0)).toBe(false);
+    expect(m.setTrackEnd('front', -0.4, -0.2)).toBe(false); // into the front road wheel
+    expect(JSON.stringify(m.design)).toBe(before);
+    m.beginDrag();
+    m.setTrackEnd('rear', 0.3, 0.2);
+    m.setTrackEnd('rear', 0.6, 0.4);
+    m.endDrag();
+    m.undo();
+    expect(m.design.running.ends.rear).toEqual({ z: 0, y: 0 });
+  });
+});

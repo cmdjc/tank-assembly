@@ -1,6 +1,6 @@
 // One SVG view of the active shape: side (z, y) or top (z, half width). Front is to the right.
 import { internalBox, deckY } from '../tank/design';
-import { bounds, buildSolid } from '../tank/geometry';
+import { boundsOf, buildSolid, hullSolids } from '../tank/geometry';
 import { gunSpec } from '../tank/parts';
 import { runningLayout } from '../tank/running';
 import type { Design, ShapePoint } from '../tank/types';
@@ -120,9 +120,9 @@ export function createShapeEditor(
 
   /** Running gear, guns and internals behind the shape, for orientation. */
   function drawContext(d: Design): void {
-    const hull = buildSolid(d.hull.shape);
-    if (!hull) return;
-    const { min, max } = bounds(hull);
+    const box = boundsOf(hullSolids(d));
+    if (!box) return;
+    const { min, max } = box;
     const gear = runningLayout(d.running, min, max);
     const deck = deckY(d);
 
@@ -143,6 +143,13 @@ export function createShapeEditor(
         const x1 = s * (gear.x + gear.trackWidth / 2);
         polygon([[z0, x0], [z1, x0], [z1, x1], [z0, x1]], 'wheel');
       }
+    }
+
+    // The other hull block, for reference while editing one of them.
+    const other = opts.target() === 'upper' ? d.hull.shape : opts.target() === 'hull' ? d.hull.upper : null;
+    if (other) {
+      const pts = other.flatMap((p) => (side ? [[p.z, p.y]] : [[p.z, p.w], [p.z, -p.w]])) as XY[];
+      polygon(hullOutline(pts).map((i) => pts[i]), 'ghost');
     }
 
     const errors = model.errors();
@@ -183,11 +190,12 @@ export function createShapeEditor(
 
   function render(): void {
     const target = opts.target();
-    title.textContent = `${target === 'hull' ? 'Hull' : 'Turret'} ${side ? 'side view' : 'top view'}`;
+    const name = { hull: 'Hull', upper: 'Superstructure', turret: 'Turret' }[target];
+    title.textContent = `${name} ${side ? 'side view' : 'top view'}`;
     layout();
     svg.replaceChildren();
     drawGrid();
-    if (target === 'hull') drawContext(model.design);
+    if (target !== 'turret') drawContext(model.design);
 
     const s = shape();
     polygon(

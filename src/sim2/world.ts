@@ -1,6 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { computeStats, maxCaliber, turretPivot, type Stats } from '../tank/design';
-import { bounds, buildSolid, type Solid } from '../tank/geometry';
+import { boundsOf, buildSolid, hullSolids, type Solid } from '../tank/geometry';
 import { ammoSpec, engineSpec, fuelSpec, gunSpec } from '../tank/parts';
 import { runningLayout, TRACK_THICKNESS } from '../tank/running';
 import type { Armor, Design, V3 } from '../tank/types';
@@ -85,8 +85,8 @@ function yawQuat(yaw: number): Q4 {
 const xyz = (v: V3) => ({ x: v[0], y: v[1], z: v[2] });
 
 /** Mass-weighted centre of the components, hull-local. */
-function centreOfMass(d: Design, hull: Solid, stats: Stats): V3 {
-  const { min, max } = bounds(hull);
+function centreOfMass(d: Design, hull: Solid[], stats: Stats): V3 {
+  const { min, max } = boundsOf(hull)!;
   const pivot = turretPivot(d) ?? [0, max[1], 0];
   let sum: V3 = [0, 0, 0];
   let total = 0;
@@ -102,7 +102,13 @@ function centreOfMass(d: Design, hull: Solid, stats: Stats): V3 {
     }
   };
 
-  plates(hull, d.hull.armor, [0, 0, 0]);
+  hull.forEach((solid, i) =>
+    plates(
+      i === 0 ? solid : { ...solid, faces: solid.faces.filter((f) => f.cls !== 'bottom') },
+      d.hull.armor,
+      [0, 0, 0],
+    ),
+  );
   if (d.turret) {
     plates(buildSolid(d.turret.shape), d.turret.armor, pivot);
     put(gunSpec(d.turret.gun).mass, add(pivot, [0, d.turret.gunY, 0]));
@@ -157,20 +163,20 @@ export class SimTank {
     pos: V3,
     readonly team: 'player' | 'enemy',
   ) {
-    const hull = buildSolid(design.hull.shape);
-    if (!hull) throw new Error('Cannot spawn a tank: the hull shape is not a solid.');
+    const solids = hullSolids(design);
+    if (!buildSolid(design.hull.shape)) throw new Error('Cannot spawn a tank: the hull shape is not a solid.');
     this.stats = computeStats(design);
     this.fuel = this.stats.fuel;
     this.burn = design.internals.reduce((sum, i) => sum + (i.kind === 'engine' ? engineSpec(i).burn : 0), 0);
 
-    this.hullBounds = bounds(hull);
+    this.hullBounds = boundsOf(solids)!;
     const { min, max } = this.hullBounds;
     const { wheelRadius, trackWidth } = design.running;
     const length = max[2] - min[2];
 
     const lift = T.SUSP_TRAVEL - T.SUSP_REST_COMPRESSION; // so the tracks touch the ground at rest
     // Stiffer springs toward the heavy end, so the tank rests level.
-    const com = centreOfMass(design, hull, this.stats);
+    const com = centreOfMass(design, solids, this.stats);
     const points = this.trackPoints();
     const mean = points.reduce((sum, p) => sum + p[2], 0) / points.length;
     const variance = points.reduce((sum, p) => sum + (p[2] - mean) ** 2, 0) / points.length;
@@ -197,18 +203,24 @@ export class SimTank {
     const m = this.stats.mass;
     const w = 2 * (max[0] + trackWidth);
     const h = max[1] - min[1] + wheelRadius;
-    const corners = hull.faces.flatMap((f) => f.verts.flat());
-    const collider = RAPIER.ColliderDesc.convexHull(new Float32Array(corners))!
-      .setMassProperties(
-        m,
-        xyz(com),
-        xyz(scale([h * h + length * length, w * w + length * length, w * w + h * h], m / 12)),
-        { x: 0, y: 0, z: 0, w: 1 },
-      )
-      .setFriction(0)
-      .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
-      .setRestitution(0);
-    world.createCollider(collider, this.body);
+    // One convex collider per block; the first carries all the mass.
+    solids.forEach((solid, index) => {
+      const corners = solid.faces.flatMap((f) => f.verts.flat());
+      let collider = RAPIER.ColliderDesc.convexHull(new Float32Array(corners))!;
+      collider =
+        index === 0
+          ? collider.setMassProperties(
+              m,
+              xyz(com),
+              xyz(scale([h * h + length * length, w * w + length * length, w * w + h * h], m / 12)),
+              { x: 0, y: 0, z: 0, w: 1 },
+            )
+          : collider.setDensity(0);
+      world.createCollider(
+        collider.setFriction(0).setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min).setRestitution(0),
+        this.body,
+      );
+    });
     this.world = world;
 
     const n = this.rays.length;

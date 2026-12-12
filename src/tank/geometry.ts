@@ -1,4 +1,4 @@
-import type { FaceClass, Shape, V3 } from './types';
+import type { Design, FaceClass, Shape, V3 } from './types';
 
 export interface Face {
   /** Counter-clockwise seen from outside. */
@@ -199,4 +199,64 @@ export function bounds(s: Solid): { min: V3; max: V3 } {
     }
   }
   return { min, max };
+}
+
+/** Lower hull block first (if buildable), then the superstructure (if present and buildable). */
+export function hullSolids(d: Design): Solid[] {
+  return [d.hull.shape, d.hull.upper]
+    .map((s) => (s ? buildSolid(s) : null))
+    .filter((s): s is Solid => s !== null);
+}
+
+/** First entry of the segment a→b into the union of solids; null if it misses or starts inside. */
+export function raySolids(
+  s: Solid[],
+  a: V3,
+  b: V3,
+): { t: number; face: Face; point: V3; index: number } | null {
+  if (s.some((solid) => contains(solid, a))) return null;
+  let best: { t: number; face: Face; point: V3; index: number } | null = null;
+  s.forEach((solid, index) => {
+    const hit = raySolid(solid, a, b);
+    if (hit && (!best || hit.t < best.t)) best = { ...hit, index };
+  });
+  return best;
+}
+
+/** Highest deck at z over all solids, with that deck's half width. */
+export function topOfSolids(s: Solid[], z: number): { y: number; halfWidth: number } | null {
+  let best: { y: number; halfWidth: number } | null = null;
+  for (const solid of s) {
+    const top = topAt(solid, z);
+    if (top && (!best || top.y > best.y + EPS || (Math.abs(top.y - best.y) <= EPS && top.halfWidth > best.halfWidth))) {
+      best = top;
+    }
+  }
+  return best;
+}
+
+/** Bounds of the union; null for an empty list. */
+export function boundsOf(s: Solid[]): { min: V3; max: V3 } | null {
+  if (!s.length) return null;
+  const all = s.map(bounds);
+  return {
+    min: [0, 1, 2].map((i) => Math.min(...all.map((b) => b.min[i]))) as V3,
+    max: [0, 1, 2].map((i) => Math.max(...all.map((b) => b.max[i]))) as V3,
+  };
+}
+
+/** True if the two solids share volume (sampled on a grid, plus corner tests). */
+export function overlapping(a: Solid, b: Solid): boolean {
+  const [ba, bb] = [bounds(a), bounds(b)];
+  const lo = [0, 1, 2].map((i) => Math.max(ba.min[i], bb.min[i]));
+  const hi = [0, 1, 2].map((i) => Math.min(ba.max[i], bb.max[i]));
+  if (lo.some((v, i) => v >= hi[i])) return false;
+  const n = 10;
+  for (let i = 0; i <= n; i++)
+    for (let j = 0; j <= n; j++)
+      for (let k = 0; k <= n; k++) {
+        const p: V3 = [lo[0] + ((hi[0] - lo[0]) * i) / n, lo[1] + ((hi[1] - lo[1]) * j) / n, lo[2] + ((hi[2] - lo[2]) * k) / n];
+        if (contains(a, p, -1e-4) && contains(b, p, -1e-4)) return true;
+      }
+  return false;
 }

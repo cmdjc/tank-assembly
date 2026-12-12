@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { cloneDesign, computeStats, deckY, internalBox, maxCaliber, turretPivot, validate } from '../../src/tank/design';
-import { buildSolid } from '../../src/tank/geometry';
+import { buildSolid, hullSolids, raySolids, topOfSolids } from '../../src/tank/geometry';
 import { ammoSpec, engineSpec, fuelSpec, gunSpec } from '../../src/tank/parts';
 import { casematePreset, leePreset, scoutPreset } from '../../src/tank/presets';
 import type { Design, Internal, Shape } from '../../src/tank/types';
@@ -95,7 +95,7 @@ describe('presets', () => {
   });
 
   it.each([scoutPreset, casematePreset, leePreset])('%o has a sloped glacis', (make) => {
-    const front = buildSolid(make().hull.shape)!.faces.filter((f) => f.cls === 'front');
+    const front = hullSolids(make()).flatMap((x) => x.faces).filter((f) => f.cls === 'front');
     expect(front.some((f) => f.normal[1] > 0.7)).toBe(true);
   });
 });
@@ -225,5 +225,91 @@ describe('validate', () => {
     a.mount = 'turret';
     a.pos = [0, 0.25, -0.35];
     expect(validate(d)).toEqual([]);
+  });
+});
+
+describe('superstructure and track ends', () => {
+  const lee = (): Design => leePreset();
+
+  it('Lee has a flat lower nose below a raised superstructure and is valid', () => {
+    const d = lee();
+    expect(d.hull.upper).not.toBeNull();
+    expect(hullSolids(d)).toHaveLength(2);
+    expect(validate(d)).toEqual([]);
+  });
+
+  it('hullSolids skips unbuildable blocks', () => {
+    const d = lee();
+    d.hull.upper = [{ z: 0, y: 0, w: 1 }];
+    expect(hullSolids(d)).toHaveLength(1);
+  });
+
+  it('a union ray hits the lower nose below the step and the upper front above it', () => {
+    const solids = hullSolids(lee());
+    const low = raySolids(solids, [0, 0.4, 10], [0, 0.4, -10])!;
+    expect(low.index).toBe(0);
+    expect(low.face.cls).toBe('front');
+    const high = raySolids(solids, [0, 1.2, 10], [0, 1.2, -10])!;
+    expect(high.index).toBe(1);
+    expect(high.point[2]).toBeLessThan(1.6);
+    expect(raySolids(solids, [0, 5, 10], [0, 5, -10])).toBeNull();
+    expect(raySolids(solids, [0, 0.4, 0], [0, 0.4, -10])).toBeNull(); // starts inside
+  });
+
+  it('topOfSolids gives the highest deck', () => {
+    const solids = hullSolids(lee());
+    expect(topOfSolids(solids, 2.0)!.y).toBeCloseTo(0.8 - ((2.0 - 2.45) * 0.0), 1);
+    expect(topOfSolids(solids, 0)!.y).toBeCloseTo(1.45);
+    expect(topOfSolids(solids, 9)).toBeNull();
+  });
+
+  it('puts the turret ring on the upper deck', () => {
+    const d = lee();
+    expect(deckY(d)).toBeCloseTo(1.45);
+  });
+
+  it('an internal spanning both blocks is valid, one poking out at the step is not', () => {
+    const d = lee();
+    const fuel = find(d, 'fuel') as Kind<'fuel'>;
+    fuel.pos = [0.75, 0.7, 0.6]; // spans the step: below 0.8 is the lower block, above it the upper
+    fuel.radius = 0.25;
+    expect(validate(d).filter((e) => e.includes(fuel.id))).toEqual([]);
+    fuel.pos = [0.8, 0.9, 2.0]; // sticks out over the nose, above the lower block, in front of the upper
+    expect(validate(d).some((e) => e.includes('does not fit'))).toBe(true);
+  });
+
+  it('rejects a detached superstructure', () => {
+    const d = lee();
+    d.hull.upper = d.hull.upper!.map((p) => ({ ...p, y: p.y + 0.8 }));
+    expect(validate(d).some((e) => e.includes('reach down'))).toBe(true);
+  });
+
+  it('upper armor mass counts but its bottom does not', () => {
+    const d = lee();
+    const without = lee();
+    without.hull.upper = null;
+    expect(computeStats(d).mass).toBeGreaterThan(computeStats(without).mass);
+  });
+
+  it('a longer track weighs and costs more; shorter less; default ends unchanged', () => {
+    const base = computeStats(scoutPreset());
+    const long = scoutPreset();
+    long.running.ends.front.z = 0.8;
+    long.running.ends.rear.y = 0.4;
+    expect(computeStats(long).cost).toBeGreaterThan(base.cost);
+    expect(computeStats(long).mass).toBeGreaterThan(base.mass);
+    const sh = scoutPreset();
+    sh.running.ends.front.z = -0.3;
+    expect(computeStats(sh).mass).toBeLessThan(base.mass);
+  });
+
+  it('rejects track ends that overlap a road wheel or leave the limits', () => {
+    const d = scoutPreset();
+    d.running.ends.front.z = -0.4;
+    d.running.ends.front.y = -0.2;
+    expect(validate(d).some((e) => e.includes('track end'))).toBe(true);
+    const e2 = scoutPreset();
+    e2.running.ends.rear.z = 5;
+    expect(validate(e2).some((e) => e.includes('Track'))).toBe(true);
   });
 });
