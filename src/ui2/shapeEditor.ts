@@ -210,7 +210,7 @@ export function createShapeEditor(
     const p = link.hover === null ? undefined : s[link.hover];
     readout.textContent = p
       ? `point ${link.hover! + 1}: length ${p.z.toFixed(2)} m, ${side ? 'height' : 'half width'} ${value(p).toFixed(2)} m`
-      : 'drag a point · double-click an edge to add · right-click to remove';
+      : 'drag a point · double-click edge: add · right-click: remove';
   }
 
   const local = (e: MouseEvent): XY => {
