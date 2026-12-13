@@ -45,14 +45,12 @@ export async function playLevel(
   }
   const rng = mulberry32(seed);
   w.rng = rng;
-  for (const o of level.obstacles) w.addStaticBox(o.center, o.half, o.yaw ?? 0, o.kind === 'ramp' ? (o.pitch ?? 0) : 0);
-  const player = w.spawnTank(design, level.playerStart, 'player');
+  w.loadLevel(level);
+  const player = w.spawnOnGround(design, level.playerStart, 'player');
   const enemies: SimTank[] = [];
   const controllers: EnemyController[] = [];
   for (const e of level.enemies) {
-    const t = w.spawnTank(e.design, e.pos, 'enemy');
-    const yaw = e.yaw ?? 0;
-    t.setPose(e.pos, [0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)]);
+    const t = w.spawnOnGround(e.design, e.pos, 'enemy', e.yaw ?? 0);
     enemies.push(t);
     controllers.push(new EnemyController(t, () => player, { rng, inaccuracy: e.inaccuracy ?? 0, reaction: e.reaction ?? 0.4 }));
   }
