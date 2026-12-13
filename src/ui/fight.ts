@@ -197,10 +197,10 @@ export function startFight(
     grid.position.y = 0.01;
     scene.add(grid);
 
-    // Obstacles: physics + meshes.
+    // Ground, obstacles, stones and trees; then the obstacles' meshes.
+    w.loadLevel(level);
     for (const o of level.obstacles) {
       const pitch = o.kind === 'ramp' ? (o.pitch ?? 0) : 0;
-      w.addStaticBox(o.center, o.half, o.yaw ?? 0, pitch);
       const m = new THREE.Mesh(
         new THREE.BoxGeometry(o.half[0] * 2, o.half[1] * 2, o.half[2] * 2),
         new THREE.MeshStandardMaterial({ color: o.kind === 'ramp' ? 0x8a7a55 : 0x7d7f84, flatShading: true }),
@@ -213,9 +213,7 @@ export function startFight(
     // Tanks.
     const views: View[] = [];
     const addTank = (design: Design, pos: V3, team: 'player' | 'enemy', yaw = 0): SimTank => {
-      const tank = w.spawnTank(design, pos, team);
-      const rest = -Math.min(...tank.trackPoints().map((p) => p[1]));
-      tank.setPose([pos[0], rest + 0.05, pos[2]], [0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)]);
+      const tank = w.spawnOnGround(design, pos, team, yaw);
       const visual = buildDesignMesh(tank.design);
       scene.add(visual.root);
       views.push({ tank, visual, wrecked: false, exploded: false, smokeTimer: 0 });
