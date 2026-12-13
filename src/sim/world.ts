@@ -2,9 +2,12 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { computeStats, maxCaliber, turretPivot, type Stats } from '../tank/design';
 import { boundsOf, buildSolid, hullSolids, type Solid } from '../tank/geometry';
 import { createDamageState, status as damageStatus, stepDamage, trackBoxes, HP, type DamageState, type TankStatus, type TrackBox } from '../tank/damage';
-import { createGuns, fireGun, muzzleOf, stepGuns, stepShells, type GunSlot, type GunState, type HitEvent, type Shell } from './combat';
+import { createGuns, fireGun, firstCover, muzzleOf, stepGuns, stepShells, STONE_DEPTH, type GunSlot, type GunState, type HitEvent, type Shell } from './combat';
 import { ammoSpec, engineSpec, fuelSpec, gunSpec } from '../tank/parts';
 import { runningLayout, TRACK_THICKNESS } from '../tank/running';
+import type { LevelDef } from '../tank/levels';
+import { levelScenery, type Stone, type Tree } from '../tank/scenery';
+import { Terrain } from '../tank/terrain';
 import type { Armor, Design, V3 } from '../tank/types';
 
 type Q4 = [number, number, number, number];
@@ -19,6 +22,11 @@ export interface StaticBoxInfo {
   half: V3;
   yaw: number;
   pitch: number;
+}
+
+export interface SimTree extends Tree {
+  /** Unit ground-plane direction the tree fell toward; null while it stands. */
+  fallen: null | { x: number; z: number };
 }
 
 export const TUNING = {
@@ -50,16 +58,30 @@ export const TUNING = {
   FLIP_SECONDS: 3,
   ARENA_HALF: 95,
   GROUND_HALF: 100,
+  /** A tank whose centre of mass is this far under the terrain has fallen through it. */
+  SUNK_DEPTH: 0.2,
+  /** Above this speed (m/s) a tree falls the way the tank is moving, else away from its middle. */
+  FELL_SPEED: 0.5,
   /** Natural frequency (rad/s) of the soft spring that keeps two tanks apart. */
   PUSH_OMEGA: 10,
   /** Damping ratio of that spring (applied while the tanks close in). */
   PUSH_DAMPING: 0.8,
 } as const;
 
-/** Collision groups: tank hulls collide with the ground and obstacles, never with each other (see SimWorld.pushApart). */
+/**
+ * Collision groups (membership in the high half, what it collides with in the low half). Tank hulls
+ * collide with the ground and obstacles, never with each other (see SimWorld.pushApart). Stones touch
+ * only each tank's bumper (see SimTank.addBumper).
+ */
 const GROUP_WORLD = 0x0001;
 const GROUP_HULL = 0x0002;
+const GROUP_STONE = 0x0004;
+const GROUP_BUMPER = 0x0008;
 const HULL_GROUPS = (GROUP_HULL << 16) | GROUP_WORLD;
+const BUMPER_GROUPS = (GROUP_BUMPER << 16) | GROUP_STONE;
+/** The ground and obstacles. */
+const WORLD_GROUPS = (GROUP_WORLD << 16) | 0xffff;
+const STONE_GROUPS = (GROUP_STONE << 16) | GROUP_BUMPER;
 /** Suspension rays see the world only, not other tanks' hulls. */
 const RAY_GROUPS = (0xffff << 16) | GROUP_WORLD;
 
@@ -234,6 +256,7 @@ export class SimTank {
     readonly design: Design,
     pos: V3,
     readonly team: 'player' | 'enemy',
+    private readonly ground: () => Terrain,
   ) {
     const solids = hullSolids(design);
     if (!buildSolid(design.hull.shape)) throw new Error('Cannot spawn a tank: the hull shape is not a solid.');
@@ -301,6 +324,7 @@ export class SimTank {
         this.body,
       );
     });
+    this.addBumper(world, com);
     this.world = world;
     this.guns = createGuns(this);
 
@@ -308,6 +332,28 @@ export class SimTank {
     this.springK = (m * 9.81) / (n * T.SUSP_REST_COMPRESSION);
     this.springC = 2 * T.SUSP_DAMPING_RATIO * Math.sqrt(this.springK * (m / n));
     this.driveCapPerRay = (T.DRIVE_FRAC * this.stats.power * 1000) / Math.max(this.stats.topSpeed, 1) / n;
+  }
+
+  /**
+   * The one collider stones touch: a massless upright box round the hull and the drawn tracks, which
+   * stick out beyond the hull's sides. The hull's own sloped plates would ride up a stone and rear the
+   * tank; this box has vertical faces and is centred on the height of the centre of mass, so a blow from
+   * a stone does not pitch it. It reaches down to the underside of the tracks.
+   */
+  private addBumper(world: RAPIER.World, com: V3): void {
+    const boxes = [this.hullBounds, ...this.trackBoxes];
+    const lo = (axis: number): number => Math.min(...boxes.map((b) => b.min[axis]));
+    const hi = (axis: number): number => Math.max(...boxes.map((b) => b.max[axis]));
+    world.createCollider(
+      RAPIER.ColliderDesc.cuboid((hi(0) - lo(0)) / 2, com[1] - lo(1), (hi(2) - lo(2)) / 2)
+        .setTranslation((lo(0) + hi(0)) / 2, com[1], (lo(2) + hi(2)) / 2)
+        .setDensity(0)
+        .setFriction(0)
+        .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
+        .setRestitution(0)
+        .setCollisionGroups(BUMPER_GROUPS),
+      this.body,
+    );
   }
 
   /** Turret ring centre, hull-local; null without a turret that sits on a deck. */
@@ -471,13 +517,16 @@ export class SimTank {
       const mu = this.stats.grip;
       const track = ray.side > 0 ? this.mobility.leftTrack : this.mobility.rightTrack;
       let fd: number;
+      // What it takes to hold this spring's share of the weight on the grade (zero on flat ground).
+      const hold = share * 9.81 * f[1];
       if (powered && track) {
         const err = (ray.side > 0 ? targetPlus : targetMinus) - vf;
         const gain = this.driveCapPerRay / T.DRIVE_SAT_SPEED;
-        fd = clamp(gain * err, -this.driveCapPerRay, this.driveCapPerRay);
+        fd = clamp(gain * err + hold, -this.driveCapPerRay, this.driveCapPerRay);
       } else {
-        // Cannot drive: only rolling resistance.
-        fd = clamp((-vf * share) / dt, -T.ROLL_BRAKE * share, T.ROLL_BRAKE * share);
+        // Cannot drive: only rolling resistance, enough to stand still on a slope.
+        const brake = T.ROLL_BRAKE * share + Math.abs(hold);
+        fd = clamp((-vf * share) / dt + hold, -brake, brake);
       }
       fd = clamp(fd, -mu * fs, mu * fs);
 
@@ -497,7 +546,12 @@ export class SimTank {
     const lv = this.body.linvel();
     const av = this.body.angvel();
     const bad = [...p.pos, ...p.quat, lv.x, lv.y, lv.z, av.x, av.y, av.z].some((v) => !Number.isFinite(v));
-    if (bad || p.pos[1] < -5) {
+    const ground = this.ground();
+    const com = this.centerOfMass();
+    // Past the ground's edge there is nothing to be under; a tank there just falls until y < -5.
+    const sunk =
+      Math.abs(com[0]) < T.GROUND_HALF && Math.abs(com[2]) < T.GROUND_HALF && com[1] < ground.heightAt(com[0], com[2]) - T.SUNK_DEPTH;
+    if (bad || sunk || p.pos[1] < -5) {
       this.setPose(this.lastGood.pos, this.lastGood.quat);
       this.flipTimer = 0;
       return;
@@ -523,14 +577,14 @@ export class SimTank {
           const r = qRotate(p.quat, [1, 0, 0]);
           yaw = Math.atan2(r[2], -r[0]);
         }
-        this.setPose([p.pos[0], p.pos[1] + 1, p.pos[2]], yawQuat(yaw));
+        this.setPose([p.pos[0], Math.max(p.pos[1], ground.heightAt(p.pos[0], p.pos[2])) + 1, p.pos[2]], yawQuat(yaw));
         return;
       }
     } else {
       this.flipTimer = 0;
     }
 
-    if (Math.abs(p.pos[0]) < T.ARENA_HALF && Math.abs(p.pos[2]) < T.ARENA_HALF && p.pos[1] > -1) {
+    if (Math.abs(p.pos[0]) < T.ARENA_HALF && Math.abs(p.pos[2]) < T.ARENA_HALF && p.pos[1] > ground.heightAt(p.pos[0], p.pos[2]) - 1) {
       this.lastGood = { pos: p.pos, quat: p.quat };
     }
   }
@@ -549,18 +603,80 @@ export class SimWorld {
   /** Random source for hit resolution (Task 8); replace for deterministic tests. */
   rng: () => number = Math.random;
   private combatAcc = 0;
+  /** The ground; flat until a level or other terrain is set. */
+  terrain = new Terrain();
+  readonly stones: Stone[] = [];
+  readonly trees: SimTree[] = [];
+  private readonly groundBody: RAPIER.RigidBody;
+  private groundColliders: RAPIER.Collider[] = [];
 
   constructor() {
     this.rapier = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
     this.rapier.timestep = T.FIXED_DT;
-    const ground = this.rapier.createRigidBody(RAPIER.RigidBodyDesc.fixed());
-    this.rapier.createCollider(
-      RAPIER.ColliderDesc.cuboid(T.GROUND_HALF, 0.5, T.GROUND_HALF)
-        .setTranslation(0, -0.5, 0)
-        .setFriction(0)
-        .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min),
-      ground,
+    this.groundBody = this.rapier.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+    this.groundColliders = [this.addGround(RAPIER.ColliderDesc.cuboid(T.GROUND_HALF, 0.5, T.GROUND_HALF).setTranslation(0, -0.5, 0))];
+  }
+
+  private addGround(desc: RAPIER.ColliderDesc): RAPIER.Collider {
+    return this.rapier.createCollider(
+      desc.setFriction(0).setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min).setCollisionGroups(WORLD_GROUPS),
+      this.groundBody,
     );
+  }
+
+  /** Replaces the ground. Must be called before spawning tanks. */
+  setTerrain(terrain: Terrain): void {
+    this.requireNoTanks();
+    this.terrain = terrain;
+    for (const c of this.groundColliders) this.rapier.removeCollider(c, false);
+    let lowest = 0;
+    let flat = true;
+    for (let i = 1; i < terrain.vertices.length; i += 3) {
+      lowest = Math.min(lowest, terrain.vertices[i]);
+      flat &&= terrain.vertices[i] === 0;
+    }
+    // A slab under the whole ground: the ground itself when flat, else a backstop below the mesh.
+    const top = flat ? 0 : lowest - 0.5;
+    this.groundColliders = [this.addGround(RAPIER.ColliderDesc.cuboid(T.GROUND_HALF, 0.5, T.GROUND_HALF).setTranslation(0, top - 0.5, 0))];
+    if (!flat) {
+      this.groundColliders.push(
+        this.addGround(RAPIER.ColliderDesc.trimesh(terrain.vertices, terrain.indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)),
+      );
+    }
+  }
+
+  private requireNoTanks(): void {
+    if (this.tanks.length) throw new Error('The level must be loaded before tanks are spawned.');
+  }
+
+  /** Sets up a level's ground, obstacles, stones and trees. Must be called before spawning tanks. */
+  loadLevel(level: LevelDef): void {
+    const scenery = levelScenery(level);
+    this.setTerrain(scenery.terrain);
+    for (const o of level.obstacles) this.addStaticBox(o.center, o.half, o.yaw ?? 0, o.kind === 'ramp' ? (o.pitch ?? 0) : 0);
+    for (const s of scenery.stones) this.addStone(s);
+    for (const t of scenery.trees) this.addTree(t);
+  }
+
+  /** Adds a fixed cylinder that blocks tanks and shells; suspension rays pass through it. */
+  addStone(s: Stone): void {
+    const ground = this.terrain.heightAt(s.x, s.z);
+    const half = (s.h + STONE_DEPTH) / 2;
+    this.rapier.createCollider(
+      RAPIER.ColliderDesc.cylinder(half, s.r)
+        .setTranslation(s.x, ground + s.h - half, s.z)
+        .setFriction(0)
+        .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
+        .setRestitution(0)
+        .setCollisionGroups(STONE_GROUPS),
+      this.groundBody,
+    );
+    this.stones.push({ ...s });
+  }
+
+  /** Adds a standing tree. */
+  addTree(t: Tree): void {
+    this.trees.push({ ...t, fallen: null });
   }
 
   /**
@@ -582,16 +698,33 @@ export class SimWorld {
     this.rapier.createCollider(
       RAPIER.ColliderDesc.cuboid(half[0], half[1], half[2])
         .setFriction(0)
-        .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min),
+        .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
+        .setCollisionGroups(WORLD_GROUPS),
       body,
     );
     this.obstacles.push({ center: [...center], half: [...half], yaw, pitch });
   }
 
   spawnTank(d: Design, pos: V3, team: 'player' | 'enemy'): SimTank {
-    const t = new SimTank(this.rapier, `tank-${this.nextId++}`, d, pos, team);
+    const t = new SimTank(this.rapier, `tank-${this.nextId++}`, d, pos, team, () => this.terrain);
     t.spawnShell = (s) => this.shells.push(s);
     this.tanks.push(t);
+    return t;
+  }
+
+  /**
+   * Spawns a tank at (pos.x, pos.z) facing `yaw` with its tracks just above the ground there; pos.y is
+   * ignored.
+   */
+  spawnOnGround(d: Design, pos: V3, team: 'player' | 'enemy', yaw = 0): SimTank {
+    const t = this.spawnTank(d, pos, team);
+    const points = t.trackPoints();
+    const rest = -Math.min(...points.map((p) => p[1]));
+    const sin = Math.sin(yaw);
+    const cos = Math.cos(yaw);
+    // The highest ground under any wheel, so that a tank on a slope starts above it.
+    const ground = Math.max(...points.map(([x, , z]) => this.terrain.heightAt(pos[0] + x * cos + z * sin, pos[2] - x * sin + z * cos)));
+    t.setPose([pos[0], ground + rest + 0.05, pos[2]], yawQuat(yaw));
     return t;
   }
 
@@ -616,10 +749,37 @@ export class SimWorld {
         stepGuns(t, h);
         stepDamage(t.design, t.damage, h);
       }
-      this.shells = stepShells(this.tanks, this.shells, h, hits, this.obstacles, this.rng);
+      this.shells = stepShells(this.tanks, this.shells, h, hits, this, this.rng);
     }
     for (const e of hits) this.onHit?.(e);
     return hits;
+  }
+
+  /** True if the ground, a stone or an unrotated box obstacle cuts the line from `from` to `to`. */
+  blocked(from: V3, to: V3): boolean {
+    return firstCover(this, from, to) !== null;
+  }
+
+  /** Fells every standing tree a tank has driven into, the way the tank is moving (or away from it). */
+  private fellTrees(): void {
+    for (const tank of this.tanks) {
+      const box = tank.footprint();
+      if (!box) continue;
+      const { c, f, r, hf, hr } = box;
+      for (const tree of this.trees) {
+        if (tree.fallen) continue;
+        const dx = tree.x - c[0];
+        const dz = tree.z - c[1];
+        const along = Math.max(0, Math.abs(dx * f[0] + dz * f[1]) - hf);
+        const across = Math.max(0, Math.abs(dx * r[0] + dz * r[1]) - hr);
+        if (Math.hypot(along, across) > tree.r) continue;
+        const v = tank.body.linvel();
+        const moving = Math.hypot(v.x, v.z) > T.FELL_SPEED;
+        const [x, z] = moving ? [v.x, v.z] : [dx, dz];
+        const len = Math.hypot(x, z) || 1;
+        tree.fallen = { x: x / len, z: z / len };
+      }
+    }
   }
 
   /**
@@ -679,6 +839,7 @@ export class SimWorld {
       this.pushApart(h);
       this.rapier.step();
       for (const t of [...this.tanks]) t.postStep(h);
+      this.fellTrees();
     }
   }
 }
