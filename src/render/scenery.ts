@@ -21,7 +21,7 @@ export interface SceneryView {
   ground: THREE.Mesh;
   /** One per world stone, in the same order. */
   stones: THREE.Mesh[];
-  /** Grass tufts, one mesh per square tile of ground. */
+  /** Grass tufts, one mesh per square tile of ground; `update` sets how many of each are drawn. */
   grass: THREE.InstancedMesh[];
   pebbles: THREE.InstancedMesh;
   /** The obstacles, as stacked sandbags; null without obstacles. */
@@ -32,7 +32,7 @@ export interface SceneryView {
   trees: THREE.InstancedMesh[];
   /** Adds the group to the scene and gives the scene its sky colour and fog. */
   apply(scene: THREE.Scene): void;
-  /** Animates trees the sim has felled and, given the camera position, hides grass too far to see. */
+  /** Animates trees the sim has felled and, given the camera position, thins grass far from it. */
   update(dt: number, eye?: THREE.Vector3): void;
   dispose(): void;
 }
@@ -44,12 +44,18 @@ const FOG_FAR = 175;
 
 /** Where the fighting happens: grass is densest here. */
 const PLAY = { x: 35, zMin: -15, zMax: 55 };
-const TUFTS_NEAR = 8000;
-const TUFTS_FAR = 4000;
-/** Side of a grass tile in metres, and how far from the camera a tile is still drawn. */
-const TILE = 32;
-const GRASS_RANGE = 70;
-const PEBBLES = 1200;
+// Grass is what costs frame time, and mostly by the vertex (on software GL an off-screen tuft costs as
+// much as a visible one). So tufts are few and wide, and thin out with distance.
+const TUFTS_NEAR = 4200;
+const TUFTS_FAR = 1500;
+/** Side of a grass tile in metres. */
+const TILE = 24;
+/** Tiles up to this far from the camera draw every tuft; beyond it fewer, and none past GRASS_RANGE. */
+const GRASS_FULL = 14;
+const GRASS_RANGE = 55;
+/** Fraction of a tile's tufts still drawn at GRASS_RANGE. */
+const GRASS_THINNEST = 0.2;
+const PEBBLES = 800;
 const PEBBLES_PER_STONE = 8;
 /** Seconds a felled tree takes to reach the ground. */
 const FALL_SECONDS = 1;
@@ -245,11 +251,12 @@ export function buildScenery(world: SceneryWorld, seed = 7): SceneryView {
     if (tile) tile.push([x, z]);
     else tiles.set(key, [[x, z]]);
   }
+  // Clumps were placed at random, so the first n tufts of a tile are spread over all of it.
   const grass = [...tiles.values()].map((tile) => {
     const mesh = instances(tuftGeo, tuftMat, tile.length);
     mesh.name = 'grass';
     tile.forEach(([x, z], i) => {
-      const size = between(0.29, 0.48) * (1 + smooth(0.55, 0.8, noise(x / 9 + 3, z / 9)) * 0.45);
+      const size = between(0.33, 0.52) * (1 + smooth(0.55, 0.8, noise(x / 9 + 3, z / 9)) * 0.45);
       place(mesh, i, [x, terrain.heightAt(x, z) - 0.02, z], [size, size * between(0.75, 1.2), size], [0, between(0, Math.PI * 2), 0]);
       groundColor(terrain, x, z, color).multiplyScalar(between(0.85, 1.2));
       mesh.setColorAt(i, color);
@@ -257,6 +264,7 @@ export function buildScenery(world: SceneryWorld, seed = 7): SceneryView {
     mesh.computeBoundingSphere();
     return mesh;
   });
+  const tileTufts = grass.map((mesh) => mesh.count);
 
   // Pebbles: scattered, and rubble round the foot of every stone.
   const bits: [number, number, number][] = [];
@@ -277,7 +285,7 @@ export function buildScenery(world: SceneryWorld, seed = 7): SceneryView {
       if (!covered(x, z)) bits.push([x, z, between(0.07, 0.19)]);
     }
   }
-  const pebbles = instances(geo(new THREE.OctahedronGeometry(1, 0)), lambert({ flatShading: true }), bits.length);
+  const pebbles = instances(geo(new THREE.TetrahedronGeometry(1.2, 0)), lambert({ flatShading: true }), bits.length);
   pebbles.name = 'pebbles';
   bits.forEach(([x, z, size], i) => {
     place(
@@ -424,10 +432,13 @@ export function buildScenery(world: SceneryWorld, seed = 7): SceneryView {
 
   const update = (dt: number, eye?: THREE.Vector3): void => {
     if (eye) {
-      for (const tile of grass) {
+      grass.forEach((tile, i) => {
         const { center, radius } = tile.boundingSphere!;
-        tile.visible = Math.hypot(center.x - eye.x, center.z - eye.z) - radius < GRASS_RANGE;
-      }
+        const near = Math.hypot(center.x - eye.x, center.z - eye.z) - radius;
+        const thin = clamp01((near - GRASS_FULL) / (GRASS_RANGE - GRASS_FULL));
+        tile.visible = near < GRASS_RANGE;
+        tile.count = Math.round(tileTufts[i] * lerp(1, GRASS_THINNEST, thin));
+      });
     }
     world.trees.forEach((t, i) => {
       const s = standing[i];
@@ -464,16 +475,16 @@ export function buildScenery(world: SceneryWorld, seed = 7): SceneryView {
   };
 }
 
-/** Four narrow blades fanning out from the origin, about 1 tall; vertex colours run dark to light. */
+/** Three blades fanning out from the origin, about 1 tall; vertex colours run dark to light. */
 function tuftGeometry(): THREE.BufferGeometry {
   const positions: number[] = [];
   const colors: number[] = [];
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * Math.PI * 2 + (i % 2) * 0.4;
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2 + (i % 2) * 0.4;
     const [c, s] = [Math.cos(a), Math.sin(a)];
     const lean = i === 0 ? 0.1 : 0.45;
-    const tall = i === 0 ? 1.15 : 0.75 + (i % 3) * 0.15;
-    const base = (side: number): number[] => [c * 0.1 - s * side * 0.12, 0, s * 0.1 + c * side * 0.12];
+    const tall = i === 0 ? 1.15 : 0.75 + i * 0.15;
+    const base = (side: number): number[] => [c * 0.1 - s * side * 0.17, 0, s * 0.1 + c * side * 0.17];
     const tip = [c * (0.1 + lean), tall, s * (0.1 + lean)];
     positions.push(...base(-1), ...base(1), ...tip);
     colors.push(0.8, 0.8, 0.8, 0.8, 0.8, 0.8, 1.5, 1.5, 1.2);

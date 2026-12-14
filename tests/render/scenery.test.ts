@@ -136,15 +136,31 @@ describe('buildScenery: grass and pebbles', () => {
   it('splits the grass into compact tiles and hides the ones too far from the eye to see', () => {
     for (const tile of view.grass) {
       const box = new THREE.Box3().setFromPoints(originsOf([tile]));
-      expect(Math.max(box.max.x - box.min.x, box.max.z - box.min.z)).toBeLessThanOrEqual(34);
+      expect(Math.max(box.max.x - box.min.x, box.max.z - box.min.z)).toBeLessThanOrEqual(26);
     }
     view.update(0, new THREE.Vector3(0, 5, -10));
     for (const tile of view.grass) {
-      const nearest = Math.min(...originsOf([tile]).map((p) => Math.hypot(p.x, p.z + 10)));
-      if (nearest < 60) expect(tile.visible).toBe(true);
-      if (nearest > 110) expect(tile.visible).toBe(false);
+      // A hidden tile still knows where its tufts are.
+      const nearest = Math.hypot(tile.boundingSphere!.center.x, tile.boundingSphere!.center.z + 10) - tile.boundingSphere!.radius;
+      if (nearest < 40) expect(tile.visible).toBe(true);
+      if (nearest > 70) expect(tile.visible).toBe(false);
     }
-    expect(view.grass.some((tile) => !tile.visible)).toBe(true);
+  });
+
+  it('draws every tuft near the eye and thins them with distance, to keep the vertex count down', () => {
+    const fresh = buildScenery(levelWorld(3));
+    const eye = new THREE.Vector3(0, 5, -10);
+    const nearEye = (p: THREE.Vector3): boolean => Math.hypot(p.x - eye.x, p.z - eye.z) < 15;
+    const all = originsOf(fresh.grass);
+    fresh.update(0, eye);
+    const drawn = originsOf(fresh.grass.filter((tile) => tile.visible));
+    expect(drawn.filter(nearEye).length).toBe(all.filter(nearEye).length);
+    const vertices = fresh.grass.reduce((n, t) => n + (t.visible ? t.count * t.geometry.getAttribute('position').count : 0), 0);
+    expect(vertices).toBeLessThan(40000);
+    // Coming closer brings the thinned tufts back.
+    const tile = fresh.grass.find((t) => t.visible && t.count < t.instanceMatrix.count)!;
+    fresh.update(0, tile.boundingSphere!.center);
+    expect(tile.count).toBe(tile.instanceMatrix.count);
   });
 
   it('is the same every time', () => {
