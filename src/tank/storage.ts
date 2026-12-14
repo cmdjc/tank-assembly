@@ -1,9 +1,24 @@
 // Save slots and campaign progress in localStorage. Loading never throws: anything that is not a
 // complete, in-range version 2 design comes back as null.
+import { defaultPaint, MAX_FOLIAGE, MAX_PAINT_COLORS, SMOKE_SPECS } from './camo';
 import { buildSolid } from './geometry';
 import { defaultParts } from './mounting';
 import { CUPOLA_SPECS, DRIVER_SPECS, SIGHT_SPECS } from './optics';
-import { LIMITS, type Armor, type Cheek, type Design, type Gun, type Internal, type Mount, type Part, type Running, type Shape, type V3 } from './types';
+import {
+  LIMITS,
+  type Armor,
+  type Cheek,
+  type Design,
+  type Foliage,
+  type Gun,
+  type Internal,
+  type Mount,
+  type Paint,
+  type Part,
+  type Running,
+  type Shape,
+  type V3,
+} from './types';
 
 const SLOTS = 5;
 const MAX_LEVELS = 3;
@@ -140,6 +155,22 @@ function part(v: unknown, seen: Set<string>): Part {
   }
 }
 
+function paint(v: unknown): Paint {
+  const r = rec(v);
+  const colors = r.colors;
+  if (!Array.isArray(colors) || colors.length < 1 || colors.length > MAX_PAINT_COLORS) return bad();
+  return {
+    pattern: oneOf(r.pattern, ['solid', 'stripes', 'blotches', 'splinter'] as const),
+    colors: colors.map((c) => (typeof c === 'number' && Number.isInteger(c) && c >= 0 && c <= 0xffffff ? c : bad())),
+    scale: num(r.scale, 'paintScale'),
+  };
+}
+
+function foliage(v: unknown, seen: Set<string>): Foliage {
+  const r = rec(v);
+  return { id: id(r.id, seen), kind: oneOf(r.kind, ['foliage'] as const), scale: num(r.scale, 'foliageScale'), mount: mount(r.mount) };
+}
+
 function internal(v: unknown, seen: Set<string>): Internal {
   const r = rec(v);
   const base = { id: id(r.id, seen), pos: vec(r.pos, POS_LIMIT), axis: oneOf(r.axis, ['x', 'z'] as const), mount: oneOf(r.mount, ['hull', 'turret'] as const) };
@@ -164,6 +195,8 @@ export function parseDesign(data: unknown): Design | null {
     if (!Array.isArray(r.internals) || r.internals.length > 40) return null;
     // Saves from before fitted parts have no list at all: they get the default ones.
     const listed = r.parts === undefined ? null : Array.isArray(r.parts) && r.parts.length <= 8 ? r.parts : bad();
+    // Saves from before camouflage have none of its fields: they load as plain tanks.
+    const bunches = r.foliage === undefined ? [] : Array.isArray(r.foliage) && r.foliage.length <= MAX_FOLIAGE ? r.foliage : bad();
     const seen = new Set<string>();
     const design: Design = {
       version: 2,
@@ -188,8 +221,13 @@ export function parseDesign(data: unknown): Design | null {
       casemate: casemate && { gun: gun(casemate.gun), y: num(casemate.y, 'hullY') },
       internals: r.internals.map((i) => internal(i, seen)),
       parts: [],
+      paint: r.paint === undefined ? defaultPaint() : paint(r.paint),
+      foliage: [],
+      nets: r.nets === undefined ? 'none' : oneOf(r.nets, ['none', 'hull', 'turret', 'both'] as const),
+      smoke: r.smoke === undefined ? 'none' : oneOf(r.smoke, typesOf(SMOKE_SPECS)),
     };
     design.parts = listed ? listed.map((p) => part(p, seen)) : defaultParts(design);
+    design.foliage = bunches.map((f) => foliage(f, seen));
     return design;
   } catch {
     return null;

@@ -12,6 +12,7 @@ import {
   upperSolid,
   type Solid,
 } from './geometry';
+import { foliageSpec, MAX_FOLIAGE, MAX_PAINT_COLORS, NET_SPECS, netParts, SMOKE_SPECS } from './camo';
 import { hasGun, onSurface, partName } from './mounting';
 import { partSpec } from './optics';
 import { endsFit, trackExtra } from './running';
@@ -166,6 +167,21 @@ export function computeStats(d: Design): Stats {
     partCost += spec.cost;
     if (p.mount.body === 'turret') turretPartKg += spec.mass;
   }
+  for (const f of d.foliage) {
+    const spec = foliageSpec(f);
+    partKg += spec.mass;
+    partCost += spec.cost;
+    if (f.mount.body === 'turret') turretPartKg += spec.mass;
+  }
+  for (const net of netParts(d.nets)) {
+    const spec = NET_SPECS[net];
+    partKg += spec.mass;
+    partCost += spec.cost;
+    if (net === 'turret') turretPartKg += spec.mass;
+  }
+  // Launchers count with the hull, wherever they are drawn.
+  partKg += SMOKE_SPECS[d.smoke].mass;
+  partCost += SMOKE_SPECS[d.smoke].cost;
   const mass = hullArmorKg + turretArmorKg + runningKg + internalKg + gunKg + partKg;
   const powerToWeight = mass > 0 ? power / mass : 0;
   const topSpeed = Math.min(80 * Math.sqrt(powerToWeight), style.speed);
@@ -300,6 +316,25 @@ function checkParts(errors: string[], d: Design): void {
   }
 }
 
+/** Paint, foliage and nets. Ids are shared with the fitted parts, so those are checked first. */
+function checkCamo(errors: string[], d: Design): void {
+  const { colors, scale } = d.paint;
+  const colour = (c: number): boolean => Number.isInteger(c) && c >= 0 && c <= 0xffffff;
+  if (colors.length < 1 || colors.length > MAX_PAINT_COLORS || !colors.every(colour)) {
+    errors.push('Paint needs one to three colours.');
+  }
+  checkLimit(errors, 'Paint pattern size', scale, 'paintScale');
+  if (d.foliage.length > MAX_FOLIAGE) errors.push(`At most ${MAX_FOLIAGE} bunches of foliage can be fitted.`);
+  const ids = new Set(d.parts.map((p) => p.id));
+  for (const f of d.foliage) {
+    if (ids.has(f.id)) errors.push(`Two parts share the id "${f.id}".`);
+    ids.add(f.id);
+    checkLimit(errors, `${partName(f)} size`, f.scale, 'foliageScale');
+    if (!onSurface(d, f)) errors.push(`${partName(f)} is not mounted on the armor.`);
+  }
+  if (!d.turret && netParts(d.nets).includes('turret')) errors.push('A turret net needs a turret.');
+}
+
 /** One sentence per problem; an empty list means the design is valid. */
 export function validate(d: Design): string[] {
   const errors: string[] = [];
@@ -366,6 +401,7 @@ export function validate(d: Design): string[] {
   }
   if (!turret && !d.casemate) errors.push('The tank needs at least one gun.');
   checkParts(errors, d);
+  checkCamo(errors, d);
 
   const inHull = d.internals.filter((i) => i.mount === 'hull');
   if (inHull.filter((i) => i.kind === 'engine').length !== 1) errors.push('The hull needs exactly one engine.');
