@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import { buildDesignMesh, disposeObject, type TankVisual } from '../render/tankMesh';
 import { maxCaliber } from '../tank/design';
-import { boundsOf, hullSolids } from '../tank/geometry';
+import { boundsOf, hullSolids, plateThickness } from '../tank/geometry';
 import { ammoSpec, engineSpec, fuelSpec, gunSpec } from '../tank/parts';
 import { casematePreset, leePreset, scoutPreset } from '../tank/presets';
 import { runningLayout } from '../tank/running';
 import { listDesigns, loadDesign, saveDesign, SLOT_COUNT } from '../tank/storage';
-import { LIMITS, type Design, type Internal, type Running } from '../tank/types';
-import { BuilderModel, clampTo, type ShapeTarget } from './builderModel';
+import { LIMITS, type Armor, type Design, type Internal, type Running } from '../tank/types';
+import { BuilderModel, cheekOf, clampTo, shapeOf, type ShapeTarget } from './builderModel';
 import { createInternalsView, KIND_NAME, type InternalsLink } from './internalsView';
 import { createShapeEditor, type EditorLink } from './shapeEditor';
 import { createViewEdit } from './viewEdit';
@@ -49,6 +49,10 @@ const CSS = `
 .tk-editor .handle { fill:#f2f5f0; stroke:#3f6a2a; stroke-width:2; }
 .tk-editor .handle.hot { fill:#ffd35c; stroke:#fff; }
 .tk-editor .handle-name { fill:#c3cdd7; }
+.tk-editor .uncut { fill:none; stroke:#7d8f6c; stroke-dasharray:4 3; }
+.tk-editor .cheek-handle { fill:#8fd16a; stroke:#1b1f24; stroke-width:1.5; }
+.tk-editor .cheek-handle.hot { fill:#ffd35c; stroke:#fff; }
+.tk-editor line.leader { stroke:#8fd16a; stroke-dasharray:2 2; }
 .tk-panel { grid-column:2; grid-row:1 / span 2; display:flex; flex-direction:column; min-height:0; background:#252a31; border-left:1px solid #3a4048; }
 .tk-panel button, .tk-panel input[type=text] { font:inherit; color:inherit; background:#38404a; border:1px solid #4a525c; border-radius:4px; padding:5px 8px; }
 .tk-panel button { cursor:pointer; }
@@ -103,6 +107,8 @@ interface Tab {
   target: ShapeTarget;
   /** The bottom views show the internals instead of the shape. */
   internals?: boolean;
+  /** The 3D view shows the cheek handles of the target. */
+  cheeks?: boolean;
   /** Fills the tab body and returns a function that updates it from the design. */
   build(body: HTMLElement): () => void;
 }
@@ -111,9 +117,13 @@ interface SliderSpec {
   id: string;
   label: string;
   range: [number, number];
+  /** An upper end that follows the design, in place of the range's. */
+  max?(d: Design): number;
   step: number;
   get(d: Design): number;
   set(d: Design, value: number): void;
+  /** Used instead of `set` when the model has its own rules for the value. */
+  apply?(value: number): void;
   format(value: number, d: Design): string;
 }
 
@@ -166,7 +176,7 @@ export function mountBuilder(
   renderer.setPixelRatio(window.devicePixelRatio);
   const canvas = renderer.domElement;
   view.appendChild(canvas);
-  make('div', view, 'tk-tip', 'Drag empty space to orbit · wheel to zoom · drag a highlighted edge, barrel, end wheel or (in x-ray) internal part · Ctrl+Z / Ctrl+Y undo, redo');
+  make('div', view, 'tk-tip', 'Drag empty space to orbit · wheel to zoom · drag a highlighted edge, cheek diamond, barrel, end wheel or (in x-ray) internal part · Ctrl+Z / Ctrl+Y undo, redo');
   const readout = make('div', view, 'tk-readout');
   readout.dataset.testid = 'readout';
   const toast = make('div', view, 'tk-toast');
@@ -252,6 +262,7 @@ export function mountBuilder(
     onChange: () => refresh(),
     redraw: () => (dirty = true),
     xray: () => drawnXray,
+    cheekTarget: () => (active.cheeks ? active.target : null),
     selected: () => (xrayNow() ? ilink.selected : null),
     onSelect: (id) => {
       ilink.selected = id;
@@ -382,7 +393,9 @@ export function mountBuilder(
     // A whole slider gesture is one undo step.
     input.addEventListener('input', () => {
       model.beginDrag();
-      model.update((d) => spec.set(d, Number(input.value)));
+      const value = Number(input.value);
+      if (spec.apply) spec.apply(value);
+      else model.update((d) => spec.set(d, value));
       refresh();
     });
     const end = (): void => {
@@ -392,6 +405,7 @@ export function mountBuilder(
     for (const type of ['change', 'pointerup', 'blur']) input.addEventListener(type, end);
     return () => {
       const v = spec.get(model.design);
+      if (spec.max) input.max = String(spec.max(model.design));
       input.value = String(v);
       output.textContent = spec.format(v, model.design);
     };
@@ -459,6 +473,45 @@ export function mountBuilder(
       const spec = gunSpec(gun(model.design));
       note.textContent = `Penetrates ${spec.penetration.toFixed(0)} mm of armor · reload ${spec.reload.toFixed(1)} s · shell speed ${spec.shellSpeed.toFixed(0)} m/s · gun weighs ${spec.mass.toFixed(0)} kg`;
     };
+  }
+
+  /** Depth and width sliders for one body's cheeks. */
+  function cheekControls(parent: HTMLElement, target: ShapeTarget, prefix: string): () => void {
+    make('h3', parent, '', 'Cheeks (angled front corners)');
+    const span = (d: Design, key: 'z' | 'w'): number => {
+      const values = shapeOf(d, target)?.map((p) => p[key]) ?? [0];
+      return key === 'w' ? Math.max(...values) : Math.max(...values) - Math.min(...values);
+    };
+    const one = (field: 'depth' | 'width', label: string): (() => void) =>
+      slider(parent, {
+        id: `${prefix}cheek-${field}`,
+        label,
+        range: field === 'depth' ? LIMITS.cheekDepth : LIMITS.cheekWidth,
+        max: (d) => Math.round(span(d, field === 'depth' ? 'z' : 'w') * 1000) / 1000,
+        step: 0.01,
+        get: (d) => cheekOf(d, target)[field],
+        set: () => {},
+        apply: (v) => void model.setCheek(target, { [field]: v }),
+        format: (v) => (v > 0 ? metres(v) : 'none'),
+      });
+    const updates = [one('depth', 'Cheek depth (how far back)'), one('width', 'Cheek width (in from the side)')];
+    return all(updates);
+  }
+
+  /** One thickness slider per plate class of the hull or the turret. */
+  function armorControls(parent: HTMLElement, prefix: string, of: (d: Design) => Armor, topLabel: string): (() => void)[] {
+    const labels = { front: 'Front', cheek: 'Cheeks', side: 'Sides', rear: 'Rear', top: topLabel };
+    return (['front', 'cheek', 'side', 'rear', 'top'] as const).map((face) =>
+      slider(parent, {
+        id: `${prefix}armor-${face}`,
+        label: labels[face],
+        range: LIMITS.armor,
+        step: 1,
+        get: (d) => plateThickness(of(d), face),
+        set: (d, v) => void (of(d)[face] = v),
+        format: (v, d) => (face === 'cheek' && of(d).cheek === undefined ? `${mm(v)} (as front)` : mm(v)),
+      }),
+    );
   }
 
   /** Internals tab: add parts, pick one from the list, and adjust it. */
@@ -618,6 +671,7 @@ export function mountBuilder(
       id: 'hull',
       label: 'Hull',
       target: 'hull',
+      cheeks: true,
       build(body) {
         make('h3', body, '', 'Shape');
         const width = slider(body, {
@@ -632,25 +686,17 @@ export function mountBuilder(
           },
           format: metres,
         });
+        const cheeks = cheekControls(body, 'hull', '');
         make('h3', body, '', 'Armor plate thickness');
-        const armor = (['front', 'side', 'rear', 'top'] as const).map((face) =>
-          slider(body, {
-            id: `armor-${face}`,
-            label: { front: 'Front', side: 'Sides', rear: 'Rear', top: 'Top and bottom' }[face],
-            range: LIMITS.armor,
-            step: 1,
-            get: (d) => d.hull.armor[face],
-            set: (d, v) => void (d.hull.armor[face] = v),
-            format: mm,
-          }),
-        );
-        return all([width, ...armor]);
+        const armor = armorControls(body, '', (d) => d.hull.armor, 'Top and bottom');
+        return all([width, cheeks, ...armor]);
       },
     },
     {
       id: 'upper',
       label: 'Superstructure',
       target: 'upper',
+      cheeks: true,
       build(body) {
         make('h3', body, '', 'Raised block on top of the hull');
         const hint = make('p', body, '', 'A second shape that sits on the lower hull. Drag its edges in the 3D view or its points below. It uses the hull armor.');
@@ -659,10 +705,15 @@ export function mountBuilder(
           model.setUpper(!model.design.hull.upper);
           refresh();
         });
+        const section = make('div', body);
+        const cheeks = cheekControls(section, 'upper', 'upper-');
+        make('p', section, 'tk-note', 'The cheek plates use the hull cheek armor thickness.');
         return () => {
           const on = model.design.hull.upper !== null;
           toggle.textContent = on ? 'Remove superstructure' : 'Add superstructure';
           toggle.classList.toggle('on', on);
+          section.hidden = !on;
+          if (on) cheeks();
         };
       },
     },
@@ -716,6 +767,7 @@ export function mountBuilder(
       id: 'turret',
       label: 'Turret',
       target: 'turret',
+      cheeks: true,
       build(body) {
         const toggle = button(body, 'toggle-turret', '', () => {
           model.setTurret(!model.design.turret);
@@ -744,6 +796,7 @@ export function mountBuilder(
             format: metres,
           }),
         ];
+        const cheeks = cheekControls(section, 'turret', 'turret-');
         make('h3', section, '', 'Gun');
         const gun = gunControls(section, 'turret');
         const height = slider(section, {
@@ -756,18 +809,8 @@ export function mountBuilder(
           format: metres,
         });
         make('h3', section, '', 'Turret armor plate thickness');
-        const armor = (['front', 'side', 'rear', 'top'] as const).map((face) =>
-          slider(section, {
-            id: `turret-armor-${face}`,
-            label: { front: 'Front', side: 'Sides', rear: 'Rear', top: 'Top' }[face],
-            range: LIMITS.armor,
-            step: 1,
-            get: (d) => d.turret!.armor[face],
-            set: (d, v) => void (d.turret!.armor[face] = v),
-            format: mm,
-          }),
-        );
-        const updates = [...ring, gun, height, ...armor];
+        const armor = armorControls(section, 'turret-', (d) => d.turret!.armor, 'Top');
+        const updates = [...ring, cheeks, gun, height, ...armor];
         return () => {
           const on = model.design.turret !== null;
           toggle.textContent = on ? 'Remove turret (and the racks inside it)' : 'Add a turret';

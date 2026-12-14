@@ -16,9 +16,21 @@ export interface Armor {
   side: number;
   rear: number;
   top: number;
+  /** The cheek plates; the front thickness while unset. */
+  cheek?: number;
 }
 
-export type FaceClass = 'front' | 'side' | 'rear' | 'top' | 'bottom';
+export type FaceClass = 'front' | 'side' | 'rear' | 'top' | 'bottom' | 'cheek';
+
+/**
+ * Angled front corners, mirrored left and right: a vertical plate cut across each. `depth` is how far
+ * back from the nose it reaches, `width` how far in from the side, both in metres. Zero in either
+ * means no cheek.
+ */
+export interface Cheek {
+  depth: number;
+  width: number;
+}
 
 export interface Running {
   wheelCount: number;
@@ -58,6 +70,7 @@ export interface Turret {
   armor: Armor;
   gun: Gun;
   gunY: number;
+  cheek?: Cheek;
 }
 
 export interface Casemate {
@@ -69,7 +82,7 @@ export interface Design {
   version: 2;
   name: string;
   /** `upper` is an optional superstructure block, in hull coordinates, with the hull's armor. */
-  hull: { shape: Shape; upper: Shape | null; armor: Armor };
+  hull: { shape: Shape; upper: Shape | null; armor: Armor; cheek?: Cheek; upperCheek?: Cheek };
   running: Running;
   turret: Turret | null;
   casemate: Casemate | null;
@@ -85,6 +98,8 @@ export const LIMITS: Record<string, [number, number]> = {
   gunLength: [20, 70],
   armor: [10, 200],
   mantlet: [10, 200],
+  cheekDepth: [0, 8],
+  cheekWidth: [0, 2],
   cylinders: [2, 12],
   bore: [60, 170],
   stroke: [60, 200],
