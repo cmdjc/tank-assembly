@@ -1,0 +1,139 @@
+// What a crew can see: each working viewport, cupola and sight is an eye with a view cone. Pure.
+import { boundsOf, hullSolids, turretSolidOf } from './geometry';
+import { partSpec, partView, type View } from './optics';
+import type { Design, GunSlot, Part, V3 } from './types';
+
+export const SPOTTING = {
+  /** A tank this close (between design origins, m) is always noticed: no parts or clear line needed. */
+  NOTICE_RANGE: 8,
+  /** How long a shot gives its tank away (s). */
+  REVEAL_SECONDS: 3,
+  /**
+   * A muzzle flash carries far beyond what the optics pick out: the parts' ranges and arcs do not
+   * apply to it, only this distance (m), a clear line and a crew with something to look through.
+   */
+  FLASH_RANGE: 1000,
+  /** How often each tank looks round (s). */
+  INTERVAL: 0.2,
+} as const;
+
+/** One working part, in world coordinates. */
+export interface Eye {
+  partId: string;
+  pos: V3;
+  /** Unit vector along the middle of the view. */
+  forward: V3;
+  /** Unit "up" of what carries the part; azimuth and elevation are measured against it. */
+  up: V3;
+  view: View;
+}
+
+/** What eyesOf needs to know about a tank. */
+export interface Looker {
+  design: Design;
+  /** hp by part id; 0 or less is destroyed. */
+  parts: Readonly<Record<string, number>>;
+  open: boolean;
+  turretYaw: number;
+  /** Where the turret frame's origin sits on the hull. */
+  turretOrigin: V3;
+  /** Gun angles relative to the hull (rad). */
+  guns: readonly { slot: GunSlot; yaw: number; pitch: number }[];
+  /** Hull-local point to world point. */
+  toWorld: (p: V3) => V3;
+}
+
+const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const scale = (a: V3, k: number): V3 => [a[0] * k, a[1] * k, a[2] * k];
+const dot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const length = (a: V3): number => Math.hypot(a[0], a[1], a[2]);
+
+/** Turret-frame vector to hull-frame vector. */
+function turned(p: V3, yaw: number): V3 {
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  return [p[0] * c + p[2] * s, p[1], -p[0] * s + p[2] * c];
+}
+
+/**
+ * The way a part looks, hull-local: a sight along its gun (null without that gun), a driver's
+ * viewport the way its plate faces (forward on a roof), a cupola all round.
+ */
+function facing(p: Part, l: Looker): V3 | null {
+  if (p.kind === 'sight') {
+    const gun = l.guns.find((g) => g.slot === p.gun);
+    if (!gun) return null;
+    const yaw = p.gun === 'turret' ? l.turretYaw : gun.yaw;
+    const flat = Math.cos(gun.pitch);
+    return [Math.sin(yaw) * flat, Math.sin(gun.pitch), Math.cos(yaw) * flat];
+  }
+  const [x, , z] = p.mount.normal;
+  const across = Math.hypot(x, z);
+  if (p.kind === 'cupola' || across < 0.1 || z < -0.05) return [0, 0, 1];
+  return [x / across, 0, z / across];
+}
+
+/** The places this tank can look from: its intact parts that show anything in their present state. */
+export function eyesOf(l: Looker): Eye[] {
+  const eyes: Eye[] = [];
+  for (const p of l.design.parts) {
+    if (!(l.parts[p.id] > 0)) continue;
+    const view = partView(p, l.open);
+    if (!(view.range > 0)) continue;
+    const forward = facing(p, l);
+    if (!forward) continue;
+    // The part stands out of its plate; it looks from its outer end.
+    let local = add(p.mount.pos, scale(p.mount.normal, partSpec(p).size.height));
+    if (p.mount.body === 'turret') local = add(turned(local, l.turretYaw), l.turretOrigin);
+    const pos = l.toWorld(local);
+    const direction = (v: V3): V3 => sub(l.toWorld(add(local, v)), pos);
+    eyes.push({ partId: p.id, pos, forward: direction(forward), up: direction([0, 1, 0]), view });
+  }
+  return eyes;
+}
+
+/** Whether the point is inside the eye's arc and range (cover is not considered). */
+export function inView(eye: Eye, point: V3): boolean {
+  const { azimuth, elevation, range } = eye.view;
+  const d = sub(point, eye.pos);
+  if (length(d) > range) return false;
+  // Split both directions into their height and their part level with the carrier.
+  const up = dot(d, eye.up);
+  const level = sub(d, scale(eye.up, up));
+  const facingUp = dot(eye.forward, eye.up);
+  const facingLevel = sub(eye.forward, scale(eye.up, facingUp));
+  const pitch = Math.atan2(up, length(level)) - Math.atan2(facingUp, length(facingLevel));
+  if (Math.abs(pitch) > elevation / 2) return false;
+  if (azimuth >= 2 * Math.PI - 1e-6) return true;
+  return Math.atan2(length(cross(level, facingLevel)), dot(level, facingLevel)) <= azimuth / 2;
+}
+
+/** `blocked(from, to)`: whether something solid cuts the line. */
+export type Blocked = (from: V3, to: V3) => boolean;
+
+/** True if any eye has any of the points in view with a clear line to it. */
+export function canSee(eyes: readonly Eye[], points: readonly V3[], blocked: Blocked): boolean {
+  return eyes.some((e) => points.some((p) => inView(e, p) && !blocked(e.pos, p)));
+}
+
+/** True if a muzzle flash at the points would be noticed: any direction, see SPOTTING.FLASH_RANGE. */
+export function flashSeen(eyes: readonly Eye[], points: readonly V3[], blocked: Blocked): boolean {
+  return eyes.some((e) => points.some((p) => length(sub(p, e.pos)) <= SPOTTING.FLASH_RANGE && !blocked(e.pos, p)));
+}
+
+/**
+ * Hull-local points of a tank that may be caught sight of: the roof of the turret (or hull), the
+ * middle, nose, tail and both sides. The roof comes first, being the likeliest to show over cover.
+ */
+export function samplePoints(d: Design, turretOrigin: V3): V3[] {
+  const b = boundsOf(hullSolids(d));
+  if (!b) return [[0, 0, 0]];
+  const { min, max } = b;
+  const y = (min[1] + max[1]) / 2;
+  const z = (min[2] + max[2]) / 2;
+  const turret = turretSolidOf(d);
+  const roof: V3 = turret ? [0, turretOrigin[1] + boundsOf([turret])!.max[1], turretOrigin[2]] : [0, max[1], z];
+  return [roof, [0, y, z], [0, y, max[2]], [0, y, min[2]], [max[0], y, z], [min[0], y, z]];
+}
