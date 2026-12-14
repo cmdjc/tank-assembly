@@ -5,6 +5,8 @@ Order of work: larger maps, optics, camouflage, then decals, shell types, battle
 
 ## Decisions (from the user)
 - **Shells:** AP (today's shell), HE, HEAT, APCR/sub-calibre, and HESH (spalls inside and hurts crew).
+- **HESH details:** thick enough armor stops it (no spalling inside). HESH rounds are expensive and
+  big, so they cost more money and fewer fit in the ammo racks.
 - **Loading:** set the mix of types in the builder; switch the loaded type with a key during a fight.
 - **Torn armor:** HE can rip thin plates open, leaving a visible hole that later shells go straight through.
 - **Crew:** driver, commander, gunner and loader, placed inside the tank like the engine and ammo.
