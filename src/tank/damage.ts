@@ -20,6 +20,9 @@ export const RICOCHET_COS = Math.cos((70 * Math.PI) / 180);
 /** Length of the interior path followed after a penetration (m). */
 const PATH = 8;
 
+/** A part's starting hp. */
+export const PART_HP = 100;
+
 export interface DamageState {
   /** hp by internal id. */
   internals: Record<string, number>;
@@ -36,6 +39,10 @@ export interface DamageState {
   exploded: boolean;
   /** Ids of fuel tanks that are holed; each drains LEAK_RATE L/s. */
   leaks: string[];
+  /** hp by part id (viewports, cupola, sights); 0 means destroyed and blind. */
+  parts: Record<string, number>;
+  /** Hatches, visors and armoured optics are open: wider view, thinner plate. */
+  open: boolean;
 }
 
 export interface ShellStats {
@@ -73,6 +80,8 @@ export function createDamageState(d: Design): DamageState {
     fireAt: null,
     exploded: false,
     leaks: [],
+    parts: Object.fromEntries(d.parts.map((p) => [p.id, PART_HP])),
+    open: false,
   };
 }
 
