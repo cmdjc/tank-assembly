@@ -1,6 +1,6 @@
 # Tank Assembly
 
-A browser game in the spirit of Aviassembly: you shape a tank yourself, then fight AI tanks with it. There are no fixed parts to snap together. You drag the hull outline, size the engine, fuel tanks and ammo racks with sliders, choose the armor thickness of every plate and the length of the gun, and the result decides weight, speed, range, what a shell can get through and what it hurts when it does. Three levels give you a money budget each.
+A browser game in the spirit of Aviassembly: you shape a tank yourself, then fight AI tanks with it. There are no fixed parts to snap together. You drag the hull outline, size the engine, fuel tanks and ammo racks with sliders, choose the armor thickness of every plate and the length of the gun, and the result decides weight, speed, range, what a shell can get through and what it hurts when it does. Three levels give you a money budget each. The maps are a kilometre across and fights open at 300 to 500 m.
 
 **[▶ Play in your browser](https://cmdjc.github.io/tank-assembly/)**
 
@@ -17,7 +17,7 @@ npm run build      # typecheck + production build into dist/
 npm run e2e        # Playwright end-to-end tests (starts its own server on port 5199)
 ```
 
-`npm run e2e` needs a Playwright Chromium (`npx playwright install chromium`). WebGL runs on software GL (SwiftShader), set in `playwright.config.ts`. The suite takes about 15 seconds.
+`npm run e2e` needs a Playwright Chromium (`npx playwright install chromium`). WebGL runs on software GL (SwiftShader), set in `playwright.config.ts`. The suite takes under a minute.
 
 Dev page: `/?dev=tank` opens the builder with a Test drive button (W/S drive, A/D steer, Esc back to the builder) on open ground with a few obstacles, without the menu, levels or enemies.
 
@@ -32,9 +32,11 @@ Fight:
 | Mouse | Aim every gun at the 3D point under the cursor (an enemy hull, the ground, a stone or a wall). Ground and cover between the camera and your own tank are ignored |
 | Left click | Fire the turret gun (the hull gun if the tank has no turret) |
 | Right click or Space | Fire the hull gun |
+| Z (hold) | Zoom 6x toward the point under the cursor |
+| Mouse wheel | Zoom in and out, 1x to 8x. While zoomed, the cursor at the edge of the screen pans the view |
 | Esc | Pause menu (Resume, Quit to builder) |
 
-A marker per gun shows where that gun really points. Guns turn and elevate at limited speed (elevation -8 to +20 degrees), the turret turns a full circle, and the hull gun only swings 10 degrees to each side, so you have to turn the tank to aim it further.
+A ring per gun shows where its shell would land. A red chevron marks each enemy that is still alive, since at this range a tank is only a few pixels. Guns turn and elevate at limited speed (elevation -8 to +20 degrees), the turret turns a full circle, and the hull gun only swings 10 degrees to each side, so you have to turn the tank to aim it further.
 
 Builder:
 
@@ -61,7 +63,7 @@ Builder:
 
 ## How damage works
 
-- A shell flies nearly flat and hits the first thing it crosses, using the same solids that are drawn. It never hits its own tank or a friend. Ground, hills, stones and walls stop it; it passes through trees and knocks them over.
+- A shell leaves at 300 + 4 x barrel length m/s (longer guns are faster) and flies nearly flat: it drops under 1 m in 500 m, and gun elevation makes up for that when you or the AI aim at a point. Nobody leads a moving target for you. It hits the first thing it crosses, using the same solids that are drawn. It never hits its own tank or a friend. Ground, hills, stones and walls stop it; it passes through trees and knocks them over.
 - Track runs and gun barrels intercept shells before the armor behind them, and a gun mantlet replaces the plate within 0.35 m of the gun axis if it is thicker.
 - Effective thickness is plate thickness divided by the cosine of the impact angle from the plate's normal. If the gun's penetration beats that, the shell gets in. If not, it bounces. Beyond 70 degrees it ricochets without effect. Sloping a plate therefore raises its effective thickness, and bigger caliber and longer barrels raise penetration.
 - A shell that gets in continues along its line through the interior. Every internal it crosses, nearest first, takes damage (1.2 times the gun's damage) and costs the shell 30 mm of remaining penetration, until it has none left.
@@ -84,9 +86,10 @@ Enemies are ordinary designs built from the same parameters. The starting Scout 
 
 ## The battlefield
 
-- Every level has grass, pebbles, stones and trees, laid out the same way each time. Level 2 has real hills, gentle enough to drive over; levels 1 and 3 are flat, and level 3 adds sandbag walls.
+- Each map is 1000 x 1000 m with rock clusters, tree lines and groves, laid out the same way each time; grass and pebbles grow round the camera. Level 2 has long ridges (up to 15 m) and a wide valley between the two sides, gentle enough to drive over; levels 1 and 3 are flat, and level 3 adds sandbag walls.
 - Big stones block tanks and shells, so they are cover. Grass and pebbles are decoration.
 - Trees block nothing. A tank that drives into one, or a shell that passes through it, knocks it down.
+- Enemies open fire from up to 550 m, try to fight at about 300 m and aim worse the farther you are.
 - An enemy with no line of fire (a hill, stone or wall is in the way) holds its fire and closes in. If it is trying to move but has got nowhere for two seconds, it backs off and turns.
 
 ## Project layout
@@ -109,8 +112,7 @@ docs/           design specs and implementation plans
 
 - No curved armor, shell types, crew, multiple turrets or more than one hull gun, and designs saved by the old grid builder are not read.
 - The AI does not path-find; it drives toward you, so walls and stones are kept off the straight lines from your start to the enemies.
-- The arena ends at 95 m for tanks (a tank that leaves it is put back).
-- Shells fly nearly flat with almost no drop, so distance does not change how they are aimed.
+- The arena ends 480 m from the middle for tanks (a tank that leaves it is put back).
 - Tank-on-tank contact is a soft push on the ground footprint: tanks cannot stack, climb or interlock, and a heavy tank can slowly shove a light one.
 - Barrels can clip through custom hull shapes, and the editor does not check this.
 - Only desktop keyboard and mouse are supported. Rendering is checked on software GL only.

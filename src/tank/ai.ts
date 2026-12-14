@@ -2,7 +2,9 @@
  * Pure enemy decision logic. Conventions: forward +z, heading = atan2(fwd.x, fwd.z), steer > 0 decreases heading.
  * No Three, no Rapier: the controller in sim builds an AiView from a SimTank.
  */
+import { shellDrop } from './ballistics';
 import type { GunSlot } from './design';
+import { GROUND_HALF } from './terrain';
 import type { V3 } from './types';
 
 export interface AiGunView {
@@ -10,6 +12,8 @@ export interface AiGunView {
   /** World position of the barrel tip and unit direction the gun points in. */
   pos: V3;
   dir: V3;
+  /** Muzzle velocity (m/s); without it the shell is taken to fly straight. */
+  shellSpeed?: number;
   /** Gun intact, loaded and still able to move (aim) toward the target. */
   ready: boolean;
   /** Ground, a stone or an obstacle cuts the line from this muzzle to the target. */
@@ -57,8 +61,8 @@ export const AI = {
   BACKOFF_THROTTLE: -0.3,
   /** Without a line of fire the tank closes in down to this many preferred ranges (above BACKOFF_FACTOR). */
   BLOCKED_FACTOR: 0.6,
-  /** No retreating further out than this in |x| or |z|; the ground ends at 100. */
-  EDGE_LIMIT: 85,
+  /** No retreating further out than this in |x| or |z|. */
+  EDGE_LIMIT: GROUND_HALF - 40,
   /** Stuck: trying to drive, yet within this distance and heading change for STUCK_SECONDS. */
   STUCK_DISTANCE: 0.5,
   STUCK_TURN: 15 * RAD,
@@ -72,12 +76,16 @@ export const AI = {
   STUCK_STEER: 0.5,
   /** An out-of-ammo tank backs away until this many preferred ranges from the target, then idles. */
   RETREAT_FACTOR: 2,
+  /** The range (m) a tank tries to fight at. */
+  PREFERRED_RANGE: 300,
   /** Effective max firing range (m). */
-  MAX_FIRE_RANGE: 45,
+  MAX_FIRE_RANGE: 550,
   /** Max yaw error (rad) between a gun and its aim point to fire. */
   FIRE_ANGLE: 2 * RAD,
   /** Max pitch error (rad) to fire. */
   FIRE_PITCH: 3 * RAD,
+  /** At range the two limits above shrink, so that the gun points within this many metres of the aim point. */
+  FIRE_WITHIN: 0.6,
   /** Vertical aim error is this fraction of the horizontal inaccuracy. */
   VERTICAL_ERROR: 0.25,
 } as const;
@@ -106,8 +114,9 @@ export function headsOffArena(pos: V3, heading: number, throttle: number): boole
 const NO_FIRE = { turret: false, casemate: false };
 
 /**
- * One decision. `rng` perturbs the aim point (horizontal disc of `inaccuracy` metres plus a smaller
- * vertical error around the target's hull centre). Guns fire when they point at that aim point and have a
+ * One decision. `rng` perturbs the aim point: `inaccuracy` is an angle in milliradians, so the error is a
+ * horizontal disc of that many metres per kilometre of range, plus a smaller vertical error, around the
+ * target's hull centre. Guns fire when they point at that aim point and have a
  * clear line; with no clear line at all the tank closes in.
  */
 export function decideAction(v: AiView, rng: () => number, inaccuracy = 0): AiAction {
@@ -142,10 +151,11 @@ export function decideAction(v: AiView, rng: () => number, inaccuracy = 0): AiAc
   }
 
   const ang = rng() * 2 * Math.PI;
-  const rad = Math.sqrt(rng()) * Math.max(0, inaccuracy);
+  const spread = (Math.max(0, inaccuracy) / 1000) * dist;
+  const rad = Math.sqrt(rng()) * spread;
   const aimAt: V3 = [
     target[0] + Math.cos(ang) * rad,
-    target[1] + (rng() * 2 - 1) * Math.max(0, inaccuracy) * AI.VERTICAL_ERROR,
+    target[1] + (rng() * 2 - 1) * spread * AI.VERTICAL_ERROR,
     target[2] + Math.sin(ang) * rad,
   ];
 
@@ -157,8 +167,11 @@ export function decideAction(v: AiView, rng: () => number, inaccuracy = 0): AiAc
       const gz = aimAt[2] - g.pos[2];
       const hd = Math.hypot(gx, gz);
       const yawErr = Math.abs(angleDiff(Math.atan2(gx, gz), Math.atan2(g.dir[0], g.dir[2])));
-      const pitchErr = Math.abs(Math.atan2(aimAt[1] - g.pos[1], hd) - Math.asin(Math.max(-1, Math.min(1, g.dir[1]))));
-      if (yawErr < AI.FIRE_ANGLE && pitchErr < AI.FIRE_PITCH) fire[g.slot] = true;
+      // The gun is laid above the aim point by the shell's drop (see stepGuns).
+      const height = aimAt[1] - g.pos[1] + (g.shellSpeed ? shellDrop(hd, g.shellSpeed) : 0);
+      const pitchErr = Math.abs(Math.atan2(height, hd) - Math.asin(Math.max(-1, Math.min(1, g.dir[1]))));
+      const within = AI.FIRE_WITHIN / hd;
+      if (yawErr < Math.min(AI.FIRE_ANGLE, within) && pitchErr < Math.min(AI.FIRE_PITCH, within)) fire[g.slot] = true;
     }
   }
   return { throttle, steer, aimAt, fire };

@@ -2,7 +2,7 @@
 // looks and plays the same every time.
 
 import type { LevelDef, ObstacleSpec } from './levels';
-import { Terrain } from './terrain';
+import { GROUND_HALF, Terrain } from './terrain';
 
 /** A prop standing at (x, z): radius r, height h above the ground there. */
 export interface Prop {
@@ -23,40 +23,47 @@ export interface Scenery {
 }
 
 /**
- * Round hills [x, z, radius, height] with a raised-cosine profile: exactly zero beyond the radius,
- * steepest slope height*pi/(2*radius). They stay clear of level 2's spawns and the arena edge.
+ * Level 2's ridges and valleys, [x, z, radius along x, radius along z, height] with a raised-cosine
+ * profile: exactly zero outside the ellipse, steepest slope height*pi/(2*smaller radius). They stay clear
+ * of the spawns and the edge of the map.
  */
-const HILLS: [number, number, number, number][] = [
-  [0, 20, 13, 1.9], // between the player and the enemies
-  [-28, 14, 18, 2.5],
-  [28, 16, 18, 2.4],
-  [-30, 54, 18, 2.5],
-  [28, 60, 18, 2.3],
-  [2, 64, 20, 2.5],
-  [8, -28, 20, 2.5],
-  [-36, -22, 22, 2.5],
-  [52, -12, 22, 2.5],
-  [-60, 28, 22, 2.4],
-  [58, 42, 22, 2.5],
-  [-50, -60, 22, 2.5],
-  [42, -58, 22, 2.4],
-  [-58, 62, 20, 2.3],
+const HILLS: [number, number, number, number, number][] = [
+  [0, 0, 320, 130, -7], // the valley the two sides face each other across
+  [-75, 45, 90, 50, 3.5], // swells on its floor, to fight from behind
+  [85, -55, 80, 50, 3],
+  [-250, 20, 110, 300, 13], // flanking ridges
+  [270, 60, 115, 290, 15],
+  [-60, -370, 300, 95, 9], // behind the two lines
+  [60, 365, 320, 100, 11],
+  [-370, 340, 110, 110, 12],
+  [360, -300, 130, 160, 11],
+  [-340, -270, 120, 120, 9],
 ];
 
 function hillHeight(x: number, z: number): number {
   let y = 0;
-  for (const [cx, cz, r, h] of HILLS) {
-    const d = Math.hypot(x - cx, z - cz);
-    if (d < r) y += (h / 2) * (1 + Math.cos((Math.PI * d) / r));
+  for (const [cx, cz, rx, rz, h] of HILLS) {
+    const d = Math.hypot((x - cx) / rx, (z - cz) / rz);
+    if (d < 1) y += (h / 2) * (1 + Math.cos(Math.PI * d));
   }
   return y;
 }
 
-/** Where the fighting happens; some stones are put here and most trees are not. */
-const PLAY = { x: 30, zMin: -10, zMax: 50 };
-const NEAR_STONES = 14;
-const FAR_STONES = 30;
-const TREES = 120;
+/** Props stay this far inside the middle of the map, within reach of the tanks. */
+const SPREAD = GROUND_HALF - 30;
+/** Where the two sides fight: some rock clusters are put here. */
+const PLAY = { x: 180, zMin: -230, zMax: 250 };
+const NEAR_CLUSTERS = 18;
+const FAR_CLUSTERS = 30;
+const LONE_STONES = 30;
+const TREE_LINES = 26;
+const GROVES = 28;
+const LONE_TREES = 80;
+/** Spawns are clear for this far; trees keep this far off the lanes, so that they do not hide the enemy. */
+const SPAWN_CLEAR = 10;
+const TREE_LANE = 12;
+/** Side of a cell of the placement lookup; no smaller than two props and their gap. */
+const CELL = 8;
 
 export function mulberry32(a: number): () => number {
   return () => {
@@ -93,31 +100,74 @@ export function levelScenery(level: LevelDef): Scenery {
   const enemies = level.enemies.map((e): P => [e.pos[0], e.pos[2]]);
   const stones: Stone[] = [];
   const trees: Tree[] = [];
+  const cells = new Map<number, Prop[]>();
+  const cellKey = (cx: number, cz: number): number => cx * 4096 + cz;
 
-  /** Whether p leaves `gap` metres to every spawn-free circle, obstacle and prop placed so far. */
-  const clear = (p: Prop, gap: number): boolean =>
-    [start, ...enemies].every(([x, z]) => Math.hypot(p.x - x, p.z - z) >= 6 + p.r) &&
-    level.obstacles.every((o) => obstacleDist(p.x, p.z, o) > p.r + gap) &&
-    [...stones, ...trees].every((q) => Math.hypot(p.x - q.x, p.z - q.z) > p.r + q.r + gap);
-  /** Stones also stay out of the lanes, since the AI drives straight and cannot path-find. */
-  const offLanes = (p: Prop): boolean => enemies.every((e) => segmentDist(p.x, p.z, start, e) >= 4 + p.r);
-
-  const addStones = (count: number, x: number, zMin: number, zMax: number): void => {
-    const target = stones.length + count;
-    for (let i = 0; i < 5000 && stones.length < target; i++) {
-      const s = { x: between(-x, x), z: between(zMin, zMax), r: between(0.7, 1.8), h: between(1.2, 2.2) };
-      if (offLanes(s) && clear(s, 1)) stones.push(s);
+  /** Whether p leaves `gap` metres to every obstacle and prop placed so far. */
+  const free = (p: Prop, gap: number): boolean => {
+    if (!level.obstacles.every((o) => obstacleDist(p.x, p.z, o) > p.r + gap)) return false;
+    const cx = Math.floor(p.x / CELL);
+    const cz = Math.floor(p.z / CELL);
+    for (let i = cx - 1; i <= cx + 1; i++) {
+      for (let j = cz - 1; j <= cz + 1; j++) {
+        for (const q of cells.get(cellKey(i, j)) ?? []) if (Math.hypot(p.x - q.x, p.z - q.z) <= p.r + q.r + gap) return false;
+      }
     }
+    return true;
   };
-  addStones(NEAR_STONES, PLAY.x - 2, PLAY.zMin + 2, PLAY.zMax - 2);
-  addStones(FAR_STONES, 85, -85, 85);
+  /**
+   * Puts p in `list` if it is on the map, off the spawns, free of other things and at least `lane`
+   * metres off the lines from the start to the enemies (the AI drives straight and cannot path-find).
+   */
+  const put = (list: Prop[], p: Prop, gap: number, lane: number): boolean => {
+    if (Math.abs(p.x) > SPREAD || Math.abs(p.z) > SPREAD) return false;
+    if (![start, ...enemies].every(([x, z]) => Math.hypot(p.x - x, p.z - z) >= SPAWN_CLEAR + p.r)) return false;
+    if (!enemies.every((e) => segmentDist(p.x, p.z, start, e) >= lane + p.r) || !free(p, gap)) return false;
+    list.push(p);
+    const key = cellKey(Math.floor(p.x / CELL), Math.floor(p.z / CELL));
+    const cell = cells.get(key);
+    if (cell) cell.push(p);
+    else cells.set(key, [p]);
+    return true;
+  };
+  const stone = (x: number, z: number): boolean =>
+    put(stones, { x, z, r: between(0.7, 1.8), h: between(1.2, 2.2) }, 1, 4);
+  const tree = (x: number, z: number): boolean =>
+    put(trees, { x, z, r: between(0.2, 0.35), h: between(3.5, 6) }, 0.8, TREE_LANE);
+  /** A point of the disc of radius r about (x, z). */
+  const around = (x: number, z: number, r: number): P => {
+    const a = between(0, Math.PI * 2);
+    const d = Math.sqrt(rng()) * r;
+    return [x + Math.cos(a) * d, z + Math.sin(a) * d];
+  };
 
-  for (let i = 0; i < 20000 && trees.length < TREES; i++) {
-    const t = { x: between(-89, 89), z: between(-89, 89), r: between(0.2, 0.35), h: between(3.5, 6) };
-    const outside = Math.hypot(Math.max(0, Math.abs(t.x) - PLAY.x), Math.max(0, PLAY.zMin - t.z, t.z - PLAY.zMax));
-    // Thin near the fight, full density about 30 m away from it.
-    if (rng() < 0.08 + outside / 30 && clear(t, 0.8)) trees.push(t);
+  const cluster = (x: number, z: number): void => {
+    for (let n = Math.floor(between(3, 8)), tries = 0; n > 0 && tries < 30; tries++) if (stone(...around(x, z, 9))) n--;
+  };
+  for (let i = 0; i < NEAR_CLUSTERS; i++) cluster(between(-PLAY.x, PLAY.x), between(PLAY.zMin, PLAY.zMax));
+  for (let i = 0; i < FAR_CLUSTERS; i++) cluster(between(-SPREAD, SPREAD), between(-SPREAD, SPREAD));
+  for (let i = 0; i < LONE_STONES; i++) stone(between(-SPREAD, SPREAD), between(-SPREAD, SPREAD));
+
+  // Tree lines, like hedgerows, mostly along or across the fight.
+  for (let i = 0; i < TREE_LINES; i++) {
+    let x = between(-SPREAD, SPREAD);
+    let z = between(-SPREAD, SPREAD);
+    const a = Math.floor(rng() * 2) * (Math.PI / 2) + between(-0.3, 0.3);
+    for (let left = between(60, 180); left > 0; ) {
+      tree(x + between(-1.5, 1.5), z + between(-1.5, 1.5));
+      const step = between(4, 8);
+      x += Math.cos(a) * step;
+      z += Math.sin(a) * step;
+      left -= step;
+    }
   }
+  for (let i = 0; i < GROVES; i++) {
+    const x = between(-SPREAD, SPREAD);
+    const z = between(-SPREAD, SPREAD);
+    const radius = between(12, 28);
+    for (let n = Math.floor(between(12, 32)); n > 0; n--) tree(...around(x, z, radius));
+  }
+  for (let i = 0; i < LONE_TREES; i++) tree(between(-SPREAD, SPREAD), between(-SPREAD, SPREAD));
 
   return { terrain: new Terrain(level.terrain === 'hills' ? hillHeight : undefined), stones, trees };
 }
