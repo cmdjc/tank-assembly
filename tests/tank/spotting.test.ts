@@ -135,3 +135,13 @@ describe('samplePoints', () => {
     expect(points.length).toBeLessThanOrEqual(6);
   });
 });
+
+describe('concealment', () => {
+  it('shortens an eye’s range by the factor, but not a muzzle flash’s', () => {
+    const eyes = [eye(40, 20, 100)];
+    expect(canSee(eyes, [at(0, 60)], () => false, 0.5)).toBe(false);
+    expect(canSee(eyes, [at(0, 49)], () => false, 0.5)).toBe(true);
+    expect(canSee(eyes, [at(0, 99)], () => false)).toBe(true);
+    expect(flashSeen(eyes, [at(0, 800)], () => false)).toBe(true);
+  });
+});

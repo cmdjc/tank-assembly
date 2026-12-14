@@ -1,4 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat';
+import { concealment, type Concealment } from '../tank/concealment';
 import { computeStats, maxCaliber, turretPivot, type Stats } from '../tank/design';
 import { boundsOf, buildSolid, hullSolids, plateThickness, turretSolidOf, type Solid } from '../tank/geometry';
 import { createDamageState, status as damageStatus, stepDamage, trackBoxes, HP, type DamageState, type TankStatus, type TrackBox } from '../tank/damage';
@@ -6,7 +7,7 @@ import { createGuns, fireGun, firstCover, muzzleOf, stepGuns, stepShells, STONE_
 import { ammoSpec, engineSpec, fuelSpec, gunSpec } from '../tank/parts';
 import { runningLayout, TRACK_THICKNESS } from '../tank/running';
 import type { LevelDef } from '../tank/levels';
-import { levelScenery, type Stone, type Tree } from '../tank/scenery';
+import { levelScenery, type Bush, type Stone, type Tree } from '../tank/scenery';
 import { mountPoint } from '../tank/mounting';
 import { canSee, eyesOf, flashSeen, samplePoints, SPOTTING, type Eye } from '../tank/spotting';
 import { GROUND_HALF, Terrain } from '../tank/terrain';
@@ -63,6 +64,10 @@ export const TUNING = {
   GROUND_HALF,
   /** A tank whose centre of mass is this far under the terrain has fallen through it. */
   SUNK_DEPTH: 0.2,
+  /** A radian per second of turning counts as this many m/s of movement, for concealment. */
+  TURN_MOTION: 2,
+  /** Height above its design origin from which a tank is taken to look, for concealment (m). */
+  LOOK_HEIGHT: 2,
   /** Above this speed (m/s) a tree falls the way the tank is moving, else away from its middle. */
   FELL_SPEED: 0.5,
   /** Natural frequency (rad/s) of the soft spring that keeps two tanks apart. */
@@ -259,6 +264,8 @@ export class SimTank {
   lineBlocked: (from: V3, to: V3) => boolean = () => false;
   /** Set by SimWorld: SimWorld.contact for this tank, for the AI. */
   contactOf: (target: SimTank) => Readonly<Contact> | null = () => null;
+  /** Set by SimWorld: the factor `target`'s concealment leaves of this tank's view range. */
+  concealmentOf: (target: SimTank) => number = () => 1;
 
   private readonly world: RAPIER.World;
   private readonly hullBounds: { min: V3; max: V3 };
@@ -427,7 +434,7 @@ export class SimTank {
 
   /** Whether the optics, with hatches open or closed, show `target` as things stand. */
   wouldSee(target: SimTank, open: boolean): boolean {
-    return canSee(this.eyes(open), target.visiblePoints(), this.lineBlocked);
+    return canSee(this.eyes(open), target.visiblePoints(), this.lineBlocked, this.concealmentOf(target));
   }
 
   /** Fires one gun if it exists, is ready and there is ammo. */
@@ -462,6 +469,12 @@ export class SimTank {
 
   mass(): number {
     return this.stats.mass;
+  }
+
+  /** How fast the tank is moving over the ground, turning on the spot included (m/s). */
+  motion(): number {
+    const v = this.body.linvel();
+    return Math.hypot(v.x, v.z) + T.TURN_MOTION * Math.abs(this.body.angvel().y);
   }
 
   /** In world coordinates; valid after the first step. */
@@ -675,6 +688,8 @@ export class SimWorld {
   terrain = new Terrain();
   readonly stones: Stone[] = [];
   readonly trees: SimTree[] = [];
+  /** Hide tanks; block nothing. */
+  readonly bushes: Bush[] = [];
   private readonly groundBody: RAPIER.RigidBody;
   private groundColliders: RAPIER.Collider[] = [];
 
@@ -717,13 +732,18 @@ export class SimWorld {
     if (this.tanks.length) throw new Error('The level must be loaded before tanks are spawned.');
   }
 
-  /** Sets up a level's ground, obstacles, stones and trees. Must be called before spawning tanks. */
+  /** Sets up a level's ground, obstacles, stones, trees and bushes. Must be called before spawning tanks. */
   loadLevel(level: LevelDef): void {
     const scenery = levelScenery(level);
     this.setTerrain(scenery.terrain);
     for (const o of level.obstacles) this.addStaticBox(o.center, o.half, o.yaw ?? 0, o.kind === 'ramp' ? (o.pitch ?? 0) : 0);
     for (const s of scenery.stones) this.addStone(s);
     for (const t of scenery.trees) this.addTree(t);
+    for (const b of scenery.bushes) this.addBush(b);
+  }
+
+  addBush(b: Bush): void {
+    this.bushes.push({ ...b });
   }
 
   /** Adds a fixed cylinder that blocks tanks and shells; suspension rays pass through it. */
@@ -783,6 +803,7 @@ export class SimWorld {
     t.lookIn = this.tanks.length % LOOK_TICKS;
     t.lineBlocked = (from, to) => this.blocked(from, to);
     t.contactOf = (target) => this.contact(t, target);
+    t.concealmentOf = (target) => this.concealment(target, t).factor;
     this.tanks.push(t);
     return t;
   }
@@ -838,6 +859,30 @@ export class SimWorld {
   }
 
   /**
+   * How concealed `target` is from `observer`; without one, all round, which is what the fight screen can
+   * show without giving an enemy's position away.
+   */
+  concealment(target: SimTank, observer?: SimTank): Concealment {
+    let eye: V3 | null = null;
+    if (observer) {
+      const [x, y, z] = observer.pose().pos;
+      eye = [x, y + T.LOOK_HEIGHT, z];
+    }
+    return concealment(
+      {
+        design: target.design,
+        pos: target.pose().pos,
+        motion: target.motion(),
+        revealed: this.time < target.revealedUntil,
+        foliage: target.design.foliage,
+        nets: target.design.nets,
+      },
+      eye,
+      this,
+    );
+  }
+
+  /**
    * Brings `observer`'s contacts up to date now. step() does this for every tank each
    * SPOTTING.INTERVAL seconds.
    */
@@ -854,7 +899,10 @@ export class SimWorld {
       let visible = alive && Math.hypot(pos[0] - at[0], pos[1] - at[1], pos[2] - at[2]) <= SPOTTING.NOTICE_RANGE;
       if (!visible && eyes.length) {
         const points = target.visiblePoints();
-        visible = canSee(eyes, points, blocked) || (this.time < target.revealedUntil && flashSeen(eyes, points, blocked));
+        // Concealment is 1 while a shot gives the target away, so it costs the flash nothing.
+        visible =
+          canSee(eyes, points, blocked, this.concealment(target, observer).factor) ||
+          (this.time < target.revealedUntil && flashSeen(eyes, points, blocked));
       }
       const contact = contacts.get(target.uid);
       if (visible) {
