@@ -232,6 +232,8 @@ export class SimTank {
   readonly turretTurnRate: number;
   /** Set by SimWorld: where fired shells go. */
   spawnShell: (s: Shell) => void = () => {};
+  /** Set by SimWorld: SimWorld.blocked, for the AI's line of fire. */
+  lineBlocked: (from: V3, to: V3) => boolean = () => false;
 
   private readonly world: RAPIER.World;
   private readonly hullBounds: { min: V3; max: V3 };
@@ -708,6 +710,7 @@ export class SimWorld {
   spawnTank(d: Design, pos: V3, team: 'player' | 'enemy'): SimTank {
     const t = new SimTank(this.rapier, `tank-${this.nextId++}`, d, pos, team, () => this.terrain);
     t.spawnShell = (s) => this.shells.push(s);
+    t.lineBlocked = (from, to) => this.blocked(from, to);
     this.tanks.push(t);
     return t;
   }
