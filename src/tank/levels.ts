@@ -83,6 +83,9 @@ export function bulwarkDesign(): Design {
 
 const FACE_PLAYER = Math.PI;
 
+/** The design with a set of light smoke launchers. */
+const smoking = (d: Design): Design => ({ ...d, smoke: 'light' });
+
 export const LEVELS: LevelDef[] = [
   {
     id: 1,
@@ -103,7 +106,7 @@ export const LEVELS: LevelDef[] = [
     playerStart: [0, 0.6, -200],
     enemies: [
       { design: raiderDesign(), pos: [-70, 0.6, 160], yaw: FACE_PLAYER, inaccuracy: 12, reaction: 0.6 },
-      { design: gruntDesign(), pos: [90, 0.6, 200], yaw: FACE_PLAYER, inaccuracy: 12, reaction: 0.6 },
+      { design: smoking(gruntDesign()), pos: [90, 0.6, 200], yaw: FACE_PLAYER, inaccuracy: 12, reaction: 0.6 },
     ],
     obstacles: [],
   },
@@ -115,7 +118,7 @@ export const LEVELS: LevelDef[] = [
     seed: 3,
     playerStart: [0, 0.6, -200],
     enemies: [
-      { design: bulwarkDesign(), pos: [0, 0.6, 220], yaw: FACE_PLAYER, inaccuracy: 4, reaction: 0.75 },
+      { design: smoking(bulwarkDesign()), pos: [0, 0.6, 220], yaw: FACE_PLAYER, inaccuracy: 4, reaction: 0.75 },
       { design: stalkerDesign(), pos: [-120, 0.6, 180], yaw: FACE_PLAYER, inaccuracy: 6, reaction: 0.9 },
       { design: raiderDesign(), pos: [130, 0.6, 180], yaw: FACE_PLAYER, inaccuracy: 6, reaction: 0.9 },
     ],

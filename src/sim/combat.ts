@@ -1,4 +1,5 @@
 import { SHELL_GRAVITY, shellDrop } from '../tank/ballistics';
+import { coverLeft, foliageSphere, netId, netParts, type NetPart } from '../tank/camo';
 import { applyShell, enterTank, HP, hitGun, hitPart, hitTrack, penetrate, type Entry } from '../tank/damage';
 import { raySolid, raySolids, type Face, type Solid } from '../tank/geometry';
 import { partArmor } from '../tank/optics';
@@ -61,7 +62,8 @@ export interface HitEvent {
   shooter: string;
   /** uid */
   target: string;
-  result: 'penetrated' | 'bounced' | 'ricochet' | 'track' | 'gun';
+  /** 'clipped': the shell met only foliage and flies on. */
+  result: 'penetrated' | 'bounced' | 'ricochet' | 'track' | 'gun' | 'clipped';
   damaged: string[];
   killed: boolean;
   /** World coordinates. */
@@ -70,6 +72,8 @@ export interface HitEvent {
   plate?: FaceClass;
   /** The viewport, cupola or sight struck, if any (see partLabel). */
   part?: string;
+  /** Foliage (by id) and nets (camo.ts netId) this shell knocked off, if any. */
+  knocked?: string[];
 }
 
 export interface GunState {
@@ -127,6 +131,9 @@ function segmentBarrel(t: SimTank, g: GunState, a: V3, b: V3): number | null {
  *
  * Tracks and barrels take the hit when they are crossed before any armor; otherwise the first plate
  * crossed decides between penetration, bounce and ricochet.
+ *
+ * Foliage and nets are no armor and do not slow a shell, but are knocked off: every bunch it passes
+ * through, and the net of the hull or turret it strikes.
  */
 export function resolveHit(target: SimTank, a: V3, b: V3, shell: Shell, rng: () => number): HitEvent | null {
   const length = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
@@ -176,7 +183,36 @@ export function resolveHit(target: SimTank, a: V3, b: V3, shell: Shell, rng: () 
     if (hit) picks.push({ t: hit.t, kind: 'part', part, normal: hit.normal });
   }
   picks.sort((p, q) => p.t - q.t);
-  if (!picks.length || picks[0].t * stretch > 1) return null;
+
+  const struckTank = picks.length > 0 && picks[0].t * stretch <= 1;
+  // Bunches the shell goes through on this step, short of whatever stops it.
+  const reach = struckTank ? picks[0].t : 1 / stretch;
+  const knocked: string[] = [];
+  /** Where the first bunch taken off hung. */
+  let leavesAt: V3 | undefined;
+  for (const f of d.foliage) {
+    if (state.knocked.includes(f.id)) continue;
+    const turret = f.mount.body === 'turret';
+    const from = turret ? ta : la;
+    const to = turret ? tb : lb;
+    if (!from || !to) continue;
+    const { center, radius } = foliageSphere(f);
+    const u = segmentSphere(from, to, center, radius);
+    if (u === null || u > reach) continue;
+    state.knocked.push(f.id);
+    knocked.push(f.id);
+    leavesAt ??= target.toWorld(turret ? fromTurretFrame(center, pivot!, yaw) : center);
+  }
+  if (!struckTank) {
+    if (!leavesAt) return null;
+    return { shooter: shell.owner, target: target.uid, result: 'clipped', damaged: [], killed: false, point: leavesAt, knocked };
+  }
+  const netted = netParts(coverLeft(d, state.knocked).nets);
+  const strikeNet = (part: NetPart): void => {
+    if (!netted.includes(part)) return;
+    state.knocked.push(netId(part));
+    knocked.push(netId(part));
+  };
 
   const point = target.toWorld(lerp3(la, lb, picks[0].t));
   const damaged: string[] = [];
@@ -190,6 +226,7 @@ export function resolveHit(target: SimTank, a: V3, b: V3, shell: Shell, rng: () 
     point,
     ...(plate && { plate }),
     ...(struck && { part: struck }),
+    ...(knocked.length && { knocked }),
   });
   /** A part has been got through: from here on the hit is a penetration, whatever follows. */
   let through = false;
@@ -207,6 +244,7 @@ export function resolveHit(target: SimTank, a: V3, b: V3, shell: Shell, rng: () 
     }
 
     const onTurret = pick.kind === 'turret' || (pick.kind === 'part' && pick.part.mount.body === 'turret');
+    strikeNet(onTurret ? 'turret' : 'hull');
     const at = onTurret ? lerp3(ta!, tb!, pick.t) : local;
     const dir = onTurret ? sub3(tb!, ta!) : sub3(lb, la);
     const entry: Entry = { solid: onTurret ? 'turret' : 'hull', point: at, dir, turretYaw: yaw };
@@ -414,6 +452,20 @@ export function fireGun(t: SimTank, slot: GunSlot, spawn: (s: Shell) => void): b
   return true;
 }
 
+/** Parameter t in [0,1] where segment a->b first meets the ball (0 if it starts inside), or null. */
+function segmentSphere(a: V3, b: V3, center: V3, radius: number): number | null {
+  const d = sub3(b, a);
+  const from = sub3(a, center);
+  const qa = dot3(d, d);
+  const qb = dot3(from, d);
+  const qc = dot3(from, from) - radius * radius;
+  if (qc <= 0) return 0;
+  const disc = qb * qb - qa * qc;
+  if (qa < 1e-12 || disc < 0) return null;
+  const t = (-qb - Math.sqrt(disc)) / qa;
+  return t >= 0 && t <= 1 ? t : null;
+}
+
 /** Parameter t in [0,1] where segment a->b first enters the box, or null. */
 function segmentBox(a: V3, b: V3, min: V3, max: V3): number | null {
   let t0 = 0;
@@ -545,6 +597,11 @@ export function stepShells(
       if (stop === 0 || t.uid === s.owner || t.team === s.team) continue;
       const e = resolveHit(t, p0, end, s, rng);
       if (!e) continue;
+      // Leaves knocked off on the way past do not stop the shell.
+      if (e.result === 'clipped') {
+        hits.push(e);
+        continue;
+      }
       const d = dist(p0, e.point);
       if (d < bestDist) {
         bestDist = d;
