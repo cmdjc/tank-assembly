@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { createWorld, type SimTank, type SimWorld } from '../sim/world';
-import { toTurretFrame, type HitEvent } from '../sim/combat';
+import { firstCover, toTurretFrame, type Cover, type HitEvent } from '../sim/combat';
 import { EnemyController } from '../sim/enemyController';
 import { buildDesignMesh, disposeObject, type TankVisual } from '../render/tankMesh';
+import { buildScenery } from '../render/scenery';
 import { raySolid, raySolids } from '../tank/geometry';
 import { gunSpec } from '../tank/parts';
 import type { LevelDef } from '../tank/levels';
@@ -80,21 +81,44 @@ function rayTank(t: SimTank, a: V3, b: V3): number | null {
 }
 
 /**
- * The point a ray points at: the first enemy hull/turret solid, else the ground, else a far point.
+ * The point a ray points at: the first enemy hull/turret solid, ground, stone or wall, else a far point.
  * `dir` is a unit vector.
  */
-export function pickPoint(origin: V3, dir: V3, targets: SimTank[], maxDist = FAR): V3 {
+export function pickPoint(origin: V3, dir: V3, targets: SimTank[], cover: Cover, maxDist = FAR): V3 {
   const end: V3 = [origin[0] + dir[0] * maxDist, origin[1] + dir[1] * maxDist, origin[2] + dir[2] * maxDist];
   let dist = maxDist;
   for (const t of targets) {
     const u = rayTank(t, origin, end);
     if (u !== null) dist = Math.min(dist, u * maxDist);
   }
-  if (dir[1] < -1e-6) {
-    const g = -origin[1] / dir[1];
-    if (g > 0) dist = Math.min(dist, g);
-  }
+  const u = firstCover(cover, origin, end);
+  if (u !== null) dist = Math.min(dist, u * maxDist);
   return [origin[0] + dir[0] * dist, origin[1] + dir[1] * dist, origin[2] + dir[2] * dist];
+}
+
+/** Lowest height the camera may have at (x, z): a metre above the ground, and clear of stones and walls. */
+export function cameraFloor(cover: Cover, x: number, z: number): number {
+  let floor = cover.terrain.heightAt(x, z) + 1;
+  for (const s of cover.stones) {
+    if (Math.hypot(x - s.x, z - s.z) < s.r + 0.3) floor = Math.max(floor, cover.terrain.heightAt(s.x, s.z) + s.h + 0.5);
+  }
+  for (const o of cover.obstacles) {
+    if (Math.abs(x - o.center[0]) < o.half[0] + 0.3 && Math.abs(z - o.center[2]) < o.half[2] + 0.3) {
+      floor = Math.max(floor, o.center[1] + o.half[1] + 0.5);
+    }
+  }
+  return floor;
+}
+
+/** Where the chase camera wants to be: behind and above the tank, higher if something would hide it. */
+export function chasePosition(tank: V3, yaw: number, cover: Cover): V3 {
+  const centre: V3 = [tank[0], tank[1] + 1.3, tank[2]];
+  const x = centre[0] - Math.sin(yaw) * 10;
+  const z = centre[2] - Math.cos(yaw) * 10;
+  const at: V3 = [x, Math.max(centre[1] + 4.5, cameraFloor(cover, x, z)), z];
+  const highest = at[1] + 7;
+  while (at[1] < highest && firstCover(cover, centre, at) !== null) at[1] += 0.5;
+  return at;
 }
 
 export function startFight(
@@ -181,34 +205,10 @@ export function startFight(
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x87a7c0);
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x556655, 1.6));
-    const sun = new THREE.DirectionalLight(0xffffff, 2);
-    sun.position.set(20, 40, 10);
-    scene.add(sun);
-
-    const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(200, 200),
-      new THREE.MeshStandardMaterial({ color: 0x6b7f55, flatShading: true }),
-    );
-    ground.rotation.x = -Math.PI / 2;
-    scene.add(ground);
-    const grid = new THREE.GridHelper(200, 100, 0x2d3a2a, 0x44553d);
-    grid.position.y = 0.01;
-    scene.add(grid);
-
-    // Ground, obstacles, stones and trees; then the obstacles' meshes.
+    // Ground, obstacles, stones and trees in the simulation, then everything that draws them.
     w.loadLevel(level);
-    for (const o of level.obstacles) {
-      const pitch = o.kind === 'ramp' ? (o.pitch ?? 0) : 0;
-      const m = new THREE.Mesh(
-        new THREE.BoxGeometry(o.half[0] * 2, o.half[1] * 2, o.half[2] * 2),
-        new THREE.MeshStandardMaterial({ color: o.kind === 'ramp' ? 0x8a7a55 : 0x7d7f84, flatShading: true }),
-      );
-      m.position.set(...o.center);
-      m.rotation.set(-pitch, o.yaw ?? 0, 0, 'YXZ');
-      scene.add(m);
-    }
+    const scenery = buildScenery(w);
+    scenery.apply(scene);
 
     // Tanks.
     const views: View[] = [];
@@ -379,7 +379,7 @@ export function startFight(
       raycaster.setFromCamera(mouse, camera);
       const o = raycaster.ray.origin;
       const d = raycaster.ray.direction;
-      const p = pickPoint([o.x, o.y, o.z], [d.x, d.y, d.z], enemies);
+      const p = pickPoint([o.x, o.y, o.z], [d.x, d.y, d.z], enemies, w);
       aimPoint[0] = p[0];
       aimPoint[1] = p[1];
       aimPoint[2] = p[2];
@@ -392,7 +392,7 @@ export function startFight(
         const m = me.muzzle(mk.slot);
         mk.mesh.visible = !!m && !me.dead;
         if (!m) continue;
-        const p = pickPoint(m.pos, m.dir, enemies);
+        const p = pickPoint(m.pos, m.dir, enemies, w);
         mk.mesh.position.set(...p);
         const dist = Math.hypot(p[0] - m.pos[0], p[1] - m.pos[1], p[2] - m.pos[2]);
         mk.mesh.scale.setScalar(Math.max(0.12, dist * 0.008));
@@ -490,6 +490,7 @@ export function startFight(
           }
         }
       }
+      scenery.update(dt, camera.position);
       // Shells.
       for (let i = 0; i < shellMeshes.length; i++) {
         const s = w.shells[i];
@@ -522,11 +523,14 @@ export function startFight(
     const updateCamera = (dt: number): void => {
       const yaw = me.headingYaw();
       const fwd = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
-      const centre = new THREE.Vector3(...me.pose().pos).add(new THREE.Vector3(0, 1.3, 0));
-      const target = centre.clone().addScaledVector(fwd, -10).add(new THREE.Vector3(0, 4.5, 0));
+      const pos = me.pose().pos;
+      const centre = new THREE.Vector3(...pos).add(new THREE.Vector3(0, 1.3, 0));
+      const target = tmp.set(...chasePosition(pos, yaw, w));
       if (firstFrame) camPos.copy(target);
       else camPos.lerp(target, 1 - Math.exp(-4 * dt));
       firstFrame = false;
+      // Easing toward the target must not cut through a crest or a stone.
+      camPos.y = Math.max(camPos.y, cameraFloor(w, camPos.x, camPos.z));
       camera.position.copy(camPos);
       look.copy(centre).addScaledVector(fwd, 5);
       camera.lookAt(look);
@@ -589,15 +593,7 @@ export function startFight(
       markerGeo.dispose();
       for (const f of particles) (f.mesh.material as THREE.Material).dispose();
       for (const mk of markers) (mk.mesh.material as THREE.Material).dispose();
-      scene.traverse((n) => {
-        if (n === ground || n === grid || (n instanceof THREE.Mesh && n.geometry instanceof THREE.BoxGeometry && n !== undefined)) {
-          const mesh = n as THREE.Mesh;
-          mesh.geometry.dispose();
-          const m = mesh.material as THREE.Material | THREE.Material[];
-          if (Array.isArray(m)) m.forEach((x) => x.dispose());
-          else m.dispose();
-        }
-      });
+      scenery.dispose();
       renderer.dispose();
       renderer.domElement.remove();
       try {
