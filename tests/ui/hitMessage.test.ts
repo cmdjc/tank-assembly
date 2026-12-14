@@ -32,6 +32,13 @@ describe('hitMessage', () => {
     expect(hitMessage(ev({ plate: 'cheek' }))).toBe('Penetrated the cheek: no internal damage');
     expect(hitMessage(ev({ result: 'bounced', plate: 'front' }))).toBe('Bounced');
   });
+  it('names the viewport, cupola or sight', () => {
+    expect(hitMessage(ev({ result: 'bounced', part: 'Cupola' }))).toBe('Bounced off the cupola');
+    expect(hitMessage(ev({ result: 'ricochet', part: 'Turret sight' }))).toBe('Ricochet off the turret sight');
+    expect(hitMessage(ev({ part: 'Viewport', damaged: ['Viewport', 'Engine'] }))).toBe('Penetrated: viewport, engine');
+    // The part struck says more than the plate it sits in.
+    expect(hitMessage(ev({ result: 'bounced', part: 'Viewport', plate: 'cheek' }))).toBe('Bounced off the viewport');
+  });
   it('reports an ammunition explosion', () => {
     expect(hitMessage(ev({ damaged: ['Ammo rack'], killed: true }))).toBe('Ammo exploded! Tank destroyed');
   });
