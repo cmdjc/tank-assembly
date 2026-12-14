@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BuilderModel, edgeInsertCandidates, hullOutline } from '../../src/ui/builderModel';
+import { onSurface } from '../../src/tank/mounting';
 import { buildSolid } from '../../src/tank/geometry';
 import { casematePreset, leePreset, scoutPreset } from '../../src/tank/presets';
 import type { Design, Shape } from '../../src/tank/types';
@@ -285,5 +286,30 @@ describe('BuilderModel cheeks', () => {
     const m = new BuilderModel(d);
     m.setCasemate(true);
     expect(m.errors().filter((e) => e.includes('hull gun'))).toEqual([]);
+  });
+});
+
+describe('BuilderModel fitted parts', () => {
+  const stillFitted = (m: BuilderModel) => m.design.parts.every((p) => onSurface(m.design, p));
+
+  it('keeps parts on the armor through every shape edit', () => {
+    const m = new BuilderModel(scoutPreset());
+    m.setWidths('hull', [0, 1, 2, 3, 4, 5], [1.4, 1.4, 1.4, 1.4, 1.4, 1.4]);
+    m.movePoint('hull', 1, { z: 2.9 });
+    m.movePoint('turret', 1, { y: 0.9 });
+    m.movePoint('turret', 2, { y: 0.9 });
+    m.setCheek('turret', { depth: 0.6, width: 0.4 });
+    m.setCheek('hull', { depth: 1, width: 0.8 });
+    expect(stillFitted(m)).toBe(true);
+    expect(m.errors()).toEqual([]);
+  });
+
+  it('drops the turret sight with the turret, and undo brings it back', () => {
+    const m = new BuilderModel(leePreset());
+    m.setTurret(false);
+    expect(m.design.parts.filter((p) => p.kind === 'sight')).toHaveLength(1);
+    expect(stillFitted(m)).toBe(true);
+    m.undo();
+    expect(m.design).toEqual(leePreset());
   });
 });

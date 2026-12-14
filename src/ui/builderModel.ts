@@ -1,5 +1,6 @@
 // The builder's state and edit rules; no DOM.
 import { cloneDesign, computeStats, internalFits, ringFits, validate, type Stats } from '../tank/design';
+import { resnapParts } from '../tank/mounting';
 import { boundsOf, buildSolid, hullSolids, raySolids, turretSolidOf } from '../tank/geometry';
 import { endsFit } from '../tank/running';
 import { LIMITS, type Cheek, type Design, type Internal, type Shape, type ShapePoint, type V3 } from '../tank/types';
@@ -331,7 +332,9 @@ export class BuilderModel {
     return true;
   }
 
-  private commit(next: Design): void {
+  private commit(edited: Design): void {
+    // Viewports, cupolas and sights follow the armor, whatever changed it.
+    const next = resnapParts(edited);
     if (JSON.stringify(next) === JSON.stringify(this.current)) return;
     if (!this.dragStart) this.remember(this.current);
     this.current = next;
