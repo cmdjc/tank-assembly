@@ -62,7 +62,12 @@ export interface Hit {
   mantlet?: number;
   /** Turret frame (needed for turret hits to continue into the hull): yaw of the turret. */
   turretYaw?: number;
+  /** Thickness of a slit or visor the shell strikes (mm): it replaces the plate and any mantlet. */
+  opening?: number;
 }
+
+/** Where a shell gets into the tank; the fields are those of Hit. */
+export type Entry = Pick<Hit, 'solid' | 'point' | 'dir' | 'turretYaw'>;
 
 export type HitResult = 'penetrated' | 'bounced' | 'ricochet';
 
@@ -141,8 +146,7 @@ function hurt(d: Design, s: DamageState, id: string, amount: number): void {
 
 /**
  * Resolves a shell that has entered a plate. Bounced and ricocheted shells do nothing. A
- * penetrating shell follows its line through the solid; the leftover penetration pays for
- * each internal it crosses, nearest first.
+ * penetrating shell carries on into the tank (see enterTank).
  */
 export function applyShell(
   d: Design,
@@ -156,13 +160,28 @@ export function applyShell(
   let thickness = plateThickness(armor, hit.face.cls);
   const gunPlate = hit.face.cls === 'front' || hit.face.cls === 'cheek';
   if (gunPlate && hit.mantlet !== undefined) thickness = Math.max(thickness, hit.mantlet);
+  if (hit.opening !== undefined) thickness = hit.opening;
   const len = Math.hypot(...hit.dir) || 1;
-  const dir: V3 = [hit.dir[0] / len, hit.dir[1] / len, hit.dir[2] / len];
-  const cos = Math.abs(dot(hit.face.normal, dir));
+  const cos = Math.abs(dot(hit.face.normal, hit.dir)) / len;
   const result = penetrate(thickness, cos, shell.penetration);
   if (result !== 'penetrated') return { result, damaged: [] };
+  return { result, damaged: enterTank(d, s, hit, shell.penetration - thickness / cos, shell, rng) };
+}
 
-  let leftover = shell.penetration - thickness / cos;
+/**
+ * Follows a shell's line on through the solid it has got into. The leftover penetration pays for
+ * each internal it crosses, nearest first. Returns the names damaged.
+ */
+export function enterTank(
+  d: Design,
+  s: DamageState,
+  hit: Entry,
+  leftover: number,
+  shell: ShellStats,
+  rng: () => number,
+): string[] {
+  const len = Math.hypot(...hit.dir) || 1;
+  const dir: V3 = [hit.dir[0] / len, hit.dir[1] / len, hit.dir[2] / len];
   // Candidates: (distance along the path, internal), hull ones in the hull frame, turret ones
   // in the turret frame.
   const cand: { at: number; i: Internal }[] = [];
@@ -216,7 +235,7 @@ export function applyShell(
       s.exploded = true;
     }
   }
-  return { result, damaged };
+  return damaged;
 }
 
 /** A shell hit a track. Returns the names damaged. */
@@ -229,6 +248,11 @@ export function hitTrack(s: DamageState, side: 'left' | 'right', shell: ShellSta
 export function hitGun(s: DamageState, slot: 'turret' | 'casemate', shell: ShellStats): string[] {
   s.guns[slot] = Math.max(0, s.guns[slot] - shell.damage * INTERNAL_DAMAGE);
   return [slot === 'turret' ? 'Turret gun' : 'Hull gun'];
+}
+
+/** A shell got through a viewport, cupola or sight; at 0 hp it is destroyed and stays so. */
+export function hitPart(s: DamageState, id: string, shell: ShellStats): void {
+  s.parts[id] = Math.max(0, (s.parts[id] ?? 0) - shell.damage * INTERNAL_DAMAGE);
 }
 
 /** Position of an internal in the hull frame (turret ones with the turret unrotated). */
