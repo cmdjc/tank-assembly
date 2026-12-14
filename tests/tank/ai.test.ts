@@ -11,6 +11,8 @@ function gun(slot: 'turret' | 'casemate', yaw = 0, pitch = 0, ready = true): AiG
   return { slot, pos: [0, 1, 0], dir: [Math.sin(yaw) * c, Math.sin(pitch), Math.cos(yaw) * c], ready };
 }
 
+const blocked = (g: AiGunView): AiGunView => ({ ...g, blocked: true });
+
 function view(over: Partial<AiView['self']> = {}, target: V3 | null = [0, 1, 30], preferredRange = 15): AiView {
   return {
     self: { pos: [0, 0, 0], heading: 0, canDrive: true, ammo: 10, guns: [gun('turret')], ...over },
@@ -88,6 +90,38 @@ describe('decideAction', () => {
   it('backs off when too close and holds position at the preferred range', () => {
     expect(decideAction(view({}, [0, 1, 5]), never).throttle).toBeLessThan(0);
     expect(decideAction(view({}, [0, 1, 15]), never).throttle).toBe(0);
+  });
+
+  it('no clear line: holds fire and closes in instead of holding at the preferred range', () => {
+    const a = decideAction(view({ guns: [blocked(gun('turret'))] }, [0, 1, 15]), never);
+    expect(a.fire.turret).toBe(false);
+    expect(a.throttle).toBe(1);
+  });
+
+  it('one gun clear: fires that one and holds the range', () => {
+    const a = decideAction(view({ guns: [gun('turret'), blocked(gun('casemate'))] }, [0, 1, 15]), never);
+    expect(a.fire).toEqual({ turret: true, casemate: false });
+    expect(a.throttle).toBe(0);
+  });
+
+  it('a destroyed gun with a clear line does not count as a line of fire', () => {
+    const dead = { ...gun('turret', 0, 0, false), disabled: true };
+    expect(decideAction(view({ guns: [dead, blocked(gun('casemate'))] }, [0, 1, 15]), never).throttle).toBe(1);
+  });
+
+  it('no clear line: never closes in to ramming distance', () => {
+    const guns = [blocked(gun('turret'))];
+    expect(decideAction(view({ guns }, [0, 1, 15 * AI.BLOCKED_FACTOR - 0.1]), never).throttle).toBe(0);
+    expect(decideAction(view({ guns }, [0, 1, 5]), never).throttle).toBeLessThan(0);
+  });
+
+  it('stops retreating at the arena edge, but may still reverse back inward', () => {
+    const near: V3 = [0, 1, -81];
+    expect(decideAction(view({ pos: [0, 0, -86] }, near), never).throttle).toBe(0);
+    expect(decideAction(view({ pos: [0, 0, -86], ammo: 0 }, near), never).throttle).toBe(0);
+    expect(decideAction(view({ pos: [-86, 0, 0], heading: deg(90) }, [-81, 1, 0]), never).throttle).toBe(0);
+    expect(decideAction(view({ pos: [0, 0, 86] }, [0, 1, 91]), never).throttle).toBeLessThan(0);
+    expect(decideAction(view({ pos: [0, 0, -84] }, [0, 1, -79]), never).throttle).toBeLessThan(0);
   });
 
   it('angleDiff wraps', () => {

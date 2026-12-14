@@ -22,8 +22,14 @@ describe('levels', () => {
   it('enemy counts and obstacles ramp up', () => {
     expect(LEVELS.map((l) => l.enemies.length)).toEqual([1, 2, 3]);
     expect(LEVELS[0].obstacles).toEqual([]);
-    expect(LEVELS[1].obstacles.some((o) => o.kind === 'ramp')).toBe(true);
+    expect(LEVELS[1].obstacles).toEqual([]); // real hills replaced the ramps
     expect(LEVELS[2].obstacles.length).toBeGreaterThan(0);
+  });
+
+  it('every level has its own layout seed', () => {
+    const seeds = LEVELS.map((l) => l.seed);
+    expect(seeds.every(Number.isInteger)).toBe(true);
+    expect(new Set(seeds).size).toBe(LEVELS.length);
   });
 
   it('completeLevel never lowers progress and clamps', () => {
