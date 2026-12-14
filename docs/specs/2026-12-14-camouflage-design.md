@@ -14,3 +14,7 @@ Status: decisions recorded; no plan yet. Build after the optics and spotting pla
   user picked from).
 - Where bushes come from: the terrain has none yet, and the optics spec says trees do not block sight.
 - Smoke: how many launchers, how long a screen lasts, whether the enemy uses it.
+
+## Also later: decals
+Requested by the user; no questions asked yet. To settle when planning: which decals (numbers,
+insignia, kill marks, names, custom), how they are placed on the armor, and whether they affect spotting.
