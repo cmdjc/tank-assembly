@@ -556,10 +556,23 @@ test.describe('fight views', () => {
     await expect(page.getByTestId('reticle')).toBeAttached();
     await expect(page.getByTestId('range')).toHaveCount(0); // no rangefinder, no distance
     expect(await view(page)).toEqual({ name: 'gunner', status: 'ok' });
-    // Zoom behind optics only leans in a little.
+    // The telescopic sight zooms from its own 4x (3.9x of the chase view) to 16x on Z and 24x on the wheel.
+    const power = page.getByTestId('magnification');
+    await expect(power).toHaveText('x3.9');
+    await page.keyboard.down('KeyZ');
+    await expect(power).toHaveText('x16.0');
+    await page.keyboard.up('KeyZ');
+    await expect(power).toHaveText('x3.9');
+    await page.mouse.move(640, 360);
+    for (let i = 0; i < 10; i++) await page.mouse.wheel(0, -100);
+    await expect(power).toHaveText('x24.0');
+    // Behind other optics the zoom only leans in a little.
+    await page.keyboard.press('Digit2');
+    await expect(power).toHaveCount(0);
     await page.keyboard.down('KeyZ');
     await expect.poll(() => game(page, (g) => g.fight!.zoom())).toBe(2);
     await page.keyboard.up('KeyZ');
+    await page.keyboard.press('Digit4');
 
     // A destroyed part loses its view.
     await page.evaluate(() => {

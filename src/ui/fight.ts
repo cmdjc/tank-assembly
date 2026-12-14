@@ -5,7 +5,7 @@ import { EnemyController } from '../sim/enemyController';
 import { buildDesignMesh, disposeObject, setPartsOpen, type TankVisual } from '../render/tankMesh';
 import { buildScenery, VIEW_DISTANCE } from '../render/scenery';
 import { shellPosition } from '../tank/ballistics';
-import { rayThrough, Zoom, ZOOM, type Look } from './zoom';
+import { magnification, particleBoost, rayThrough, Zoom, ZOOM, type Look } from './zoom';
 import { enemyShown, lastSeen } from './sighting';
 import { createViewOverlay, type OverlayModel } from './viewOverlay';
 import * as views from './views';
@@ -71,6 +71,8 @@ export interface FightHandle {
 
 interface Particle {
   mesh: THREE.Mesh;
+  /** Diameter now, before any drawing bigger than life. */
+  size: number;
   vel: THREE.Vector3;
   age: number;
   life: number;
@@ -382,15 +384,14 @@ export function startFight(
     ): void => {
       if (particles.length >= MAX_PARTICLES) return;
       const opacity = o.opacity ?? 0.9;
-      // Hits and fires far off are drawn bigger than life, or they could not be seen.
-      const magnification = Math.tan(THREE.MathUtils.degToRad(ZOOM.FOV) / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
-      const far = Math.max(1, Math.min(3.5, camera.position.distanceTo(at) / (90 * Math.max(1, magnification))));
       const mesh = new THREE.Mesh(particleGeo, new THREE.MeshBasicMaterial({ color: o.color, transparent: true, opacity, depthWrite: false }));
       mesh.position.copy(at);
-      mesh.scale.setScalar(o.size * far);
+      mesh.scale.setScalar(o.size * boost(mesh.position));
       scene.add(mesh);
-      particles.push({ mesh, vel: o.vel ?? new THREE.Vector3(), age: 0, life: o.life, grow: o.grow ?? 1, opacity, gravity: o.gravity ?? 0 });
+      particles.push({ mesh, size: o.size, vel: o.vel ?? new THREE.Vector3(), age: 0, life: o.life, grow: o.grow ?? 1, opacity, gravity: o.gravity ?? 0 });
     };
+    /** Worked out each frame, so that a puff does not swell when the view zooms in on it. */
+    const boost = (at: THREE.Vector3): number => particleBoost(camera.position.distanceTo(at), THREE.MathUtils.degToRad(camera.fov));
     const rnd = (s: number): number => (Math.random() - 0.5) * 2 * s;
     const sparks = (at: THREE.Vector3, n: number, color: number, speed: number): void => {
       for (let i = 0; i < n; i++) {
@@ -561,13 +562,22 @@ export function startFight(
     let look: Look = { yaw: 0, pitch: 0 };
     /** The part `look` belongs to. */
     let lookPart = '';
+    /** The field of view `look` was last shown with. */
+    let lookFov = 0;
     const setView = (next: views.ViewChoice): void => {
       if (next.name === choice.name && next.sight === choice.sight) return;
       choice = next;
       lookPart = '';
       zoom.reset();
-      // Behind optics the zoom only leans in a little.
-      zoom.max = choice.name === 'chase' ? ZOOM.MAX : views.CREW.ZOOM;
+      // Behind optics the zoom only leans in a little, except through a telescope.
+      const st = station();
+      const limits = !st
+        ? { max: ZOOM.MAX, held: ZOOM.HELD }
+        : st.part && st.view
+          ? views.zoomLimits(st.part, st.view)
+          : { max: 1, held: 1 };
+      zoom.max = limits.max;
+      zoom.held = limits.held;
       // The chase camera jumps back behind the tank instead of sweeping there.
       firstFrame = true;
       canvas.style.cursor = choice.name === 'chase' ? '' : 'crosshair';
@@ -759,7 +769,8 @@ export function startFight(
         }
         f.vel.y -= f.gravity * dt;
         f.mesh.position.addScaledVector(f.vel, dt);
-        if (f.grow !== 1) f.mesh.scale.multiplyScalar(1 + (f.grow - 1) * (dt / f.life));
+        if (f.grow !== 1) f.size *= 1 + (f.grow - 1) * (dt / f.life);
+        f.mesh.scale.setScalar(f.size * boost(f.mesh.position));
         (f.mesh.material as THREE.MeshBasicMaterial).opacity = f.opacity * (1 - k);
       }
     };
@@ -805,6 +816,7 @@ export function startFight(
         pillars: [],
         reticle: null,
         range: null,
+        magnification: null,
       };
       const part = st.part;
       const eye = part && me.eyes().find((e) => e.partId === part.id);
@@ -824,7 +836,13 @@ export function startFight(
         // A sight's view holds still in the world while the gun is laid within it, and is never far from it.
         const gun = views.lookOf(eye.forward);
         if (fresh || !mouseSeen) look = gun;
-        else if (turning) look = views.pan(look, mouse.x, mouse.y, frame, camera.aspect, fov, dt);
+        else if (turning) {
+          // A telescope zooms far enough to lose the target, and the aim with it, unless it closes in on the cursor.
+          if (part.type === 'telescopic' && fov !== lookFov) look = views.zoomAbout(look, lookFov, fov, camera.aspect, mouse.x, mouse.y);
+          look = views.pan(look, mouse.x, mouse.y, frame, camera.aspect, fov, dt);
+        }
+        lookFov = fov;
+        if (part.type === 'telescopic') model.magnification = `x${magnification(fov).toFixed(1)}`;
         look = views.keepNear(look, gun, views.sightLimits(frame, fov, camera.aspect));
         forward = views.lookDir(look);
         camera.up.set(0, 1, 0);
@@ -858,6 +876,10 @@ export function startFight(
       overlay.update(st && crewView(dt, st));
     };
 
+    const telescope = (): boolean => {
+      const part = station()?.part;
+      return part?.kind === 'sight' && part.type === 'telescopic';
+    };
     const hudView = (): HudView => {
       const st = me.status();
       const guns = me.guns.map((g) => {
@@ -878,7 +900,8 @@ export function startFight(
         rows: componentRows(me.design, me.damage),
         feed: feed.filter((f) => simTime - f.at < FEED_SECONDS),
         status: reasons.join(' | '),
-        zoom: zoom.level,
+        // The telescopic sight shows its own figure in the picture.
+        zoom: choice.name === 'gunner' && telescope() ? 1 : zoom.level,
         view: VIEW_NAMES[choice.name],
         open: me.damage.open,
       };
