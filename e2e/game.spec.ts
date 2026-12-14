@@ -14,10 +14,17 @@ interface HookTank {
 }
 interface HookFight {
   ready: Promise<void>;
-  world: unknown;
+  world: HookWorld | null;
   player: HookTank | null;
   enemies: HookTank[];
   state(): { won: boolean | null; playerAlive: boolean; enemiesAlive: number };
+}
+/** The level's ground and props, as the sim world holds them. */
+interface HookWorld {
+  terrain: { heightAt(x: number, z: number): number };
+  stones: unknown[];
+  trees: unknown[];
+  shells: unknown[];
 }
 interface HookGame {
   screen(): string;
@@ -306,6 +313,42 @@ test.describe('tank assembly', () => {
     await expect(fatal).toContainText('WebGL is unavailable');
     expect((await page.locator('#app').innerText()).trim().length).toBeGreaterThan(10);
     expect(pageErrors).toEqual([]);
+  });
+
+  test('level 2: hills, stones and trees, and the tank climbs as it drives', async ({ page }) => {
+    const w = watchErrors(page);
+    await seedStorage(page, { [PROGRESS_KEY]: '{"levelsCompleted":1}' });
+    await startLevelByUi(page, 2);
+    // This is about driving, so the enemies are disarmed: a lucky shell must not stop the tank.
+    await page.evaluate(() => {
+      const f = (window as W).__game!.fight!;
+      for (const e of f.enemies) e.ammo = 0;
+      f.world!.shells.length = 0;
+    });
+    const ground = await game(page, (g) => {
+      const world = g.fight!.world!;
+      return { stones: world.stones.length, trees: world.trees.length, hill: world.terrain.heightAt(0, 20) };
+    });
+    expect(ground.stones).toBeGreaterThan(20);
+    expect(ground.trees).toBeGreaterThan(50);
+    expect(ground.hill).toBeGreaterThan(1.5);
+
+    /** The player's position and its height above the ground there. */
+    const where = (): Promise<{ pos: V3; above: number }> =>
+      game(page, (g) => {
+        const pos = g.fight!.player!.pose().pos;
+        return { pos, above: pos[1] - g.fight!.world!.terrain.heightAt(pos[0], pos[2]) };
+      });
+    const start = await where();
+    // Forward from the start is a hill.
+    await page.keyboard.down('KeyW');
+    await page.waitForFunction(() => (window as W).__game!.fight!.player!.pose().pos[2] > 15, undefined, { timeout: 45_000 });
+    await page.keyboard.up('KeyW');
+    const end = await where();
+    expect(end.pos[1] - start.pos[1]).toBeGreaterThan(0.8);
+    expect(Math.abs(end.above - start.above)).toBeLessThan(0.4); // still on the ground: not sunk, not flying
+    expect(Math.abs(end.pos[0])).toBeLessThan(5);
+    expect(w.errors).toEqual([]);
   });
 
   test('pause: Esc opens the menu and Quit goes back to the builder', async ({ page }) => {
