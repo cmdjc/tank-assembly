@@ -1,7 +1,8 @@
 // What a crew can see: each working viewport, cupola and sight is an eye with a view cone. Pure.
 import { boundsOf, hullSolids, turretSolidOf } from './geometry';
+import { obscured, obstruction } from './obstruction';
 import { partSpec, partView, type View } from './optics';
-import type { Design, GunSlot, Part, V3 } from './types';
+import type { Cover, Design, GunSlot, Part, V3 } from './types';
 
 export const SPOTTING = {
   /** A tank this close (between design origins, m) is always noticed: no parts or clear line needed. */
@@ -41,6 +42,8 @@ export interface Looker {
   guns: readonly { slot: GunSlot; yaw: number; pitch: number }[];
   /** Hull-local point to world point. */
   toWorld: (p: V3) => V3;
+  /** Foliage and nets still on the tank, which narrow the views they cover (obstruction.ts). */
+  cover?: Cover;
 }
 
 const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
@@ -80,7 +83,8 @@ export function eyesOf(l: Looker): Eye[] {
   const eyes: Eye[] = [];
   for (const p of l.design.parts) {
     if (!(l.parts[p.id] > 0)) continue;
-    const view = partView(p, l.open);
+    const fitted = partView(p, l.open);
+    const view = l.cover ? obscured(fitted, obstruction(p, l.cover)) : fitted;
     if (!(view.range > 0)) continue;
     const forward = facing(p, l);
     if (!forward) continue;

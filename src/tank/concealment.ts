@@ -13,7 +13,9 @@ import { groundColor, linearOfHex, smooth, type RGB } from './groundColor';
 import { TRACK_THICKNESS } from './running';
 import type { Prop } from './scenery';
 import type { Terrain } from './terrain';
-import type { Design, Foliage, NetCover, V3 } from './types';
+import type { Cover, Design, V3 } from './types';
+
+export type { Cover };
 
 export const CONCEALMENT = {
   /** The factor never goes below this: the best concealed tank is seen at half the range. */
@@ -74,12 +76,6 @@ export interface ConcealmentScene {
   bushes: readonly Prop[];
   /** Felled trees hide nothing. */
   trees: readonly (Prop & { fallen?: unknown })[];
-}
-
-/** What is fitted to hide a tank; pass what is left of it once hits knock pieces off. */
-export interface Cover {
-  foliage: readonly Foliage[];
-  nets: NetCover;
 }
 
 export interface ConcealmentTarget extends Cover {

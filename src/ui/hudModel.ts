@@ -1,7 +1,7 @@
 import { HP, PART_HP, type DamageState } from '../tank/damage';
 import { partLabel } from '../tank/partHit';
 import { fuelSpec } from '../tank/parts';
-import type { Design, Part } from '../tank/types';
+import type { Design, Part, SmokeType } from '../tank/types';
 
 export type CompState = 'ok' | 'damaged' | 'destroyed';
 
@@ -55,6 +55,14 @@ export function componentRows(d: Design, s: DamageState): CompRow[] {
     if (part) row(id, partLabel(d, part), (s.parts[part.id] ?? 0) / PART_HP);
   }
   return rows;
+}
+
+/** The HUD's line about the smoke launchers; '' without any. */
+export function smokeStatus(type: SmokeType, left: number, cooldown: number): string {
+  if (type === 'none') return '';
+  if (left < 1) return 'Smoke: used up';
+  const salvos = `Smoke: ${left} ${left === 1 ? 'salvo' : 'salvos'}`;
+  return cooldown > 0 ? `${salvos}, ready in ${Math.ceil(cooldown)} s` : `${salvos} (G)`;
 }
 
 /** Mean component fraction, 0..1 (what is left of the tank's driving and fighting parts; optics aside). */
