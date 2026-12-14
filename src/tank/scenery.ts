@@ -58,7 +58,7 @@ const NEAR_STONES = 14;
 const FAR_STONES = 30;
 const TREES = 120;
 
-function mulberry32(a: number): () => number {
+export function mulberry32(a: number): () => number {
   return () => {
     a = (a + 0x6d2b79f5) | 0;
     let t = Math.imul(a ^ (a >>> 15), 1 | a);
