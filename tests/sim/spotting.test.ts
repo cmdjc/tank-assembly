@@ -32,7 +32,8 @@ const looks = (w: SimWorld, a: SimTank, b: SimTank): boolean => {
 
 describe('spotting', () => {
   it('sees an enemy ahead within the range of the viewport and not beyond it', async () => {
-    const near = await duel(fitted('driver'), [0, 0, 200]);
+    // Inside what a still tank in plain paint leaves of the range (concealment.test.ts).
+    const near = await duel(fitted('driver'), [0, 0, 165]);
     expect(looks(near.w, near.a, near.b)).toBe(true);
     const far = await duel(fitted('driver'), [0, 0, 300]);
     expect(looks(far.w, far.a, far.b)).toBe(false);
