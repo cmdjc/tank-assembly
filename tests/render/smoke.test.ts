@@ -38,6 +38,22 @@ describe('smoke clouds drawn', () => {
     v.dispose();
   });
 
+  // A puff cut off deep by the ground would draw a straight line across the cloud's foot.
+  it('lets only the soft rim of a puff reach into level ground, young or full grown', () => {
+    const v = createSmokeView();
+    for (const age of [0, 0.5, 3]) {
+      v.update([{ ...cloud, age }]);
+      const g = v.group.children[0];
+      g.updateMatrixWorld(true);
+      const ground = cloud.pos[1] - SMOKE.RISE;
+      for (const p of puffs(g)) {
+        const y = p.getWorldPosition(new THREE.Vector3()).y;
+        expect(y - 0.44 * p.getWorldScale(new THREE.Vector3()).y).toBeGreaterThanOrEqual(ground - 1e-6);
+      }
+    }
+    v.dispose();
+  });
+
   it('grows, then thins at the end', () => {
     const v = createSmokeView();
     v.update([{ ...cloud, age: 0 }]);

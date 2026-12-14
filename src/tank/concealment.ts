@@ -1,9 +1,12 @@
 // How hard a tank is to pick out. `factor` multiplies the range at which an observer's optics see it:
 //
-//   factor = max(FLOOR, (1 - W.paint * paint) * (1 - W.still * still) * (1 - W.size * size)
-//                     * (1 - W.cover * cover) * (1 - W.vegetation * vegetation))
+//   left   = (1 - W.paint * paint) * (1 - W.still * still) * (1 - W.size * size)
+//          * (1 - W.cover * cover) * (1 - W.vegetation * vegetation)
+//   factor = clamp(left / ORDINARY, FLOOR, 1)
 //
 // Each score is 0..1 and each weight W is the share of the view range that score takes away at its best.
+// ORDINARY is what any tank hides without trying (still, small, one coat of fitting paint): the view
+// ranges of the optics are quoted against such a tank, so only what is hidden beyond it counts.
 // Moving keeps only MOVING_KEEP of what paint, cover and vegetation hide, and loses `still`. A tank
 // that has just fired has no concealment at all. Pure.
 import { paintColors } from './camo';
@@ -17,20 +20,20 @@ import type { Cover, Design, V3 } from './types';
 
 export type { Cover };
 
-export const CONCEALMENT = {
+const SHARES = {
   /** The factor never goes below this: the best concealed tank is seen at half the range. */
   FLOOR: 0.5,
   WEIGHT: {
     /** Paint that matches the ground. */
-    paint: 0.25,
+    paint: 0.35,
     /** Standing still. */
     still: 0.1,
     /** A low, small shape. */
     size: 0.1,
     /** Foliage and nets fitted. */
-    cover: 0.2,
+    cover: 0.4,
     /** Bushes and trees in the way. */
-    vegetation: 0.25,
+    vegetation: 0.35,
   },
   /** Share of the paint, cover and vegetation scores a moving tank keeps. */
   MOVING_KEEP: 0.35,
@@ -66,6 +69,15 @@ export const CONCEALMENT = {
   TREE_OPACITY: 0.6,
   /** This much screening (bushes squarely in the way) scores 1. */
   VEG_FULL: 1.5,
+} as const;
+
+/** A tank this small in its size score, about the Scout's, is nothing out of the ordinary. */
+const ORDINARY_SIZE = 0.6;
+
+export const CONCEALMENT = {
+  ...SHARES,
+  /** See the top of the file. */
+  ORDINARY: (1 - SHARES.WEIGHT.paint * SHARES.SOLID) * (1 - SHARES.WEIGHT.still) * (1 - SHARES.WEIGHT.size * ORDINARY_SIZE),
 } as const;
 
 const C = CONCEALMENT;
@@ -228,6 +240,6 @@ export function concealment(target: ConcealmentTarget, eye: V3 | null, scene: Co
     (1 - w.size * scores.size) *
     (1 - w.cover * scores.cover * keep) *
     (1 - w.vegetation * scores.vegetation * keep);
-  const factor = target.revealed ? 1 : Math.max(C.FLOOR, left);
+  const factor = target.revealed ? 1 : Math.min(1, Math.max(C.FLOOR, left / C.ORDINARY));
   return { factor, amount: (1 - factor) / (1 - C.FLOOR), revealed: target.revealed, ...scores };
 }

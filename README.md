@@ -1,6 +1,6 @@
 # Tank Assembly
 
-A browser game in the spirit of Aviassembly: you shape a tank yourself, then fight AI tanks with it. There are no fixed parts to snap together. You drag the hull outline, size the engine, fuel tanks and ammo racks with sliders, choose the armor thickness of every plate and the length of the gun, and you bolt viewports, a cupola and gun sights onto the armor. The result decides weight, speed, range, what a shell can get through, what it hurts when it does, and what your crew can see: an enemy only shows up when somebody in your tank spots it. Three levels give you a money budget each. The maps are a kilometre across and fights open at 300 to 500 m.
+A browser game in the spirit of Aviassembly: you shape a tank yourself, then fight AI tanks with it. There are no fixed parts to snap together. You drag the hull outline, size the engine, fuel tanks and ammo racks with sliders, choose the armor thickness of every plate and the length of the gun, and you bolt viewports, a cupola and gun sights onto the armor. The result decides weight, speed, range, what a shell can get through, what it hurts when it does, and what your crew can see: an enemy only shows up when somebody in your tank spots it. Paint, foliage, nets, bushes and smoke make a tank harder to spot, yours and theirs. Three levels give you a money budget each. The maps are a kilometre across and fights open at 300 to 500 m.
 
 **[▶ Play in your browser](https://cmdjc.github.io/tank-assembly/)**
 
@@ -17,7 +17,7 @@ npm run build      # typecheck + production build into dist/
 npm run e2e        # Playwright end-to-end tests (starts its own server on port 5199)
 ```
 
-`npm run e2e` needs a Playwright Chromium (`npx playwright install chromium`). WebGL runs on software GL (SwiftShader), set in `playwright.config.ts`. The suite takes under a minute.
+`npm run e2e` needs a Playwright Chromium (`npx playwright install chromium`). WebGL runs on software GL (SwiftShader), set in `playwright.config.ts`. The suite takes one to two minutes.
 
 Dev page: `/?dev=tank` opens the builder with a Test drive button (W/S drive, A/D steer, Esc back to the builder) on open ground with a few obstacles, without the menu, levels or enemies.
 
@@ -37,6 +37,7 @@ Fight:
 | 3 | Commander's cupola |
 | 4 | Gunner's sight. With two guns, press 4 again for the other sight |
 | H | Open or close hatches, visors and armoured optics |
+| G | Fire a smoke salvo, if launchers are fitted |
 | Z (hold) | Zoom 6x toward the point under the cursor (16x through a telescopic sight, 2x in other crew views) |
 | Mouse wheel | Zoom in and out, 1x to 8x (2x in a crew view). A telescopic sight goes from its own magnification up to 24x, toward the point under the cursor, and shows the figure in the picture. While zoomed in the chase view, the cursor at the edge of the screen pans the view |
 | Esc | Pause menu (Resume, Quit to builder) |
@@ -55,6 +56,7 @@ Builder:
   - in x-ray (Internals tab): an engine, fuel tank or ammo rack. Shift raises or lowers it.
 - Side and top views at the bottom edit the active shape: drag a point, double-click an edge to add a point (4 to 8 points), right-click a point to remove it. In the top view, the green diamonds cut the cheeks: the one ahead of the nose sets the width, the one beside the hull sets the depth.
 - Optics tab: pick the driver's viewport, the cupola and a sight for each gun, set their size (and the magnification of a telescopic sight), and tick the box to see everything open.
+- Camouflage tab: paint pattern, colours and pattern size; foliage bunches to drag over the armor (select one for its size, or remove it); nets for the hull, turret or both; smoke launchers.
 - Internals tab: add parts, pick one, set its sliders and position, "Turn 90°" lays it along or across the tank; Delete removes the selected part.
 - Ctrl+Z / Ctrl+Y (or the Undo and Redo buttons): one drag or slider gesture is one step.
 - Five save slots (pick a number, then Save or Load) keep designs in localStorage. Preset buttons: Scout, Assault gun (which has hull cheeks), Lee.
@@ -81,13 +83,32 @@ Enemies are only drawn while your crew can see them. Each part in working order 
 | Gunner (at most one per gun) | Telescopic sight (magnification slider), open iron sight, periscope sight, rangefinder, armoured sight |
 
 - The driver looks forward, the cupola all round, a sight along its gun. A gun without a sight still fires, but nothing is spotted through it.
-- Ground, stones and walls block sight. Trees do not.
+- Ground, stones, walls and smoke block sight. Trees and bushes do not block it, they only make a tank by them harder to pick out.
 - **H** opens the hatch, the visor and the armoured cupola or sight: wider and further, but the armor there becomes very thin. A flat hatch shows nothing at all while shut.
 - A tank within 8 m is always noticed. A tank that fires gives itself away for 3 seconds to anyone with a working part and a clear line, whatever way they are looking.
 - When you lose sight of an enemy, a faded **?** marks where it was last seen for 6 seconds. Wrecks stay visible.
 - Enemies follow the same rules. They drive to where they last saw you and look around, open up when they have seen nothing for a while, and close again once their shut optics can see you.
 - The guns are elevated so that shells land on the point under the cursor. In every gunner's sight the reticle marks where a shell would land from the gun as it is laid now, drop included, so it sits on the cursor once the gun has caught up and trails it while the gun is still turning.
 - Only a rangefinder also shows the distance to that point of impact.
+
+## Camouflage
+
+Concealment shortens the range at which every part of an observer can see a tank, down to half for one that is well camouflaged and still. A plain tank (standing still, in one coat of paint) is seen at the full range of the optics, so only deliberate camouflage counts. The builder's Camouflage tab holds the choices, and they work the same for your crew and the enemy's.
+
+| What hides a tank | How |
+| --- | --- |
+| Paint | Free. Solid, stripes, blotches or splinter in up to three colours, with a pattern size. A pattern in colours close to the ground where you stand (and beyond you, as the observer sees it) does the work. One solid colour adds little, and a clashing colour costs |
+| Foliage | Up to 12 bunches of branches, dragged onto the armor, each with its own size |
+| Nets | Over the hull, the turret or both |
+| Shape | A low, small tank is a little harder to see than a tall one |
+| Bushes and trees | Standing behind bushes or a clump of trees, as seen from the observer. Bushes block no shells and no movement |
+| Standing still | Moving keeps only about a third of what paint, foliage, nets and plants hide |
+
+- Firing takes all of it away for 3 seconds.
+- Foliage and nets cost money and weigh a little. A shell that hits one knocks it off for the rest of the fight.
+- Foliage over a viewport, cupola or sight narrows its view and shortens it, and a net over that part of the tank does so a little. The builder says which parts are obstructed.
+- **Smoke launchers** (light: 2 salvos, heavy: 3) lay a cloud about 16 m ahead of the turret, or of the hull without one, when you press **G**. It grows to about 20 m across, blocks sight for about 15 seconds, and stops no shells. A salvo takes 8 seconds to reload. Some enemies carry smoke and use it when they are hit and cannot answer yet.
+- Presets and old saves are plain green with nothing fitted. Enemies wear a plain coat in the colour of the fields.
 
 ## How damage works
 
@@ -111,12 +132,13 @@ Every design has a cost from armor mass, engine power, guns, running gear, fuel,
 | 2 Rolling Hills | hills | 8000 | a scout and a light tank |
 | 3 Fortified Ridge | cover walls | 12000 | a medium tank with two guns, an assault gun and a scout |
 
-Enemies are ordinary designs built from the same parameters. The starting Scout (cost 3156) is meant to win level 1 and to struggle on level 3. Headless fights in `tests/tank/balance.test.ts` check that each level can be won with a recommended design inside its budget.
+Enemies are ordinary designs built from the same parameters; the light tank on level 2 and the medium tank on level 3 carry smoke. The starting Scout (cost 3156) is meant to win level 1 and to struggle on level 3. Headless fights in `tests/tank/balance.test.ts` check that each level can be won with a recommended design inside its budget.
 
 ## The battlefield
 
 - Each map is 1000 x 1000 m with rock clusters, tree lines and groves, laid out the same way each time; grass and pebbles grow round the camera. Level 2 has long ridges (up to 15 m) and a wide valley between the two sides, gentle enough to drive over; levels 1 and 3 are flat, and level 3 adds sandbag walls.
 - Big stones block tanks and shells, so they are cover. Grass and pebbles are decoration.
+- Bushes grow in clumps across every map and round each start, off the straight lines to the enemies. You drive and shoot through them.
 - Trees block nothing. A tank that drives into one, or a shell that passes through it, knocks it down.
 - Enemies open fire from up to 550 m, try to fight at about 300 m and aim worse the farther you are.
 - An enemy with no line of fire (a hill, stone or wall is in the way) holds its fire and closes in. If it is trying to move but has got nowhere for two seconds, it backs off and turns.
@@ -125,10 +147,10 @@ Enemies are ordinary designs built from the same parameters. The starting Scout 
 
 ```
 src/tank/       pure model, no Three or Rapier: types, convex geometry, parts and derived stats,
-                optics, mounting and spotting, validation, presets, running-gear layout, damage, AI decisions, levels, height grid,
-                stone and tree layout, storage
+                optics, mounting and spotting, camouflage, concealment and smoke, validation, presets, running-gear layout, damage, AI decisions, levels, height grid,
+                stone, tree and bush layout, storage
 src/sim/        Rapier world, tank bodies and driving, guns and shells, enemy controller
-src/render/     Three.js tank meshes (tankMesh.ts, partMesh.ts) and the battlefield (scenery.ts)
+src/render/     Three.js tank meshes (tankMesh.ts, partMesh.ts, camoMesh.ts, paint.ts), smoke and the battlefield (scenery.ts)
 src/ui/         builder (model, shape editors, 3D editing, internals views), fight screen, HUD
 src/app.ts      screen flow (menu, builder, levels, fight, result); `window.__game` test hook
 src/devTank.ts  the /?dev=tank page
@@ -139,7 +161,7 @@ docs/           design specs and implementation plans
 
 ## Known limitations
 
-- No curved armor, shell types, individual crew members, night, weather, radios or camouflage, no multiple turrets or more than one hull gun, and designs saved by the old grid builder are not read.
+- No curved armor, shell types, individual crew members, night, weather or radios, no multiple turrets or more than one hull gun, and designs saved by the old grid builder are not read.
 - The AI does not path-find; it drives toward you, so walls and stones are kept off the straight lines from your start to the enemies.
 - The arena ends 480 m from the middle for tanks (a tank that leaves it is put back).
 - Tank-on-tank contact is a soft push on the ground footprint: tanks cannot stack, climb or interlock, and a heavy tank can slowly shove a light one.
