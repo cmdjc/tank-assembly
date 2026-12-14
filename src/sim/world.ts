@@ -660,10 +660,11 @@ export class SimTank {
     const bad = [...p.pos, ...p.quat, lv.x, lv.y, lv.z, av.x, av.y, av.z].some((v) => !Number.isFinite(v));
     const ground = this.ground();
     const com = this.centerOfMass();
-    // Past the ground's edge there is nothing to be under; a tank there just falls until y < -5.
-    const sunk =
-      Math.abs(com[0]) < T.GROUND_HALF && Math.abs(com[2]) < T.GROUND_HALF && com[1] < ground.heightAt(com[0], com[2]) - T.SUNK_DEPTH;
-    if (bad || sunk || p.pos[1] < -5) {
+    // Over the ground, a tank is lost when it is under it; past the edge there is nothing to be under,
+    // and one falls until y < -5. (The ground itself goes deeper than that in level 2's valley.)
+    const over = Math.abs(com[0]) < T.GROUND_HALF && Math.abs(com[2]) < T.GROUND_HALF;
+    const lost = over ? com[1] < ground.heightAt(com[0], com[2]) - T.SUNK_DEPTH : p.pos[1] < -5;
+    if (bad || lost) {
       this.setPose(this.lastGood.pos, this.lastGood.quat);
       this.flipTimer = 0;
       return;

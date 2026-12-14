@@ -143,8 +143,7 @@ describe('EnemyController and spotting', () => {
     }, 60000);
   }
 
-  // TODO(Task 5): a still Scout is now too hard to see at 402 m; retune the level or the optics.
-  it.skip('the level 3 Raider, 402 m off with its slit cupola shut, sees the player from the start', async () => {
+  it('the level 3 Raider, 402 m off with its slit cupola shut, sees the player from the start', async () => {
     const def = LEVELS[2];
     const w = await createWorld();
     w.loadLevel(def);
