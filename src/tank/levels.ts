@@ -29,6 +29,8 @@ export interface LevelDef {
   terrain: 'flat' | 'hills' | 'cover';
   /** Money the player's design may cost at most. */
   budget: number;
+  /** Fixes the layout of stones and trees (see scenery.ts). */
+  seed: number;
   playerStart: V3;
   enemies: EnemySpec[];
   obstacles: ObstacleSpec[];
@@ -76,7 +78,6 @@ export function bulwarkDesign(): Design {
 }
 
 const FACE_PLAYER = Math.PI;
-const deg = (d: number): number => (d * Math.PI) / 180;
 
 export const LEVELS: LevelDef[] = [
   {
@@ -84,6 +85,7 @@ export const LEVELS: LevelDef[] = [
     name: 'Open Field',
     terrain: 'flat',
     budget: 5000,
+    seed: 1,
     playerStart: [0, 0.6, 0],
     enemies: [{ design: gruntDesign(), pos: [0, 0.6, 35], yaw: FACE_PLAYER, inaccuracy: 4, reaction: 0.8 }],
     obstacles: [],
@@ -93,22 +95,20 @@ export const LEVELS: LevelDef[] = [
     name: 'Rolling Hills',
     terrain: 'hills',
     budget: 8000,
+    seed: 2,
     playerStart: [0, 0.6, 0],
     enemies: [
       { design: raiderDesign(), pos: [-8, 0.6, 36], yaw: FACE_PLAYER, inaccuracy: 3, reaction: 0.6 },
       { design: gruntDesign(), pos: [9, 0.6, 38], yaw: FACE_PLAYER, inaccuracy: 3, reaction: 0.6 },
     ],
-    obstacles: [
-      { kind: 'ramp', center: [-12, 0.85, 14], half: [4, 0.25, 5], pitch: deg(12) },
-      { kind: 'ramp', center: [10, 0.85, 18], half: [4, 0.25, 5], pitch: deg(12), yaw: deg(180) },
-      { kind: 'ramp', center: [0, 0.85, 24], half: [3, 0.25, 4], pitch: deg(10), yaw: deg(90) },
-    ],
+    obstacles: [],
   },
   {
     id: 3,
     name: 'Fortified Ridge',
     terrain: 'cover',
     budget: 12000,
+    seed: 3,
     playerStart: [0, 0.6, 0],
     enemies: [
       { design: bulwarkDesign(), pos: [0, 0.6, 38], yaw: FACE_PLAYER, inaccuracy: 3, reaction: 0.75 },

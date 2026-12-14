@@ -2,8 +2,10 @@ import { applyShell, HP, hitGun, hitTrack } from '../tank/damage';
 import { raySolid, raySolids, type Face, type Solid } from '../tank/geometry';
 import { gunSpec } from '../tank/parts';
 import type { GunSlot } from '../tank/design';
+import type { Stone } from '../tank/scenery';
+import type { Terrain } from '../tank/terrain';
 import type { V3 } from '../tank/types';
-import type { SimTank, StaticBoxInfo } from './world';
+import type { SimTank, SimTree, StaticBoxInfo } from './world';
 
 export type { GunSlot };
 
@@ -26,6 +28,18 @@ export const GUN = {
   /** Shell origin is pushed this far past the muzzle (m). */
   MUZZLE_OFFSET: 0.05,
 } as const;
+
+/** Stones reach this far below the ground at their centre. */
+export const STONE_DEPTH = 1;
+/** A tree's crown, as far as shells are concerned: a cylinder from this fraction of its height to the top. */
+const CANOPY = { radius: 1.2, from: 0.3 } as const;
+
+/** What stops shells and sight lines. */
+export interface Cover {
+  terrain: Terrain;
+  stones: readonly Stone[];
+  obstacles: readonly StaticBoxInfo[];
+}
 
 export interface Shell {
   pos: V3;
@@ -336,16 +350,90 @@ function segmentBox(a: V3, b: V3, min: V3, max: V3): number | null {
 
 const dist = (a: V3, b: V3): number => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
+/** Parameter t in [0,1] where segment a->b first enters the upright cylinder from y0 to y1, or null. */
+function segmentCylinder(a: V3, b: V3, x: number, z: number, r: number, y0: number, y1: number): number | null {
+  let t0 = 0;
+  let t1 = 1;
+  const dy = b[1] - a[1];
+  if (Math.abs(dy) < 1e-12) {
+    if (a[1] < y0 || a[1] > y1) return null;
+  } else {
+    const ta = (y0 - a[1]) / dy;
+    const tb = (y1 - a[1]) / dy;
+    t0 = Math.max(t0, Math.min(ta, tb));
+    t1 = Math.min(t1, Math.max(ta, tb));
+  }
+  const dx = b[0] - a[0];
+  const dz = b[2] - a[2];
+  const ox = a[0] - x;
+  const oz = a[2] - z;
+  const qa = dx * dx + dz * dz;
+  const qb = ox * dx + oz * dz;
+  const qc = ox * ox + oz * oz - r * r;
+  if (qa < 1e-12) {
+    if (qc > 0) return null;
+  } else {
+    const disc = qb * qb - qa * qc;
+    if (disc < 0) return null;
+    const root = Math.sqrt(disc);
+    t0 = Math.max(t0, (-qb - root) / qa);
+    t1 = Math.min(t1, (-qb + root) / qa);
+  }
+  return t0 <= t1 ? t0 : null;
+}
+
+/**
+ * Where segment a->b first meets the ground, a stone or an unrotated box obstacle, as a fraction of its
+ * length; null if nothing is in the way.
+ */
+export function firstCover(cover: Cover, a: V3, b: V3): number | null {
+  let stop = cover.terrain.raycastGround(a, b) ?? Infinity;
+  for (const s of cover.stones) {
+    const ground = cover.terrain.heightAt(s.x, s.z);
+    const u = segmentCylinder(a, b, s.x, s.z, s.r, ground - STONE_DEPTH, ground + s.h);
+    if (u !== null && u < stop) stop = u;
+  }
+  for (const o of cover.obstacles) {
+    if (o.yaw !== 0 || o.pitch !== 0) continue;
+    const u = segmentBox(
+      a,
+      b,
+      [o.center[0] - o.half[0], o.center[1] - o.half[1], o.center[2] - o.half[2]],
+      [o.center[0] + o.half[0], o.center[1] + o.half[1], o.center[2] + o.half[2]],
+    );
+    if (u !== null && u < stop) stop = u;
+  }
+  return stop === Infinity ? null : stop;
+}
+
+/** Fells every standing tree whose trunk or crown the shell's move a->b passes through, along its path. */
+function fellTrees(trees: SimTree[], terrain: Terrain, a: V3, b: V3): void {
+  const dx = b[0] - a[0];
+  const dz = b[2] - a[2];
+  const flat = Math.hypot(dx, dz);
+  if (flat < 1e-9) return;
+  for (const t of trees) {
+    if (t.fallen) continue;
+    const ground = terrain.heightAt(t.x, t.z);
+    const top = ground + t.h;
+    const hit =
+      segmentCylinder(a, b, t.x, t.z, t.r, ground - STONE_DEPTH, top) !== null ||
+      segmentCylinder(a, b, t.x, t.z, CANOPY.radius, ground + CANOPY.from * t.h, top) !== null;
+    if (hit) t.fallen = { x: dx / flat, z: dz / flat };
+  }
+}
+
 /**
  * Advances every shell by one fixed sub-step h. Each move is an exact segment test against the
- * ground, walls and enemy solids (no tunnelling at any speed). Returns the surviving shells.
+ * ground, stones, walls and enemy solids (no tunnelling at any speed). Trees it passes through fall
+ * but do not stop it. Returns the surviving shells.
  */
 export function stepShells(
   tanks: SimTank[],
   shells: Shell[],
   h: number,
   hits: HitEvent[],
-  obstacles: readonly StaticBoxInfo[],
+  world: Cover & { trees: SimTree[] },
   rng: () => number,
 ): Shell[] {
   const alive: Shell[] = [];
@@ -356,25 +444,15 @@ export function stepShells(
     s.age += h;
     if (!p1.every(Number.isFinite)) continue;
 
-    // Ground and axis-aligned walls: where the segment first stops.
-    let stop = Infinity;
-    if (p1[1] <= 0) stop = p0[1] <= 0 ? 0 : p0[1] / (p0[1] - p1[1]);
-    for (const o of obstacles) {
-      if (o.yaw !== 0 || o.pitch !== 0) continue;
-      const u = segmentBox(
-        p0,
-        p1,
-        [o.center[0] - o.half[0], o.center[1] - o.half[1], o.center[2] - o.half[2]],
-        [o.center[0] + o.half[0], o.center[1] + o.half[1], o.center[2] + o.half[2]],
-      );
-      if (u !== null && u < stop) stop = u;
-    }
+    // Where cover stops the shell. Tanks are only tested up to there: resolving a hit damages them.
+    const stop = firstCover(world, p0, p1);
+    const end = stop === null ? p1 : lerp3(p0, p1, stop);
 
     let best: HitEvent | null = null;
     let bestDist = Infinity;
     for (const t of tanks) {
-      if (t.uid === s.owner || t.team === s.team) continue;
-      const e = resolveHit(t, p0, p1, s, rng);
+      if (stop === 0 || t.uid === s.owner || t.team === s.team) continue;
+      const e = resolveHit(t, p0, end, s, rng);
       if (!e) continue;
       const d = dist(p0, e.point);
       if (d < bestDist) {
@@ -382,11 +460,12 @@ export function stepShells(
         best = e;
       }
     }
-    if (best && bestDist <= stop * dist(p0, p1) + 1e-9) {
+    fellTrees(world.trees, world.terrain, p0, best ? best.point : end);
+    if (best) {
       hits.push(best);
       continue;
     }
-    if (stop !== Infinity) continue;
+    if (stop !== null) continue;
     if (s.age >= GUN.SHELL_LIFE) continue;
     if (Math.abs(p1[0]) > GUN.ARENA_LIMIT || Math.abs(p1[2]) > GUN.ARENA_LIMIT) continue;
     s.pos = p1;
