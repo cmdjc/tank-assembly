@@ -1,4 +1,5 @@
 import { cloneDesign, computeStats, validate } from './design';
+import { defaultParts } from './mounting';
 import { casematePreset, leePreset, scoutPreset } from './presets';
 import type { Design, V3 } from './types';
 
@@ -40,13 +41,14 @@ export interface Progress {
   levelsCompleted: number;
 }
 
-/** Light enemy: a scout with thin plates and a short gun. */
+/** Light enemy: a scout with thin plates, a short gun and poor optics. */
 export function gruntDesign(): Design {
   const d = scoutPreset();
   d.name = 'Grunt';
   d.hull.armor = { front: 20, side: 15, rear: 12, top: 10 };
   d.turret!.armor = { front: 25, side: 15, rear: 12, top: 10 };
   d.turret!.gun = { caliber: 40, length: 35, mantlet: 25 };
+  d.parts = defaultParts(d, { driver: 'slit', cupola: 'hatch', magnification: 3 });
   return d;
 }
 
@@ -63,6 +65,7 @@ export function stalkerDesign(): Design {
   d.name = 'Stalker';
   d.hull.armor = { front: 50, side: 25, rear: 20, top: 12 };
   d.casemate!.gun = { caliber: 60, length: 40, mantlet: 55 };
+  d.parts = defaultParts(d, { driver: 'block', cupola: 'slit', casemateSight: 'periscope' });
   return d;
 }
 
@@ -74,6 +77,7 @@ export function bulwarkDesign(): Design {
   d.turret!.armor = { front: 70, side: 40, rear: 30, top: 18 };
   d.turret!.gun = { caliber: 50, length: 50, mantlet: 70 };
   d.casemate!.gun = { caliber: 75, length: 40, mantlet: 70 };
+  d.parts = defaultParts(d, { driver: 'block', cupola: 'armored', casemateSight: 'periscope', magnification: 5 });
   return d;
 }
 

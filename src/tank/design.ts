@@ -12,9 +12,11 @@ import {
   upperSolid,
   type Solid,
 } from './geometry';
+import { hasGun, onSurface, partName } from './mounting';
+import { partSpec } from './optics';
 import { endsFit, trackExtra } from './running';
 import { ammoSpec, engineSpec, fuelSpec, gunSpec, size } from './parts';
-import { LIMITS, type Armor, type Cheek, type Design, type Gun, type Internal, type Running, type Shape, type V3 } from './types';
+import { LIMITS, type Armor, type Cheek, type Design, type Gun, type GunSlot, type Internal, type Part, type Running, type Shape, type V3 } from './types';
 
 const STEEL = 7850; // kg/m3
 const EPS = 1e-6;
@@ -24,7 +26,7 @@ const STYLE: Record<Running['wheelStyle'], { mass: number; speed: number }> = {
   interleaved: { mass: 1.6, speed: 11 },
 };
 
-export type GunSlot = 'turret' | 'casemate';
+export type { GunSlot };
 
 export interface Stats {
   mass: number;
@@ -155,15 +157,24 @@ export function computeStats(d: Design): Stats {
 
   const guns = gunsOf(d).map(({ slot, gun }) => ({ slot, ...gunSpec(gun) }));
   const gunKg = guns.reduce((sum, g) => sum + g.mass, 0);
-  const mass = hullArmorKg + turretArmorKg + runningKg + internalKg + gunKg;
+  let partKg = 0;
+  let turretPartKg = 0;
+  let partCost = 0;
+  for (const p of d.parts) {
+    const spec = partSpec(p);
+    partKg += spec.mass;
+    partCost += spec.cost;
+    if (p.mount.body === 'turret') turretPartKg += spec.mass;
+  }
+  const mass = hullArmorKg + turretArmorKg + runningKg + internalKg + gunKg + partKg;
   const powerToWeight = mass > 0 ? power / mass : 0;
   const topSpeed = Math.min(80 * Math.sqrt(powerToWeight), style.speed);
-  const turretKg = turretArmorKg + turretInternalKg + (d.turret ? gunSpec(d.turret.gun).mass : 0);
+  const turretKg = turretArmorKg + turretInternalKg + turretPartKg + (d.turret ? gunSpec(d.turret.gun).mass : 0);
 
   return {
     mass,
     cost: Math.round(
-      0.1 * (hullArmorKg + turretArmorKg) + 5 * power + 2 * gunKg + 0.2 * runningKg + fuel + ammo * caliber * 0.05,
+      0.1 * (hullArmorKg + turretArmorKg) + 5 * power + 2 * gunKg + 0.2 * runningKg + fuel + ammo * caliber * 0.05 + partCost,
     ),
     power,
     powerToWeight,
@@ -263,6 +274,32 @@ export function internalFits(d: Design, i: Internal, solids: Solid[] = hullSolid
   return !d.internals.some((o) => o.id !== i.id && o.mount === i.mount && overlaps(box, internalBox(o, d)));
 }
 
+/** One driver viewport, at most one cupola and one sight per gun, all on the armor. */
+function checkParts(errors: string[], d: Design): void {
+  const count = (kind: Part['kind']): number => d.parts.filter((p) => p.kind === kind).length;
+  if (count('driver') !== 1) errors.push('The tank needs exactly one driver viewport.');
+  if (count('cupola') > 1) errors.push('Only one commander cupola can be fitted.');
+  for (const [slot, gun] of [['turret', 'turret'], ['casemate', 'hull']] as const) {
+    if (d.parts.filter((p) => p.kind === 'sight' && p.gun === slot).length > 1) {
+      errors.push(`The ${gun} gun can have only one sight.`);
+    }
+  }
+  const ids = new Set<string>();
+  for (const p of d.parts) {
+    if (ids.has(p.id)) errors.push(`Two parts share the id "${p.id}".`);
+    ids.add(p.id);
+    checkLimit(errors, `${partName(p)} size`, p.scale, 'partScale');
+    if (p.kind === 'sight') {
+      checkLimit(errors, `${partName(p)} magnification`, p.magnification, 'magnification');
+      if (!hasGun(d, p.gun)) {
+        errors.push(`${partName(p)} is fitted, but the tank has no ${p.gun === 'turret' ? 'turret' : 'hull'} gun.`);
+        continue;
+      }
+    }
+    if (!onSurface(d, p)) errors.push(`${partName(p)} is not mounted on the armor.`);
+  }
+}
+
 /** One sentence per problem; an empty list means the design is valid. */
 export function validate(d: Design): string[] {
   const errors: string[] = [];
@@ -328,6 +365,7 @@ export function validate(d: Design): string[] {
     }
   }
   if (!turret && !d.casemate) errors.push('The tank needs at least one gun.');
+  checkParts(errors, d);
 
   const inHull = d.internals.filter((i) => i.mount === 'hull');
   if (inHull.filter((i) => i.kind === 'engine').length !== 1) errors.push('The hull needs exactly one engine.');

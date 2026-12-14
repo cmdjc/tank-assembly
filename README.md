@@ -84,7 +84,7 @@ Every design has a cost from armor mass, engine power, guns, running gear, fuel 
 | 2 Rolling Hills | hills | 8000 | a scout and a light tank |
 | 3 Fortified Ridge | cover walls | 12000 | a medium tank with two guns, an assault gun and a scout |
 
-Enemies are ordinary designs built from the same parameters. The starting Scout (cost 2786) is meant to win level 1 and to struggle on level 3. Headless fights in `tests/tank/balance.test.ts` check that each level can be won with a recommended design inside its budget.
+Enemies are ordinary designs built from the same parameters. The starting Scout (cost 3156) is meant to win level 1 and to struggle on level 3. Headless fights in `tests/tank/balance.test.ts` check that each level can be won with a recommended design inside its budget.
 
 ## The battlefield
 
