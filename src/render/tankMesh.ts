@@ -5,6 +5,7 @@ import { deckY, internalBox } from '../tank/design';
 import { boundsOf, hullSolids, lowerSolid, raySolids, turretSolidOf, upperSolid, type Solid } from '../tank/geometry';
 import { gunSpec, size } from '../tank/parts';
 import { runningLayout, trackLoop, TRACK_THICKNESS, type Circle } from '../tank/running';
+import { partGroup, setOpenState } from './partMesh';
 import type { Design, FaceClass, Gun, Internal, Running, Shape, V3 } from '../tank/types';
 
 export interface TankVisual {
@@ -21,6 +22,13 @@ export interface TankVisual {
   wheels: THREE.Mesh[];
   /** By internal id; empty unless x-ray. */
   internals: Map<string, THREE.Mesh>;
+  /** Viewports, cupolas and sights by part id: children of the turret or the root, closed. */
+  parts: Map<string, THREE.Group>;
+}
+
+/** Shows parts opened or closed (those that cannot open do not change): all of them, or one. */
+export function setPartsOpen(v: TankVisual, open: boolean, id?: string): void {
+  for (const [partId, group] of v.parts) if (id === undefined || id === partId) setOpenState(group, open);
 }
 
 const ARMOR_COLOR: Record<FaceClass, number> = {
@@ -245,6 +253,13 @@ function internalMesh(i: Internal, d: Design): THREE.Mesh {
   return m;
 }
 
+/** Makes everything under `o` see-through. */
+function fade(o: THREE.Object3D): void {
+  o.traverse((n) => {
+    if (n instanceof THREE.Mesh) Object.assign(n.material as THREE.Material, { transparent: true, opacity: 0.18, depthWrite: false });
+  });
+}
+
 /** Highest finite point of a shape, for placing a turret on a design with no usable deck. */
 const topOf = (shape: Shape): number => Math.max(0, ...shape.map((p) => p.y).filter(Number.isFinite));
 
@@ -261,12 +276,7 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
   const wheels = addRunningGear(root, d.running, boundsOf(solids));
   if (xray) {
     // Fade the running gear too, so internals can be seen from the side.
-    for (const part of root.children.slice(gearStart)) {
-      part.traverse((o) => {
-        if (!(o instanceof THREE.Mesh)) return;
-        Object.assign(o.material as THREE.Material, { transparent: true, opacity: 0.18, depthWrite: false });
-      });
-    }
+    for (const part of root.children.slice(gearStart)) fade(part);
   }
 
   let turret: THREE.Group | null = null;
@@ -297,5 +307,15 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
     }
   }
 
-  return { root, turret, turretGun, casemateGun, wheels, internals };
+  const parts = new Map<string, THREE.Group>();
+  for (const p of d.parts) {
+    const body = p.mount.body === 'turret' ? turret : root;
+    const group = body && partGroup(p);
+    if (!group) continue;
+    if (xray) fade(group);
+    body.add(group);
+    parts.set(p.id, group);
+  }
+
+  return { root, turret, turretGun, casemateGun, wheels, internals, parts };
 }
