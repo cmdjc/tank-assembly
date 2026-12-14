@@ -6,7 +6,10 @@ import { boundsOf, hullSolids, lowerSolid, raySolids, turretSolidOf, upperSolid,
 import { gunSpec, size } from '../tank/parts';
 import { runningLayout, trackLoop, TRACK_THICKNESS, type Circle } from '../tank/running';
 import { partGroup, setOpenState } from './partMesh';
-import type { Design, FaceClass, Gun, Internal, Running, Shape, V3 } from '../tank/types';
+import { foliageMesh, launcherGroup, netGroup } from './camoMesh';
+import { isPlain, PaintMaterial, shadeOf, tintOf } from './paint';
+import { netParts, type NetPart } from '../tank/camo';
+import type { Design, FaceClass, Gun, Internal, Paint, Running, Shape, V3 } from '../tank/types';
 
 export interface TankVisual {
   root: THREE.Group;
@@ -24,6 +27,11 @@ export interface TankVisual {
   internals: Map<string, THREE.Mesh>;
   /** Viewports, cupolas and sights by part id: children of the turret or the root, closed. */
   parts: Map<string, THREE.Group>;
+  /** Bunches of foliage by id, and the nets: children of the turret or the root (camoMesh.ts). */
+  foliage: Map<string, THREE.Mesh>;
+  nets: Partial<Record<NetPart, THREE.Group>>;
+  /** Smoke launchers, with their muzzle markers (see smokeMuzzles); null without any. */
+  smoke: THREE.Group | null;
 }
 
 /** Shows parts opened or closed (those that cannot open do not change): all of them, or one. */
@@ -63,12 +71,16 @@ function named<T extends THREE.Object3D>(o: T, name: string): T {
   return o;
 }
 
-/** Every face of the solid as flat triangles, coloured by face class. */
-function solidMesh(solid: Solid | null, xray: boolean): THREE.Mesh {
+/**
+ * Every face of the solid as flat triangles, coloured by face class. On a painted tank the colours
+ * only shade the paint, which `at` (the mesh's place on the tank) keeps running across the meshes.
+ */
+function solidMesh(solid: Solid | null, xray: boolean, paint: Paint, at = new THREE.Vector3()): THREE.Mesh {
+  const painted = !isPlain(paint);
   const positions: number[] = [];
   const colors: number[] = [];
   for (const f of solid?.faces ?? []) {
-    const c = new THREE.Color(ARMOR_COLOR[f.cls]);
+    const c = painted ? new THREE.Color().setScalar(shadeOf(ARMOR_COLOR[f.cls])) : new THREE.Color(ARMOR_COLOR[f.cls]);
     for (let i = 1; i + 1 < f.verts.length; i++) {
       for (const v of [f.verts[0], f.verts[i], f.verts[i + 1]]) {
         positions.push(...v);
@@ -80,13 +92,8 @@ function solidMesh(solid: Solid | null, xray: boolean): THREE.Mesh {
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geometry.computeVertexNormals();
-  const material = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    flatShading: true,
-    transparent: xray,
-    opacity: xray ? 0.25 : 1,
-    depthWrite: !xray,
-  });
+  const material = painted ? new PaintMaterial(paint, at) : new THREE.MeshStandardMaterial({ flatShading: true });
+  Object.assign(material, { vertexColors: true, transparent: xray, opacity: xray ? 0.25 : 1, depthWrite: !xray });
   return new THREE.Mesh(geometry, material);
 }
 
@@ -96,11 +103,20 @@ function frontZ(solids: Solid[], y: number, x = 0): number {
   return raySolids(solids, [x, y, 100], [x, y, -100])?.point[2] ?? boundsOf(solids)!.max[2];
 }
 
+/** Metal of the given colour, or the paint in the shade that colour has, on a painted tank. */
+function gunMetal(color: number, paint: Paint, at: THREE.Vector3): THREE.MeshStandardMaterial {
+  if (isPlain(paint)) return mat(color);
+  const m = new PaintMaterial(paint, at);
+  m.color.setScalar(shadeOf(color));
+  return m;
+}
+
 /** Barrel and mantlet; the group origin is on the front plate, the barrel runs along +z. */
-function gunGroup(gun: Gun, y: number, solids: Solid[]): THREE.Group {
+function gunGroup(gun: Gun, y: number, solids: Solid[], paint: Paint, on = new THREE.Vector3()): THREE.Group {
   const g = new THREE.Group();
   const height = Number.isFinite(y) ? y : 0;
   g.position.set(0, height, frontZ(solids, height));
+  const at = on.clone().add(g.position);
   const { barrel } = gunSpec(gun);
   const bore = size(gun.caliber) / 1000;
   const radius = bore * 0.8 + 0.01;
@@ -110,7 +126,7 @@ function gunGroup(gun: Gun, y: number, solids: Solid[]): THREE.Group {
   const tubeLength = barrel - brakeLength;
   const tube = new THREE.CylinderGeometry(radius * 0.8, radius, tubeLength, 10);
   tube.rotateX(Math.PI / 2).translate(0, 0, tubeLength / 2);
-  g.add(named(new THREE.Mesh(tube, mat(GUN)), 'barrel'));
+  g.add(named(new THREE.Mesh(tube, gunMetal(GUN, paint, at)), 'barrel'));
   const brake = new THREE.CylinderGeometry(radius * 1.35, radius * 1.35, brakeLength, 10);
   brake.rotateX(Math.PI / 2).translate(0, 0, tubeLength + brakeLength / 2);
   const brakeMesh = named(new THREE.Mesh(brake, mat(METAL)), 'muzzleBrake');
@@ -133,7 +149,7 @@ function gunGroup(gun: Gun, y: number, solids: Solid[]): THREE.Group {
   const depth = Math.max(0.08 + size(gun.mantlet) / 1000, Math.min(setBack, 0.6) + 0.02);
   const mantlet = new THREE.CylinderGeometry(radius * 1.7, radius * 2.4, depth * 2, 10);
   mantlet.rotateX(Math.PI / 2);
-  g.add(named(new THREE.Mesh(mantlet, mat(METAL)), 'mantlet'));
+  g.add(named(new THREE.Mesh(mantlet, gunMetal(isPlain(paint) ? METAL : ARMOR_COLOR.rear, paint, at)), 'mantlet'));
   return g;
 }
 
@@ -144,10 +160,10 @@ function disc(radius: number, width: number, color: number, segments = 14): THRE
   return new THREE.Mesh(g, mat(color));
 }
 
-function wheel(name: 'roadWheel' | 'sprocket' | 'idler', radius: number, width: number): THREE.Mesh {
+function wheel(name: 'roadWheel' | 'sprocket' | 'idler', radius: number, width: number, face = WHEEL): THREE.Mesh {
   // The sprocket's disc is undersized so its teeth show as a gear inside the track.
   const rim = name === 'sprocket' ? radius * 0.78 : radius;
-  const w = named(disc(rim, width, name === 'sprocket' ? METAL : WHEEL), name);
+  const w = named(disc(rim, width, name === 'sprocket' ? METAL : face), name);
   w.userData.radius = radius;
   w.add(disc(radius * 0.3, width * 1.15, METAL, 8));
   // Spokes make the spin visible.
@@ -188,7 +204,7 @@ function trackBand(circles: Circle[], width: number): THREE.Group {
 }
 
 /** Wheels and tracks beside the hull, placed by tank/running.ts. */
-function addRunningGear(root: THREE.Group, running: Running, box: { min: V3; max: V3 } | null): THREE.Mesh[] {
+function addRunningGear(root: THREE.Group, running: Running, box: { min: V3; max: V3 } | null, face: number): THREE.Mesh[] {
   const { min, max } = box ?? { min: [-1, 0, -2] as V3, max: [1, 1, 2] as V3 };
   const layout = runningLayout(running, min, max);
   const { radius: r, trackWidth: width, roadZ, pitch, axleY } = layout;
@@ -206,13 +222,13 @@ function addRunningGear(root: THREE.Group, running: Running, box: { min: V3; max
     roadZ.forEach((z, i) => {
       // Interleaved wheels alternate between an outer and an inner layer.
       const layer = interleaved ? width * 0.4 : width * 0.8;
-      const w = wheel('roadWheel', r, layer);
+      const w = wheel('roadWheel', r, layer, face);
       const offset = interleaved ? side * (i % 2 === 0 ? 1 : -1) * width * 0.21 : 0;
       w.position.set(x + offset, axleY, z);
       road.push(w);
     });
     for (const e of ends) {
-      const w = wheel(e.name, e.r, width * 0.6);
+      const w = wheel(e.name, e.r, width * 0.6, face);
       w.position.set(x, e.y, e.z);
       drive.push(w);
     }
@@ -270,10 +286,12 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
   const hull = lowerSolid(d);
   const upper = upperSolid(d);
   const solids = hullSolids(d);
-  root.add(named(solidMesh(hull, xray), 'hull'));
-  if (upper) root.add(named(solidMesh({ ...upper, faces: upper.faces.filter((f) => f.cls !== 'bottom') }, xray), 'upper'));
+  const paint = d.paint;
+  const painted = !isPlain(paint);
+  root.add(named(solidMesh(hull, xray, paint), 'hull'));
+  if (upper) root.add(named(solidMesh({ ...upper, faces: upper.faces.filter((f) => f.cls !== 'bottom') }, xray, paint), 'upper'));
   const gearStart = root.children.length;
-  const wheels = addRunningGear(root, d.running, boundsOf(solids));
+  const wheels = addRunningGear(root, d.running, boundsOf(solids), painted ? tintOf(paint, WHEEL) : WHEEL);
   if (xray) {
     // Fade the running gear too, so internals can be seen from the side.
     for (const part of root.children.slice(gearStart)) fade(part);
@@ -285,15 +303,15 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
     const solid = turretSolidOf(d);
     turret = named(new THREE.Group(), 'turret');
     turret.position.set(0, deckY(d) ?? topOf([...d.hull.shape, ...(d.hull.upper ?? [])]), Number.isFinite(d.turret.ringZ) ? d.turret.ringZ : 0);
-    turret.add(named(solidMesh(solid, xray), 'turretHull'));
-    turretGun = gunGroup(d.turret.gun, d.turret.gunY, solid ? [solid] : []);
+    turret.add(named(solidMesh(solid, xray, paint, turret.position), 'turretHull'));
+    turretGun = gunGroup(d.turret.gun, d.turret.gunY, solid ? [solid] : [], paint, turret.position);
     turret.add(turretGun);
     root.add(turret);
   }
 
   let casemateGun: THREE.Group | null = null;
   if (d.casemate) {
-    casemateGun = gunGroup(d.casemate.gun, d.casemate.y, solids);
+    casemateGun = gunGroup(d.casemate.gun, d.casemate.y, solids, paint);
     root.add(casemateGun);
   }
 
@@ -310,12 +328,41 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
   const parts = new Map<string, THREE.Group>();
   for (const p of d.parts) {
     const body = p.mount.body === 'turret' ? turret : root;
-    const group = body && partGroup(p);
+    const group = body && partGroup(p, painted ? (c) => tintOf(paint, c) : undefined);
     if (!group) continue;
     if (xray) fade(group);
     body.add(group);
     parts.set(p.id, group);
   }
 
-  return { root, turret, turretGun, casemateGun, wheels, internals, parts };
+  const foliage = new Map<string, THREE.Mesh>();
+  for (const f of d.foliage) {
+    const body = f.mount.body === 'turret' ? turret : root;
+    const bunch = body && foliageMesh(f);
+    if (!bunch) continue;
+    if (xray) fade(bunch);
+    body.add(bunch);
+    foliage.set(f.id, bunch);
+  }
+
+  const turretSolid = turret && turretSolidOf(d);
+  const nets: TankVisual['nets'] = {};
+  for (const part of netParts(d.nets)) {
+    const body = part === 'turret' ? turret : root;
+    const covered = part === 'turret' ? (turretSolid ? [turretSolid] : []) : solids;
+    if (!body || !covered.length) continue;
+    const net = netGroup(part, covered, paint);
+    if (xray) fade(net);
+    body.add(net);
+    nets[part] = net;
+  }
+
+  // Launchers go on the turret, so they turn with it; else on the hull.
+  const smoke = launcherGroup(d.smoke, turretSolid ? [turretSolid] : solids, paint, turretSolid !== null);
+  if (smoke) {
+    if (xray) fade(smoke);
+    ((turretSolid && turret) || root).add(smoke);
+  }
+
+  return { root, turret, turretGun, casemateGun, wheels, internals, parts, foliage, nets, smoke };
 }
