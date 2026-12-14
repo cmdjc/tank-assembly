@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cameraFloor, chasePosition, cursorPoint, impactPoint, pickPoint } from '../../src/ui/fight';
+import { cameraFloor, chasePosition, cursorPoint, impactPoint, pickPoint, rangeText, sightMark } from '../../src/ui/fight';
 import { shellDrop } from '../../src/tank/ballistics';
 import type { Cover } from '../../src/sim/combat';
 import { Terrain } from '../../src/tank/terrain';
@@ -127,5 +127,32 @@ describe('chase camera', () => {
     expect(cameraFloor(cover({ stones }), 5, 0)).toBeCloseTo(1);
     const obstacles = [{ center: [0, 1, 0] as V3, half: [2, 1, 0.5] as V3, yaw: 0, pitch: 0 }];
     expect(cameraFloor(cover({ obstacles }), 1, 0)).toBeGreaterThan(2);
+  });
+});
+
+describe('sightMark', () => {
+  // A sight a little above and beside its barrel, whose tip is 3 m ahead.
+  const eye: V3 = [0.3, 2.4, 0];
+  const muzzle = { pos: [0, 2, 3] as V3, dir: [0, 0, 1] as V3 };
+  const wall = { center: [0, 1, 400] as V3, half: [5, 3, 0.5] as V3, yaw: 0, pitch: 0 };
+
+  it('marks what the bore points at, ranged from the sight', () => {
+    const mark = sightMark(eye, muzzle, [], cover({ obstacles: [wall] }));
+    expect(mark.point[0]).toBeCloseTo(0);
+    expect(mark.point[1]).toBeCloseTo(2);
+    expect(mark.point[2]).toBeCloseTo(399.5, 1);
+    expect(mark.range).toBeCloseTo(Math.hypot(0.3, 0.4, 399.5), 1);
+  });
+
+  it('keeps a mark far down the bore, without a range, for open sky', () => {
+    const mark = sightMark(eye, muzzle, [], cover());
+    expect(mark.range).toBeNull();
+    expect(mark.point[1]).toBeCloseTo(2);
+    expect(mark.point[2]).toBeGreaterThan(1000);
+  });
+
+  it('reads in whole metres, or dashes when there is nothing to measure', () => {
+    expect(rangeText(399.6)).toBe('400 m');
+    expect(rangeText(null)).toBe('--- m');
   });
 });
