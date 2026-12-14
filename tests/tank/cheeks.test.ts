@@ -16,6 +16,7 @@ import {
   type Solid,
 } from '../../src/tank/geometry';
 import { stalkerDesign } from '../../src/tank/levels';
+import { resnapParts } from '../../src/tank/mounting';
 import { casematePreset, leePreset, scoutPreset } from '../../src/tank/presets';
 import type { Cheek, Design, Internal, Shape, V3 } from '../../src/tank/types';
 
@@ -164,7 +165,7 @@ describe('cheek cut', () => {
 function boxDesign(): Design {
   const d = scoutPreset();
   d.hull.shape = structuredClone(BOX);
-  return d;
+  return resnapParts(d);
 }
 
 describe('cheeks on a design', () => {
@@ -223,7 +224,7 @@ describe('cheeks on a design', () => {
     expect(internalFits(d, rack)).toBe(true);
     d.hull.cheek = { depth: 1.5, width: 0.8 };
     expect(internalFits(d, rack)).toBe(false);
-    expect(validate(d)).toEqual(['Ammo rack "corner" does not fit inside the hull.']);
+    expect(validate(resnapParts(d))).toEqual(['Ammo rack "corner" does not fit inside the hull.']);
   });
 
   it('checks internals in the turret against the turret cheeks', () => {

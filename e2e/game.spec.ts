@@ -94,7 +94,7 @@ test.describe('tank assembly', () => {
     await expect(page.getByTestId('errors')).toContainText('Design is ready.');
     await expect(page.getByTestId('fight')).toBeEnabled();
     await expect(page.getByTestId('test-drive')).toBeHidden(); // only the dev page offers a test drive
-    expect(await stat(page, 'Cost')).toBe('2786 / 5000');
+    expect(await stat(page, 'Cost')).toBe('3156 / 5000');
     expect(w.errors).toEqual([]);
   });
 
@@ -291,16 +291,16 @@ test.describe('tank assembly', () => {
 
   test('an over-budget design cannot enter a level, and the reason is shown', async ({ page }) => {
     const w = watchErrors(page);
-    // Progress 1: the builder shows level 2's budget (8000), the Lee costs 5360, level 1 allows 5000.
+    // Progress 1: the builder shows level 2's budget (8000), the Lee costs 5850, level 1 allows 5000.
     await seedStorage(page, { [PROGRESS_KEY]: '{"levelsCompleted":1}' });
     await openBuilder(page);
     await page.getByTestId('preset-lee').click();
-    expect(await stat(page, 'Cost')).toBe('5360 / 8000');
+    expect(await stat(page, 'Cost')).toBe('5850 / 8000');
     await page.getByTestId('fight').click();
     const l1 = page.getByTestId('level-1');
     await expect(l1).toBeDisabled();
     await expect(page.getByTestId('level-1-reason')).toContainText('Over budget');
-    await expect(page.getByTestId('level-1-reason')).toContainText('5360');
+    await expect(page.getByTestId('level-1-reason')).toContainText('5850');
     await expect(page.getByTestId('level-2')).toBeEnabled();
     expect(await game(page, (g) => g.startLevel(1))).toBe(false);
     expect(await game(page, (g) => g.screen())).toBe('levels');
@@ -314,7 +314,7 @@ test.describe('tank assembly', () => {
     await p2.getByTestId('preset-lee').click();
     await expect(p2.getByTestId('fight')).toBeDisabled();
     await expect(p2.getByTestId('fight')).toHaveAttribute('title', /over budget/i);
-    await expect(p2.locator('[data-testid=stats] dd.over')).toHaveText('5360 / 5000');
+    await expect(p2.locator('[data-testid=stats] dd.over')).toHaveText('5850 / 5000');
     await p2.close();
     expect(w.errors).toEqual([]);
   });
