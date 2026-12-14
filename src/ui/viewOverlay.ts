@@ -13,6 +13,8 @@ export interface OverlayModel {
   reticle: { x: number; y: number } | null;
   /** The rangefinder's reading; null for other views. */
   range: string | null;
+  /** The telescopic sight's magnification in all, e.g. "x16.0"; null for other views. */
+  magnification: string | null;
 }
 
 export interface ViewOverlay {
@@ -229,6 +231,7 @@ export function createViewOverlay(root: HTMLElement): ViewOverlay {
   let pillars: Element | null = null;
   let reticle: Element | null = null;
   let range: Element | null = null;
+  let power: Element | null = null;
 
   return {
     update(m) {
@@ -244,7 +247,7 @@ export function createViewOverlay(root: HTMLElement): ViewOverlay {
       if (next !== key) {
         key = next;
         pillarKey = '';
-        pillars = reticle = range = null;
+        pillars = reticle = range = power = null;
         svg.replaceChildren();
         svg.dataset.mask = m.mask;
         svg.dataset.status = m.status;
@@ -264,6 +267,11 @@ export function createViewOverlay(root: HTMLElement): ViewOverlay {
             el(svg, 'rect', { x: f.cx - 90, y: y - 26, width: 180, height: 36, rx: 6, fill: INK, opacity: 0.75 });
             range = el(svg, 'text', { x: f.cx, y, 'text-anchor': 'middle', 'font-size': 22, 'font-family': 'monospace', fill: '#ffd070', 'data-testid': 'range' });
           }
+          if (m.magnification !== null) {
+            const y = Math.min(f.cy + f.b * 0.82, h - 40);
+            el(svg, 'rect', { x: f.cx - 44, y: y - 22, width: 88, height: 30, rx: 6, fill: INK, opacity: 0.75 });
+            power = el(svg, 'text', { x: f.cx, y, 'text-anchor': 'middle', 'font-size': 18, 'font-family': 'monospace', fill: '#f2f2f2', 'data-testid': 'magnification' });
+          }
         }
         el(svg, 'text', { x: f.cx, y: 30, 'text-anchor': 'middle', 'font-size': 16, fill: '#f2f2f2', stroke: '#000', 'stroke-width': 3, 'paint-order': 'stroke', 'data-testid': 'view-title' }, m.title);
       }
@@ -281,6 +289,7 @@ export function createViewOverlay(root: HTMLElement): ViewOverlay {
         if (m.reticle) g.setAttribute('transform', `translate(${f.cx * (1 + m.reticle.x)} ${f.cy * (1 - m.reticle.y)})`);
       }
       if (range && range.textContent !== m.range) range.textContent = m.range;
+      if (power && power.textContent !== m.magnification) power.textContent = m.magnification;
     },
     dispose() {
       svg.remove();

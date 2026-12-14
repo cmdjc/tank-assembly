@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { V3 } from '../../src/tank/types';
-import { lookKeeping, rayThrough, Zoom, ZOOM } from '../../src/ui/zoom';
+import { lookKeeping, magnification, particleBoost, rayThrough, Zoom, ZOOM } from '../../src/ui/zoom';
 
 const close = (a: V3, b: V3): void => a.forEach((v, i) => expect(v).toBeCloseTo(b[i], 9));
 const ASPECT = 16 / 9;
@@ -101,5 +101,31 @@ describe('Zoom.max', () => {
     zoom.wheel(100);
     run(false);
     expect(zoom.level).toBeCloseTo(2 / ZOOM.WHEEL_STEP, 6);
+  });
+});
+
+describe('Zoom.held', () => {
+  it('is where the zoom key jumps to', () => {
+    const zoom = new Zoom();
+    zoom.max = 6;
+    zoom.held = 4;
+    for (let i = 0; i < 100; i++) zoom.update(1 / 60, true, 0, 0, { yaw: 0, pitch: 0 }, ASPECT);
+    expect(zoom.level).toBe(4);
+  });
+});
+
+describe('particleBoost', () => {
+  const chase = (ZOOM.FOV * Math.PI) / 180;
+  const at = (power: number): number => 2 * Math.atan(Math.tan(chase / 2) / power);
+
+  it('knows the magnification of a field of view', () => {
+    expect(magnification(at(24))).toBeCloseTo(24, 9);
+  });
+
+  it('draws hits far off bigger than life only as far as they need it to be seen', () => {
+    expect(particleBoost(50, chase)).toBe(1);
+    expect(particleBoost(400, chase)).toBe(3.5);
+    expect(particleBoost(400, at(2))).toBeCloseTo(400 / 180, 9);
+    expect(particleBoost(400, at(16))).toBe(1);
   });
 });

@@ -5,7 +5,7 @@ import { partSpec, partView, type View } from '../tank/optics';
 import { partLabel } from '../tank/partHit';
 import type { Eye } from '../tank/spotting';
 import type { Design, Part, V3 } from '../tank/types';
-import type { Look } from './zoom';
+import { lookKeeping, magnification, rayThrough, ZOOM, type Look } from './zoom';
 
 export type ViewName = 'chase' | 'driver' | 'commander' | 'gunner';
 
@@ -109,11 +109,41 @@ export function maskKind(p: Part, open: boolean): MaskKind {
   return p.type;
 }
 
+/** The telescopic sight zooms far past its own magnification. Both are in all, over the chase view. */
+export const SCOPE = {
+  MAX: 24,
+  /** Where the zoom key jumps to: short of the most, to keep some of the surroundings in sight. */
+  HELD: 16,
+} as const;
+
+const isTelescope = (p: Part): boolean => p.kind === 'sight' && p.type === 'telescopic';
+
+/** Tangent of half the vertical field of view at a part, not leaning in. */
+function halfTan(p: Part, view: View): number {
+  // A sight magnifies so that its arc fills its picture.
+  return p.kind === 'sight' ? Math.tan(view.azimuth / 2) / CREW.SIGHT_FILL : Math.tan((CREW.FOV * Math.PI) / 360);
+}
+
+/** How far the zoom controls go at a part, as a multiple of its unzoomed view, and where the zoom key jumps. */
+export function zoomLimits(p: Part, view: View): { max: number; held: number } {
+  if (!isTelescope(p)) return { max: CREW.ZOOM, held: ZOOM.HELD };
+  const own = magnification(2 * Math.atan(halfTan(p, view)));
+  return { max: Math.max(1, SCOPE.MAX / own), held: Math.max(1, SCOPE.HELD / own) };
+}
+
 /** Vertical field of view (radians) of the camera at a part, leaning in by `zoom`. */
 export function crewFov(p: Part, view: View, zoom: number): number {
-  // A sight magnifies so that its arc fills its picture.
-  const half = p.kind === 'sight' ? Math.tan(view.azimuth / 2) / CREW.SIGHT_FILL : Math.tan((CREW.FOV * Math.PI) / 360);
-  return 2 * Math.atan(half / Math.min(Math.max(zoom, 1), CREW.ZOOM));
+  return 2 * Math.atan(halfTan(p, view) / Math.min(Math.max(zoom, 1), zoomLimits(p, view).max));
+}
+
+/**
+ * A sight's look after its field of view changes from `from` to `to`, keeping what is under the cursor at
+ * (x, y) there, so that zooming does not move the aim. A cursor outside the lens counts as at its edge.
+ */
+export function zoomAbout(look: Look, from: number, to: number, aspect: number, x: number, y: number): Look {
+  const r = Math.hypot(x * aspect, y);
+  const k = r > 0 ? Math.min(1, (CREW.SIGHT_FILL * CREW.GUN_LEASH) / r) : 1;
+  return lookKeeping(rayThrough(look, from, aspect, x * k, y * k), to, aspect, x * k, y * k);
 }
 
 /** What the mask leaves open, centred, as half extents in screen coordinates (1: to the screen edge). */
@@ -127,7 +157,8 @@ export interface ViewWindow {
 export function viewWindow(p: Part, open: boolean, view: View, fov: number, aspect: number): ViewWindow {
   const mask = maskKind(p, open);
   if (mask === 'head-out' || mask === 'iron') return { shape: 'full', halfW: 1, halfH: 1 };
-  const t = Math.tan(fov / 2);
+  // A telescope's picture stays the size it is while the view in it is magnified; elsewhere the crew leans in.
+  const t = isTelescope(p) ? halfTan(p, view) : Math.tan(fov / 2);
   const span = (angle: number): number => (angle < Math.PI - 1e-6 ? Math.tan(angle / 2) / t : Infinity);
   if (p.kind === 'sight') {
     if (mask !== 'sight-periscope') return { shape: 'circle', halfW: span(view.azimuth) / aspect, halfH: span(view.azimuth) };
