@@ -9,7 +9,7 @@ export interface OverlayModel {
   message: string;
   /** Screen x (-1..1) of the cupola's pillars. */
   pillars: number[];
-  /** Where the gun points, in screen coordinates (-1..1, y up); null without a sight or off the picture. */
+  /** Where the shell would land, in screen coordinates (-1..1, y up); null without a sight or off the picture. */
   reticle: { x: number; y: number } | null;
   /** The rangefinder's reading; null for other views. */
   range: string | null;
@@ -139,7 +139,7 @@ const line = (g: Element, x1: number, y1: number, x2: number, y2: number, width:
   el(g, 'line', { x1, y1, x2, y2, stroke: INK, 'stroke-width': width });
 };
 
-/** The sight's markings round the point the gun is laid on. */
+/** The sight's markings round the point where the shell would land. */
 function drawReticle(g: Element, mask: MaskKind, f: Frame, x: number, y: number): void {
   const r = Math.max(f.b, 200);
   if (mask === 'telescopic') {

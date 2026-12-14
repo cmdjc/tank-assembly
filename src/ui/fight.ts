@@ -138,11 +138,8 @@ export function pickPoint(origin: V3, dir: V3, targets: SimTank[], cover: Cover,
   return along(dist);
 }
 
-/**
- * Where a shell leaving `pos` along unit `dir` at `speed` first strikes something, drop and all; the end
- * of its path if it strikes nothing.
- */
-export function impactPoint(pos: V3, dir: V3, speed: number, targets: SimTank[], cover: Cover): V3 {
+/** Follows a shell's path, drop and all: where it first strikes something, or the end of the path if it does not. */
+function followShell(pos: V3, dir: V3, speed: number, targets: SimTank[], cover: Cover): { point: V3; struck: boolean } {
   const vel: V3 = [dir[0] * speed, dir[1] * speed, dir[2] * speed];
   let from = pos;
   for (let d = PATH_STEP; d <= FAR; d += PATH_STEP) {
@@ -150,10 +147,18 @@ export function impactPoint(pos: V3, dir: V3, speed: number, targets: SimTank[],
     const seg: V3 = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
     const len = Math.hypot(...seg);
     const hit = pickPoint(from, [seg[0] / len, seg[1] / len, seg[2] / len], targets, cover, len);
-    if (Math.hypot(hit[0] - from[0], hit[1] - from[1], hit[2] - from[2]) < len - 1e-6) return hit;
+    if (Math.hypot(hit[0] - from[0], hit[1] - from[1], hit[2] - from[2]) < len - 1e-6) return { point: hit, struck: true };
     from = to;
   }
-  return from;
+  return { point: from, struck: false };
+}
+
+/**
+ * Where a shell leaving `pos` along unit `dir` at `speed` first strikes something, drop and all; the end
+ * of its path if it strikes nothing.
+ */
+export function impactPoint(pos: V3, dir: V3, speed: number, targets: SimTank[], cover: Cover): V3 {
+  return followShell(pos, dir, speed, targets, cover).point;
 }
 
 /**
@@ -166,13 +171,12 @@ export function cursorPoint(eye: V3, dir: V3, tank: V3, targets: SimTank[], cove
 }
 
 /**
- * What a gun sight at `eye` is laid on: the point its barrel points at (far down the bore for open sky),
- * and how far that is from the sight; null for open sky.
+ * What a gun sight at `eye` marks: where a shell fired from `muzzle` as it is now laid would land, and how
+ * far that is from the sight; a point far along its path and no range for open sky.
  */
-export function sightMark(eye: V3, muzzle: { pos: V3; dir: V3 }, targets: SimTank[], cover: Cover): { point: V3; range: number | null } {
-  const point = pickPoint(muzzle.pos, muzzle.dir, targets, cover);
-  const along = Math.hypot(point[0] - muzzle.pos[0], point[1] - muzzle.pos[1], point[2] - muzzle.pos[2]);
-  return { point, range: along < FAR - 1e-6 ? Math.hypot(point[0] - eye[0], point[1] - eye[1], point[2] - eye[2]) : null };
+export function sightMark(eye: V3, muzzle: { pos: V3; dir: V3 }, speed: number, targets: SimTank[], cover: Cover): { point: V3; range: number | null } {
+  const { point, struck } = followShell(muzzle.pos, muzzle.dir, speed, targets, cover);
+  return { point, range: struck ? Math.hypot(point[0] - eye[0], point[1] - eye[1], point[2] - eye[2]) : null };
 }
 
 export const rangeText = (metres: number | null): string => `${metres === null ? '---' : Math.round(metres)} m`;
@@ -620,7 +624,7 @@ export function startFight(
       const sight = station();
       for (const mk of markers) {
         const m = me.muzzle(mk.slot);
-        // Through a gun sight only a rangefinder predicts where the shell will land.
+        // Through a gun sight the reticle marks the impact; only a rangefinder adds the ring to it.
         const predicted =
           choice.name !== 'gunner' ||
           (sight?.status === 'ok' && sight.part?.kind === 'sight' && sight.part.type === 'rangefinder' && sight.part.gun === mk.slot);
@@ -837,9 +841,10 @@ export function startFight(
       camera.lookAt(eye.pos[0] + forward[0], eye.pos[1] + forward[1], eye.pos[2] + forward[2]);
       camera.updateMatrixWorld();
       const muzzle = part.kind === 'sight' ? me.muzzle(part.gun) : null;
-      if (muzzle) {
-        // The sight is zeroed on whatever the bore points at; the shell falls a little below that.
-        const mark = sightMark(eye.pos, muzzle, shownEnemies(), w);
+      const gun = part.kind === 'sight' ? (part.gun === 'turret' ? me.design.turret?.gun : me.design.casemate?.gun) : undefined;
+      if (muzzle && gun) {
+        // The reticle is where a shot would go now, so it trails the cursor while the gun is still turning.
+        const mark = sightMark(eye.pos, muzzle, gunSpec(gun).shellSpeed, shownEnemies(), w);
         const p = tmp.set(...mark.point).project(camera);
         if (p.z < 1) model.reticle = { x: p.x, y: p.y };
         if (part.kind === 'sight' && part.type === 'rangefinder') model.range = `RANGE ${rangeText(mark.range)}`;
