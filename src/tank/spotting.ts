@@ -94,11 +94,14 @@ export function eyesOf(l: Looker): Eye[] {
   return eyes;
 }
 
-/** Whether the point is inside the eye's arc and range (cover is not considered). */
-export function inView(eye: Eye, point: V3): boolean {
+/**
+ * Whether the point is inside the eye's arc and range (cover is not considered). `factor` is the share
+ * of the range left by the target's concealment (concealment.ts).
+ */
+export function inView(eye: Eye, point: V3, factor = 1): boolean {
   const { azimuth, elevation, range } = eye.view;
   const d = sub(point, eye.pos);
-  if (length(d) > range) return false;
+  if (length(d) > range * factor) return false;
   // Split both directions into their height and their part level with the carrier.
   const up = dot(d, eye.up);
   const level = sub(d, scale(eye.up, up));
@@ -114,8 +117,8 @@ export function inView(eye: Eye, point: V3): boolean {
 export type Blocked = (from: V3, to: V3) => boolean;
 
 /** True if any eye has any of the points in view with a clear line to it. */
-export function canSee(eyes: readonly Eye[], points: readonly V3[], blocked: Blocked): boolean {
-  return eyes.some((e) => points.some((p) => inView(e, p) && !blocked(e.pos, p)));
+export function canSee(eyes: readonly Eye[], points: readonly V3[], blocked: Blocked, factor = 1): boolean {
+  return eyes.some((e) => points.some((p) => inView(e, p, factor) && !blocked(e.pos, p)));
 }
 
 /** True if a muzzle flash at the points would be noticed: any direction, see SPOTTING.FLASH_RANGE. */
