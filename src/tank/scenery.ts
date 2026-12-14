@@ -15,11 +15,14 @@ export interface Prop {
 export type Stone = Prop;
 /** Blocks nothing; r is the trunk radius. */
 export type Tree = Prop;
+/** Hides tanks (concealment.ts); blocks nothing, shells and the AI's line of fire included. */
+export type Bush = Prop;
 
 export interface Scenery {
   terrain: Terrain;
   stones: Stone[];
   trees: Tree[];
+  bushes: Bush[];
 }
 
 /**
@@ -62,6 +65,16 @@ const LONE_TREES = 80;
 /** Spawns are clear for this far; trees keep this far off the lanes, so that they do not hide the enemy. */
 const SPAWN_CLEAR = 10;
 const TREE_LANE = 12;
+/** Bush clumps scattered where the two sides fight, over the rest of the map, and round every spawn. */
+const PLAY_CLUMPS = 40;
+const FAR_CLUMPS = 30;
+const SPAWN_CLUMPS = 4;
+/**
+ * Bushes keep this far off spawns, and off the lines between the start and the enemies, so that nothing
+ * is screened at the start of a level and there is cover to move into.
+ */
+const BUSH_SPAWN_CLEAR = 8;
+const BUSH_LANE = 6;
 /** Side of a cell of the placement lookup; no smaller than two props and their gap. */
 const CELL = 8;
 
@@ -169,5 +182,45 @@ export function levelScenery(level: LevelDef): Scenery {
   }
   for (let i = 0; i < LONE_TREES; i++) tree(between(-SPREAD, SPREAD), between(-SPREAD, SPREAD));
 
-  return { terrain: new Terrain(level.terrain === 'hills' ? hillHeight : undefined), stones, trees };
+  const bushes = growBushes(level, start, enemies, free);
+  return { terrain: new Terrain(level.terrain === 'hills' ? hillHeight : undefined), stones, trees, bushes };
+}
+
+/**
+ * Clumps of bushes. They have a random stream of their own, so that they leave the stones and trees
+ * where they are; within a clump they grow into one another.
+ */
+function growBushes(level: LevelDef, start: P, enemies: P[], free: (p: Prop, gap: number) => boolean): Bush[] {
+  const rng = mulberry32(level.seed ^ 0x5eed);
+  const between = (lo: number, hi: number): number => lo + (hi - lo) * rng();
+  const bushes: Bush[] = [];
+  const fits = (b: Bush): boolean =>
+    Math.max(Math.abs(b.x), Math.abs(b.z)) <= SPREAD &&
+    [start, ...enemies].every(([x, z]) => Math.hypot(b.x - x, b.z - z) >= BUSH_SPAWN_CLEAR + b.r) &&
+    enemies.every((e) => segmentDist(b.x, b.z, start, e) >= BUSH_LANE + b.r) &&
+    bushes.every((q) => Math.hypot(b.x - q.x, b.z - q.z) > 0.6 * (b.r + q.r)) &&
+    free(b, 0.3);
+  /** Returns how many bushes it managed to plant. */
+  const clump = (x: number, z: number): number => {
+    let planted = 0;
+    for (let n = Math.floor(between(3, 7)), tries = 0; planted < n && tries < 20; tries++) {
+      const a = between(0, Math.PI * 2);
+      const d = Math.sqrt(rng()) * 4;
+      const b: Bush = { x: x + Math.cos(a) * d, z: z + Math.sin(a) * d, r: between(0.8, 1.7), h: between(1.1, 2.2) };
+      if (!fits(b)) continue;
+      bushes.push(b);
+      planted++;
+    }
+    return planted;
+  };
+  for (const [sx, sz] of [start, ...enemies]) {
+    for (let n = 0, tries = 0; n < SPAWN_CLUMPS && tries < 40; tries++) {
+      const a = between(0, Math.PI * 2);
+      const d = between(16, 38);
+      if (clump(sx + Math.cos(a) * d, sz + Math.sin(a) * d) >= 3) n++;
+    }
+  }
+  for (let i = 0; i < PLAY_CLUMPS; i++) clump(between(-PLAY.x, PLAY.x), between(PLAY.zMin, PLAY.zMax));
+  for (let i = 0; i < FAR_CLUMPS; i++) clump(between(-SPREAD, SPREAD), between(-SPREAD, SPREAD));
+  return bushes;
 }
