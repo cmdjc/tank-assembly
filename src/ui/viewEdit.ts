@@ -3,13 +3,14 @@
 import * as THREE from 'three';
 import type { TankVisual } from '../render/tankMesh';
 import { internalBox } from '../tank/design';
+import { foliageSphere } from '../tank/camo';
 import { boundsOf, buildSolid, clipToCheeks, hullSolids, type Solid } from '../tank/geometry';
 import { allowedBodies, mountPoint } from '../tank/mounting';
 import { partSpec } from '../tank/optics';
 import { ammoSpec, engineSpec, fuelSpec, gunSpec } from '../tank/parts';
 import { runningLayout, trackLength } from '../tank/running';
-import { LIMITS, type Design, type Gun, type Mount, type Part, type V3 } from '../tank/types';
-import { cheekOf, shapeOf, type BuilderModel, type ShapeTarget } from './builderModel';
+import { LIMITS, type Design, type Gun, type Mount, type Mountable, type V3 } from '../tank/types';
+import { cheekOf, mountable, shapeOf, type BuilderModel, type ShapeTarget } from './builderModel';
 import { cheekHandle, cheekInfo, dragCheek, edgeSegment, edgesOf, plateInfo, type Edge } from './edgeDrag';
 import { armorHit, plateName } from './partDrag';
 
@@ -36,7 +37,7 @@ interface DragState {
   p0: V3;
   /** Cheek sizes when a cheek drag began. */
   cheek0: { depth: number; width: number };
-  /** Where a dragged viewport, cupola or sight was mounted. */
+  /** Where a dragged viewport, cupola, sight or bunch was mounted. */
   mount0: Mount | null;
   /** The pointer when the drag began, and from it to the part's mount point on screen. */
   from: [number, number];
@@ -89,7 +90,7 @@ export function createViewEdit(opts: {
   /** Id of the internal selected in the panel. */
   selected(): string | null;
   onSelect(id: string): void;
-  /** Id of the viewport, cupola or sight selected in the panel. */
+  /** Id of the viewport, cupola, sight or bunch of foliage selected in the panel. */
   selectedPart(): string | null;
   onSelectPart(id: string): void;
 }): ViewEdit {
@@ -224,7 +225,7 @@ export function createViewEdit(opts: {
     }
     // Parts are see-through and not for dragging in x-ray.
     if (!opts.xray()) {
-      for (const [id, group] of v.parts) {
+      for (const [id, group] of [...v.parts, ...v.foliage]) {
         targets.push(group);
         owners.set(group, { kind: 'part', id });
       }
@@ -265,16 +266,15 @@ export function createViewEdit(opts: {
     return candidates.find((c) => visible(c.at))?.hover ?? null;
   }
 
-  const partOf = (d: Design, id: string): Part | undefined => d.parts.find((p) => p.id === id);
   /** The mount point of a part on screen, relative to the canvas. */
-  const mountOnScreen = (part: Part): [number, number] =>
+  const mountOnScreen = (part: Mountable): [number, number] =>
     toScreen(world(new THREE.Vector3(...mountPoint(model.design, part.mount))));
 
   /** Small parts are thin targets: being near the point they are bolted to is enough. */
   function pickNearPart(e: PointerEvent): Hover | null {
     if (opts.xray()) return null;
     const r = canvas.getBoundingClientRect();
-    const near = model.design.parts
+    const near = [...model.design.parts, ...model.design.foliage]
       .map((part) => {
         const [x, y] = mountOnScreen(part);
         return { part, dist: Math.hypot(x - (e.clientX - r.left), y - (e.clientY - r.top)) };
@@ -408,7 +408,8 @@ export function createViewEdit(opts: {
 
   /** A glowing copy of a part's model, seen through whatever is in front. */
   function highlightPart(id: string, color: number, opacity: number): void {
-    const group = opts.visual()?.parts.get(id);
+    const v = opts.visual();
+    const group = v?.parts.get(id) ?? v?.foliage.get(id);
     if (!group) return;
     group.updateWorldMatrix(true, true);
     group.traverseVisible((o) => {
@@ -445,12 +446,13 @@ export function createViewEdit(opts: {
     const d = model.design;
     if (!h) return '';
     if (h.kind === 'part') {
-      const part = partOf(d, h.id);
+      const part = mountable(d, h.id);
       if (!part) return '';
-      const spec = partSpec(part);
       const [x, y, z] = mountPoint(d, part.mount);
       const at = `x ${x.toFixed(2)} y ${y.toFixed(2)} z ${z.toFixed(2)} m`;
-      return `${spec.name} · on the ${plateName(part.mount)} · ${at} · ${spec.armor} mm${drag ? '' : ' · drag over the armor'}`;
+      const name = part.kind === 'foliage' ? 'Foliage' : partSpec(part).name;
+      const figure = part.kind === 'foliage' ? `${(2 * foliageSphere(part).radius).toFixed(2)} m across` : `${partSpec(part).armor} mm`;
+      return `${name} · on the ${plateName(part.mount)} · ${at} · ${figure}${drag ? '' : ' · drag over the armor'}`;
     }
     if (h.kind === 'cheek') {
       const shape = shapeOf(d, h.body);
@@ -536,7 +538,7 @@ export function createViewEdit(opts: {
     const ray = designRay(e);
     const base = { hover: h, hit0: new THREE.Vector3(), s0: 0, d0: [0, 0] as [number, number], widths0: [] as number[], barrel0: 0, p0: [0, 0, 0] as V3, cheek0: { depth: 0, width: 0 }, mount0: null as Mount | null, from: [e.clientX, e.clientY] as [number, number] };
     if (h.kind === 'part') {
-      const part = partOf(d, h.id);
+      const part = mountable(d, h.id);
       if (!part) return null;
       const r = canvas.getBoundingClientRect();
       const [x, y] = mountOnScreen(part);
@@ -611,7 +613,7 @@ export function createViewEdit(opts: {
     const d = model.design;
     const ray = designRay(e);
     if (h.kind === 'part') {
-      const part = partOf(d, h.id);
+      const part = mountable(d, h.id);
       if (!part || !drag.mount0) return;
       if (Math.hypot(e.clientX - drag.from[0], e.clientY - drag.from[1]) <= HOME_PX) {
         model.setPartMount(part.id, drag.mount0);
@@ -732,7 +734,7 @@ export function createViewEdit(opts: {
         const still = shape && edgesCached(shape).some((x) => x.kind === (hover as { edge: Edge }).edge.kind && x.points.join() === (hover as { edge: Edge }).edge.points.join());
         if (!still) hover = null;
       }
-      if (!drag && hover?.kind === 'part' && !partOf(model.design, hover.id)) hover = null;
+      if (!drag && hover?.kind === 'part' && !mountable(model.design, hover.id)) hover = null;
       drawOverlay();
       showText();
     },
