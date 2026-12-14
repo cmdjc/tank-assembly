@@ -1,4 +1,5 @@
 // The builder's state and edit rules; no DOM.
+import { MAX_FOLIAGE } from '../tank/camo';
 import { cloneDesign, computeStats, internalFits, ringFits, validate, type Stats } from '../tank/design';
 import { defaultParts, hasGun, resnapParts, snapToSurface, type PartChoices } from '../tank/mounting';
 import { boundsOf, buildSolid, hullSolids, raySolids, turretSolidOf } from '../tank/geometry';
@@ -8,9 +9,11 @@ import {
   type Cheek,
   type CupolaType,
   type Design,
+  type Foliage,
   type GunSlot,
   type Internal,
   type Mount,
+  type NetCover,
   type Part,
   type Shape,
   type ShapePoint,
@@ -38,9 +41,9 @@ function newPart(d: Design, slot: PartSlot, type?: Part['type']): Part | undefin
   return partIn({ ...d, parts: defaultParts(d, choices) }, slot);
 }
 
-/** The part with an id no other part or internal has. */
-function withFreeId(d: Design, part: Part): Part {
-  const used = new Set([...d.parts, ...d.internals].map((x) => x.id));
+/** The part or bunch with an id nothing else in the design has. */
+function withFreeId<T extends Part | Foliage>(d: Design, part: T): T {
+  const used = new Set([...d.parts, ...d.foliage, ...d.internals].map((x) => x.id));
   let id = part.id;
   for (let n = 2; used.has(id); n++) id = `${part.id}-${n}`;
   return { ...structuredClone(part), id };
@@ -79,6 +82,10 @@ export class BuilderModel {
   private stash: Partial<Record<PartSlot, Part | null>> = {};
   /** Where the cupola was on a removed turret, and where on the hull it went. */
   private cupolaMoved: { from: Mount; to: Mount } | null = null;
+  /** The foliage that came off with the last turret. */
+  private turretFoliage: Foliage[] = [];
+  /** The nets before the turret was removed, and what was left of them. */
+  private netsMoved: { from: NetCover; to: NetCover } | null = null;
 
   constructor(initial: Design) {
     this.current = cloneDesign(initial);
@@ -260,7 +267,7 @@ export class BuilderModel {
     return true;
   }
 
-  /** Adds a default turret on a level part of the deck, or removes it with the racks inside it. */
+  /** Adds a default turret on a level part of the deck, or removes it with what is in and on it. */
   setTurret(on: boolean): void {
     const d = this.current;
     if (on === (d.turret !== null)) return;
@@ -270,6 +277,11 @@ export class BuilderModel {
       this.stash.turret = partIn(d, 'turret') ?? null;
       draft.turret = null;
       draft.internals = draft.internals.filter((i) => i.mount !== 'turret');
+      this.turretFoliage = draft.foliage.filter((f) => f.mount.body === 'turret');
+      draft.foliage = draft.foliage.filter((f) => f.mount.body !== 'turret');
+      const nets: NetCover = d.nets === 'both' ? 'hull' : d.nets === 'turret' ? 'none' : d.nets;
+      this.netsMoved = nets === d.nets ? null : { from: d.nets, to: nets };
+      draft.nets = nets;
       this.commit(draft);
       const moved = partIn(this.current, 'cupola');
       this.cupolaMoved = cupola?.mount.body === 'turret' && moved ? { from: cupola.mount, to: moved.mount } : null;
@@ -298,6 +310,8 @@ export class BuilderModel {
     if (cupola && this.cupolaMoved && JSON.stringify(cupola.mount) === JSON.stringify(this.cupolaMoved.to)) {
       cupola.mount = structuredClone(this.cupolaMoved.from);
     }
+    for (const f of this.turretFoliage.slice(0, MAX_FOLIAGE - draft.foliage.length)) draft.foliage.push(withFreeId(draft, f));
+    if (this.netsMoved && draft.nets === this.netsMoved.to) draft.nets = this.netsMoved.from;
     this.commit(draft);
   }
 
@@ -426,6 +440,8 @@ export class BuilderModel {
     this.endDrag();
     this.stash = {};
     this.cupolaMoved = null;
+    this.turretFoliage = [];
+    this.netsMoved = null;
     this.commit(cloneDesign(d));
   }
 
