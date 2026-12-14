@@ -28,7 +28,7 @@ describe('describePart', () => {
   it('gives both states of a part that opens, and says when one cannot', () => {
     const slit = describePart(cupola('slit')).join(' ');
     expect(slit).toContain('Closed: 360° around');
-    expect(slit).toContain('380 m');
+    expect(slit).toContain('450 m');
     expect(slit).toContain('Open (H): 360° around');
     expect(slit).toContain('650 m');
     expect(describePart(cupola('hatch')).join(' ')).toContain('Closed: sees nothing');

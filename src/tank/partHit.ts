@@ -1,11 +1,14 @@
 // Fitted viewports, cupolas and sights as things a shell can strike. Pure.
 //
 // A slit or visor is an opening flush in its plate: within its outline the plate is only as thick as the
-// part. Every other part stands on the plate and is solid from the plate up. A cupola sits over a hole in
-// the roof; the rest are fittings on whole armor. All points here are in the frame of the part's mount
-// (turret parts: turret coordinates).
+// part. A cupola or vision block stands on the plate and is solid from the plate up; periscopes and sights
+// are solid where their level models are (partShape.ts). A cupola sits over a hole in the roof; the rest
+// are fittings on whole armor. All points here are in the frame of the part's mount (turret parts: turret
+// coordinates).
 import { MOUNT_TOLERANCE } from './mounting';
-import { partSpec } from './optics';
+import { partSpec, type PartSize } from './optics';
+import { size as scaleOf } from './parts';
+import { LEVEL_SHAPES, levelType, standOff } from './partShape';
 import type { Design, Mount, Part, V3 } from './types';
 
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -54,15 +57,53 @@ export function openingAt(parts: Part[], point: V3, normal: V3): Part | undefine
   );
 }
 
-/**
- * Where segment a->b first enters a standing part: the parameter in [0,1] and the outward normal of the
- * surface met. Null if it misses or starts inside.
- */
-export function rayPart(p: Part, a: V3, b: V3): { t: number; normal: V3 } | null {
-  const { u, v, n } = partFrame(p.mount);
-  const from = toPart(p.mount, a);
-  const d = sub(toPart(p.mount, b), from);
-  const size = partSpec(p).size;
+/** One convex piece of a part: `size.height` runs from `origin` along `n`, the rest lies in u and v. */
+interface Piece {
+  origin: V3;
+  u: V3;
+  v: V3;
+  n: V3;
+  size: PartSize;
+}
+
+/** The solids a part is made of, as far as shells are concerned. */
+function pieces(p: Part): Piece[] {
+  const type = levelType(p);
+  if (!type) return [{ origin: p.mount.pos, ...partFrame(p.mount), size: partSpec(p).size }];
+  const { pos, normal } = p.mount;
+  const k = scaleOf(p.scale) || 1;
+  const up = unit(normal);
+  const shape = LEVEL_SHAPES[type];
+  const centre = standOff(up, shape.clear);
+  const place = (at: V3): V3 => [
+    pos[0] + (centre[0] + at[0]) * k,
+    pos[1] + (centre[1] + at[1]) * k,
+    pos[2] + (centre[2] + at[2]) * k,
+  ];
+  const out: Piece[] = shape.boxes.map(({ at, size: [w, h, d] }) => ({
+    origin: place([at[0], at[1] - h / 2, at[2]]),
+    u: [1, 0, 0],
+    v: [0, 0, 1],
+    n: [0, 1, 0],
+    size: { shape: 'box', width: w * k, height: h * k, depth: d * k },
+  }));
+  // The neck stands on the plate and reaches as far out as the body it carries.
+  const reach = dot(up, [centre[0] + shape.neck.at[0], centre[1] + shape.neck.at[1], centre[2] + shape.neck.at[2]]);
+  if (reach > 0) {
+    const { u, v, n } = partFrame(p.mount);
+    out.push({ origin: pos, u, v, n, size: { shape: 'cylinder', radius: shape.neck.radius * k, height: reach * k } });
+  }
+  return out;
+}
+
+/** Where segment a->b first enters one piece; null if it misses or starts inside. */
+function rayPiece({ origin, u, v, n, size }: Piece, a: V3, b: V3): { t: number; normal: V3 } | null {
+  const local = (p: V3): V3 => {
+    const d = sub(p, origin);
+    return [dot(d, u), dot(d, v), dot(d, n)];
+  };
+  const from = local(a);
+  const d = sub(local(b), from);
   let enter = -Infinity;
   let exit = 1;
   let normal: V3 = n;
@@ -100,6 +141,19 @@ export function rayPart(p: Part, a: V3, b: V3): { t: number; normal: V3 } | null
     }
   }
   return enter >= 0 && enter <= exit ? { t: enter, normal } : null;
+}
+
+/**
+ * Where segment a->b first enters a standing part: the parameter in [0,1] and the outward normal of the
+ * surface met. Null if it misses or starts inside.
+ */
+export function rayPart(p: Part, a: V3, b: V3): { t: number; normal: V3 } | null {
+  let best: { t: number; normal: V3 } | null = null;
+  for (const piece of pieces(p)) {
+    const hit = rayPiece(piece, a, b);
+    if (hit && (!best || hit.t < best.t)) best = hit;
+  }
+  return best;
 }
 
 /**
