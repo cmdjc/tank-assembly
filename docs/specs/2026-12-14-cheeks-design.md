@@ -1,7 +1,7 @@
 # Turret and hull cheeks
 
-Status: decisions recorded; not yet planned. Build right after the larger maps, before optics, so
-optics can be placed on the final shapes.
+Status: built. Decisions below.
+
 
 ## Decisions (from the user)
 - Cheeks are angled front corners: flat plates cut across the front corners of the turret and hull,
