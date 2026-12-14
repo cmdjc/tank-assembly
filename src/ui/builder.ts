@@ -7,9 +7,12 @@ import { ammoSpec, engineSpec, fuelSpec, gunSpec } from '../tank/parts';
 import { casematePreset, leePreset, scoutPreset } from '../tank/presets';
 import { runningLayout } from '../tank/running';
 import { listDesigns, loadDesign, saveDesign, SLOT_COUNT } from '../tank/storage';
-import { LIMITS, type Armor, type Design, type Internal, type Part, type Running } from '../tank/types';
+import { MAX_FOLIAGE, MAX_PAINT_COLORS, netParts, SMOKE_SPECS } from '../tank/camo';
+import { LIMITS, type Armor, type Design, type Internal, type NetCover, type PaintPattern, type Part, type Running, type SmokeType } from '../tank/types';
+import { describeFoliage, describeNets, describeSmoke, PAINT_PRESETS, PATTERN_NAMES } from './camoText';
 import { BuilderModel, cheekOf, clampTo, partIn, shapeOf, type PartSlot, type ShapeTarget } from './builderModel';
 import { createInternalsView, KIND_NAME, type InternalsLink } from './internalsView';
+import { plateName } from './partDrag';
 import { describePart } from './partText';
 import { createShapeEditor, type EditorLink } from './shapeEditor';
 import { createViewEdit } from './viewEdit';
@@ -85,6 +88,11 @@ const CSS = `
 .tk-list button.bad.on { background:#5a2f2a; border-color:#ff6b5a; }
 .tk-choices { display:flex; flex-wrap:wrap; gap:4px; margin-bottom:6px; }
 .tk-choices button { flex:1 0 30%; padding:4px 6px !important; font-size:12px; }
+.tk-colours { display:flex; gap:10px; align-items:center; margin:4px 0 8px; }
+.tk-colours label { display:flex; flex-direction:column; gap:2px; font-size:11px; color:#9fb0c0; }
+.tk-colours input { width:52px; height:28px; padding:1px; background:#38404a; border:1px solid #4a525c; border-radius:4px; cursor:pointer; }
+.tk-colours label[hidden] { display:none; }
+.tk-swatch { display:inline-block; width:8px; height:10px; margin-left:1px; }
 .tk-slot { flex:none !important; width:34px; padding:5px 0 !important; text-align:center; }
 .tk-slot.full { border-color:#8fd16a; }
 .tk-check { display:flex; gap:8px; align-items:center; margin:2px 0 6px; }
@@ -189,7 +197,7 @@ export function mountBuilder(
   renderer.setPixelRatio(window.devicePixelRatio);
   const canvas = renderer.domElement;
   view.appendChild(canvas);
-  make('div', view, 'tk-tip', 'Drag empty space to orbit · wheel to zoom · drag a highlighted edge, cheek diamond, barrel, end wheel, viewport, cupola, sight or (in x-ray) internal part · Ctrl+Z / Ctrl+Y undo, redo');
+  make('div', view, 'tk-tip', 'Drag empty space to orbit · wheel to zoom · drag a highlighted edge, cheek diamond, barrel, end wheel, viewport, cupola, sight, foliage or (in x-ray) internal part · Ctrl+Z / Ctrl+Y undo, redo');
   const readout = make('div', view, 'tk-readout');
   readout.dataset.testid = 'readout';
   const toast = make('div', view, 'tk-toast');
@@ -239,6 +247,8 @@ export function mountBuilder(
   const xrayNow = (): boolean => active.internals === true && xrayOn;
   /** The Optics tab: the part last picked, and whether to show everything open. */
   let selectedPart: string | null = null;
+  /** The Camouflage tab: the bunch last picked. */
+  let selectedBunch: string | null = null;
   let previewOpen = false;
   const showOpen = (): void => {
     if (visual) setPartsOpen(visual, previewOpen && active.id === 'optics');
@@ -288,9 +298,10 @@ export function mountBuilder(
       ilink.selected = id;
       refresh();
     },
-    selectedPart: () => (active.id === 'optics' ? selectedPart : null),
+    selectedPart: () => (active.id === 'optics' ? selectedPart : active.id === 'camo' ? selectedBunch : null),
     onSelectPart: (id) => {
-      selectedPart = id;
+      if (model.design.foliage.some((f) => f.id === id)) selectedBunch = id;
+      else selectedPart = id;
       refresh();
     },
   });
@@ -776,6 +787,171 @@ export function mountBuilder(
     );
   }
 
+  /** Camouflage tab: paint, foliage, nets and smoke launchers. */
+  function buildCamoTab(body: HTMLElement): () => void {
+    const hex = (c: number): string => `#${c.toString(16).padStart(6, '0')}`;
+    /** A heading, a row of choice buttons and the function that lights the current one. */
+    function choices<T extends string>(testid: string, options: [T, string][], current: () => T, choose: (v: T) => void): () => void {
+      const row = make('div', body, 'tk-choices');
+      const buttons = options.map(([value, label]) => ({
+        value,
+        b: button(row, `${testid}-${value}`, label, () => {
+          choose(value);
+          refresh();
+        }),
+      }));
+      return () => buttons.forEach(({ value, b }) => b.classList.toggle('on', current() === value));
+    }
+
+    make('p', body, 'tk-note', 'What makes the tank harder to spot, for your crew and the enemy\'s alike. Paint that matches the ground, standing still and a low shape help most.');
+
+    make('h3', body, '', 'Paint (free)');
+    const pattern = choices(
+      'paint-pattern',
+      Object.entries(PATTERN_NAMES) as [PaintPattern, string][],
+      () => model.design.paint.pattern,
+      (p) => void model.setPattern(p),
+    );
+    make('div', body, 'tk-label', 'Ready colours');
+    const presetRow = make('div', body, 'tk-choices');
+    const presets = PAINT_PRESETS.map((p) => {
+      const b = button(presetRow, `paint-preset-${p.id}`, `${p.label} `, () => {
+        // A solid paint takes all three, ready for when a pattern is picked.
+        const { pattern, colors } = model.design.paint;
+        model.setPaintColors(p.colors.slice(0, pattern === 'solid' ? MAX_PAINT_COLORS : colors.length));
+        refresh();
+      });
+      b.style.flexBasis = '45%';
+      for (const c of p.colors) make('span', b, 'tk-swatch').style.background = hex(c);
+      return { p, b };
+    });
+    const colourRow = make('div', body, 'tk-colours');
+    const pickers = Array.from({ length: MAX_PAINT_COLORS }, (_, i) => {
+      const label = make('label', colourRow, '', ['Base', 'Second', 'Third'][i]);
+      const input = make('input', label);
+      input.type = 'color';
+      input.dataset.testid = `paint-color-${i}`;
+      // Picking in the colour dialog is one undo step.
+      let picking = false;
+      input.addEventListener('input', () => {
+        picking = true;
+        model.beginDrag();
+        model.setPaintColor(i, parseInt(input.value.slice(1), 16));
+        refresh();
+      });
+      const end = (): void => {
+        if (!picking) return;
+        picking = false;
+        model.endDrag();
+        refresh();
+      };
+      for (const type of ['change', 'blur']) input.addEventListener(type, end);
+      return { label, input };
+    });
+    const third = button(colourRow, 'paint-third', '', () => {
+      if (!model.removePaintColor()) model.setPaintColor(2, PAINT_PRESETS[0].colors[2]);
+      refresh();
+    });
+    const scale = slider(body, {
+      id: 'paint-scale',
+      label: 'Pattern size',
+      range: LIMITS.paintScale,
+      step: 0.1,
+      get: (d) => d.paint.scale,
+      set: () => {},
+      apply: (v) => void model.setPaintScale(v),
+      format: (v) => `${Math.round(v * 100)} %`,
+    });
+    const scaleRow = body.lastElementChild as HTMLElement;
+
+    make('h3', body, '', 'Foliage');
+    make('p', body, 'tk-note', 'Bunches of branches break up the outline. Drag them over the armor on the 3D tank. Hits can knock them off, and one over a viewport or sight narrows its view.');
+    const add = button(body, 'foliage-add', '+ Add a bunch', () => {
+      const id = model.addFoliage();
+      if (id === null) notify('There is no room for another bunch.');
+      else selectedBunch = id;
+      refresh();
+    });
+    add.style.marginBottom = '6px';
+    const list = make('div', body, 'tk-list');
+    list.dataset.testid = 'foliage-list';
+    const bunch = make('div', body);
+    const size = slider(bunch, {
+      id: 'foliage-scale',
+      label: 'Size of the chosen bunch',
+      range: LIMITS.foliageScale,
+      step: 0.05,
+      get: (d) => d.foliage.find((f) => f.id === selectedBunch)?.scale ?? 1,
+      set: () => {},
+      apply: (v) => void (selectedBunch && model.setFoliageScale(selectedBunch, v)),
+      format: (v) => `${Math.round(v * 100)} %`,
+    });
+    button(bunch, 'foliage-remove', 'Remove this bunch', () => {
+      if (selectedBunch) model.removeFoliage(selectedBunch);
+      selectedBunch = null;
+      refresh();
+    });
+    const foliageInfo = make('p', body, 'tk-note');
+    foliageInfo.dataset.testid = 'foliage-info';
+
+    make('h3', body, '', 'Camouflage nets');
+    make('p', body, 'tk-note', 'A net hung with scraps hides the shape of what it covers. Hits can tear it off.');
+    const netNames: [NetCover, string][] = [['none', 'None'], ['hull', 'Hull'], ['turret', 'Turret'], ['both', 'Both']];
+    const nets = choices('nets', netNames, () => model.design.nets, (n) => void model.setNets(n));
+    const netButtons = body.lastElementChild!.querySelectorAll('button');
+    const netInfo = make('p', body, 'tk-note');
+    netInfo.dataset.testid = 'nets-info';
+
+    make('h3', body, '', 'Smoke launchers');
+    make('p', body, 'tk-note', 'Press G in a fight to lay a smoke cloud. It blocks sight for about 15 seconds, not shells.');
+    const smoke = choices(
+      'smoke',
+      (Object.keys(SMOKE_SPECS) as SmokeType[]).map((t): [SmokeType, string] => [t, t === 'none' ? 'None' : SMOKE_SPECS[t].name.replace(' launchers', '')]),
+      () => model.design.smoke,
+      (t) => void model.setSmoke(t),
+    );
+    const smokeInfo = make('p', body, 'tk-note');
+    smokeInfo.dataset.testid = 'smoke-info';
+
+    return () => {
+      const d = model.design;
+      const { colors } = d.paint;
+      const solid = d.paint.pattern === 'solid';
+      pattern();
+      for (const { p, b } of presets) b.classList.toggle('on', colors.every((c, i) => (solid && i > 0) || c === p.colors[i]));
+      pickers.forEach(({ label, input }, i) => {
+        label.hidden = i >= (solid ? 1 : colors.length);
+        input.value = hex(colors[i] ?? colors[0]);
+      });
+      third.hidden = solid;
+      third.textContent = colors.length < MAX_PAINT_COLORS ? '+ Third colour' : 'Two colours only';
+      scale();
+      scaleRow.hidden = solid;
+
+      if (!d.foliage.some((f) => f.id === selectedBunch)) selectedBunch = d.foliage[d.foliage.length - 1]?.id ?? null;
+      add.disabled = d.foliage.length >= MAX_FOLIAGE;
+      list.replaceChildren();
+      d.foliage.forEach((f, i) => {
+        const b = button(list, `foliage-${f.id}`, `Bunch ${i + 1}`, () => {
+          selectedBunch = f.id;
+          refresh();
+          edit.refresh();
+        });
+        b.classList.toggle('on', f.id === selectedBunch);
+        make('span', b, '', plateName(f.mount));
+      });
+      bunch.hidden = !selectedBunch;
+      if (selectedBunch) size();
+      foliageInfo.textContent = describeFoliage(d.foliage);
+
+      nets();
+      netButtons.forEach((b, i) => (b.disabled = !d.turret && netParts(netNames[i][0]).includes('turret')));
+      netInfo.textContent = describeNets(d.nets);
+      smoke();
+      smokeInfo.textContent = describeSmoke(d.smoke);
+    };
+  }
+
   const tabs: Tab[] = [
     {
       id: 'hull',
@@ -962,6 +1138,7 @@ export function mountBuilder(
       },
     },
     { id: 'optics', label: 'Optics', target: 'hull', build: buildOpticsTab },
+    { id: 'camo', label: 'Camouflage', target: 'hull', build: buildCamoTab },
     {
       id: 'internals',
       label: 'Internals',
