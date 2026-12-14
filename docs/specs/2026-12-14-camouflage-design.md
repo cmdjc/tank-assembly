@@ -21,6 +21,8 @@ Status: agreed. Plan: `docs/plans/2026-12-14-camouflage.md`
   AP hits knock them off.
 - **G** fires smoke. Smoke blocks sight, not shells.
 - Presets, saves and enemies get plain paint matching their level; no foliage, nets or smoke unless fitted.
+- A plain tank (still, solid paint) is spotted at the full range of the optics: concealment counts only
+  what is hidden beyond that, so the spawn distances stay fair.
 
 ## Also later: decals
 Decisions (from the user):

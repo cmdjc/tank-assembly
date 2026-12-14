@@ -8,6 +8,8 @@ const PUFFS = 70;
 /** A puff's width, in cloud radii. */
 const PUFF = 0.75;
 const OPACITY = 0.95;
+/** A puff's middle stays this many of its widths above the ground, so that only its soft rim is cut off. */
+const CLEARANCE = 0.44;
 const SHADES = [0xd9d9d4, 0xc6c7c2, 0xb4b6b2];
 const TEXELS = 64;
 
@@ -47,6 +49,8 @@ export function createSmokeView(): SmokeView {
   const group = new THREE.Group();
   group.name = 'smoke';
   const drawn = new Map<number, { puffs: THREE.Group; materials: THREE.SpriteMaterial[] }>();
+  /** Where each puff belongs in the ball, before the ground pushes it up. */
+  const heights = new WeakMap<THREE.Object3D, number>();
 
   /** A cloud of radius 1. */
   const build = (id: number): { puffs: THREE.Group; materials: THREE.SpriteMaterial[] } => {
@@ -62,6 +66,7 @@ export function createSmokeView(): SmokeView {
       const sprite = new THREE.Sprite(materials[i % materials.length]);
       sprite.position.set(Math.cos(a) * flat * depth, y * depth * SMOKE.SQUASH, Math.sin(a) * flat * depth);
       sprite.scale.setScalar(PUFF * (0.85 + 0.3 * random()));
+      heights.set(sprite, sprite.position.y);
       puffs.add(sprite);
     }
     return { puffs, materials };
@@ -88,6 +93,8 @@ export function createSmokeView(): SmokeView {
         v.puffs.position.set(...c.pos);
         const radius = smokeRadius(c.age);
         v.puffs.scale.setScalar(radius);
+        // In cloud radii; the cloud's middle is RISE above the ground.
+        for (const p of v.puffs.children) p.position.y = Math.max(heights.get(p)!, CLEARANCE * p.scale.y - SMOKE.RISE / radius);
         for (const m of v.materials) m.opacity = OPACITY * smokeFade(c.age);
         // It rolls slowly while it hangs there.
         v.puffs.rotation.y = c.age * 0.06 * (c.id % 2 ? 1 : -1);

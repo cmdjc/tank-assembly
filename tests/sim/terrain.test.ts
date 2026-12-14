@@ -154,3 +154,15 @@ describe('driving on terrain', () => {
     expect(p[1]).toBeGreaterThan(w.terrain.heightAt(p[0], p[2]));
   });
 });
+
+describe('driving below the zero level', () => {
+  it('crosses the floor of the level 2 valley, which lies deeper than 5 m', async () => {
+    const w = await createWorld();
+    w.loadLevel(LEVELS[1]);
+    expect(w.terrain.heightAt(0, 0)).toBeLessThan(-5);
+    const t = w.spawnOnGround(scoutPreset(), [0, 0, -60], 'player');
+    t.setInput({ throttle: 1, steer: 0 });
+    run(w, 15);
+    expect(t.pose().pos[2]).toBeGreaterThan(20);
+  });
+});

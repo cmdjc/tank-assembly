@@ -67,9 +67,14 @@ const PLAIN = { paint: { pattern: 'solid', colors: [0x5c7a4a], scale: 1 }, folia
 
 describe('plain tanks', () => {
   it('start in the tank green with nothing fitted', () => {
-    const designs = [scoutPreset(), casematePreset(), leePreset(), ...LEVELS.flatMap((l) => l.enemies.map((e) => e.design))];
-    // A few enemies carry smoke launchers (levels.ts); nothing else is fitted to anyone.
-    for (const d of designs) expect({ ...d, smoke: 'none' }).toMatchObject(PLAIN);
+    for (const d of [scoutPreset(), casematePreset(), leePreset()]) expect(d).toMatchObject(PLAIN);
+  });
+
+  it('go to war as enemies with no foliage or nets', () => {
+    // Their paint suits the level and a few carry smoke launchers (levels.ts); nothing else is fitted.
+    for (const d of LEVELS.flatMap((l) => l.enemies.map((e) => e.design))) {
+      expect(d).toMatchObject({ foliage: [], nets: 'none' });
+    }
   });
 
   it('get their own paint each time', () => {

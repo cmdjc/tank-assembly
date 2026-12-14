@@ -83,6 +83,12 @@ export function bulwarkDesign(): Design {
 
 const FACE_PLAYER = Math.PI;
 
+/** The grass of the three battlefields, which all average out to about this. */
+const FIELD_GREEN = 0x7b933f;
+
+/** The design in one coat of paint to suit the ground it fights on. */
+const fieldPainted = (d: Design): Design => ({ ...d, paint: { pattern: 'solid', colors: [FIELD_GREEN], scale: 1 } });
+
 /** The design with a set of light smoke launchers. */
 const smoking = (d: Design): Design => ({ ...d, smoke: 'light' });
 
@@ -94,7 +100,7 @@ export const LEVELS: LevelDef[] = [
     budget: 5000,
     seed: 1,
     playerStart: [0, 0.6, -200],
-    enemies: [{ design: gruntDesign(), pos: [0, 0.6, 150], yaw: FACE_PLAYER, inaccuracy: 10, reaction: 0.8 }],
+    enemies: [{ design: fieldPainted(gruntDesign()), pos: [0, 0.6, 150], yaw: FACE_PLAYER, inaccuracy: 10, reaction: 0.8 }],
     obstacles: [],
   },
   {
@@ -105,8 +111,8 @@ export const LEVELS: LevelDef[] = [
     seed: 2,
     playerStart: [0, 0.6, -200],
     enemies: [
-      { design: raiderDesign(), pos: [-70, 0.6, 160], yaw: FACE_PLAYER, inaccuracy: 12, reaction: 0.6 },
-      { design: smoking(gruntDesign()), pos: [90, 0.6, 200], yaw: FACE_PLAYER, inaccuracy: 12, reaction: 0.6 },
+      { design: fieldPainted(raiderDesign()), pos: [-70, 0.6, 160], yaw: FACE_PLAYER, inaccuracy: 12, reaction: 0.6 },
+      { design: fieldPainted(smoking(gruntDesign())), pos: [90, 0.6, 200], yaw: FACE_PLAYER, inaccuracy: 12, reaction: 0.6 },
     ],
     obstacles: [],
   },
@@ -118,9 +124,9 @@ export const LEVELS: LevelDef[] = [
     seed: 3,
     playerStart: [0, 0.6, -200],
     enemies: [
-      { design: smoking(bulwarkDesign()), pos: [0, 0.6, 220], yaw: FACE_PLAYER, inaccuracy: 4, reaction: 0.75 },
-      { design: stalkerDesign(), pos: [-120, 0.6, 180], yaw: FACE_PLAYER, inaccuracy: 6, reaction: 0.9 },
-      { design: raiderDesign(), pos: [130, 0.6, 180], yaw: FACE_PLAYER, inaccuracy: 6, reaction: 0.9 },
+      { design: fieldPainted(smoking(bulwarkDesign())), pos: [0, 0.6, 220], yaw: FACE_PLAYER, inaccuracy: 4, reaction: 0.75 },
+      { design: fieldPainted(stalkerDesign()), pos: [-120, 0.6, 180], yaw: FACE_PLAYER, inaccuracy: 6, reaction: 0.9 },
+      { design: fieldPainted(raiderDesign()), pos: [130, 0.6, 180], yaw: FACE_PLAYER, inaccuracy: 6, reaction: 0.9 },
     ],
     // Flanking cover only: nothing sits on the straight lines between the start and the enemies
     // (the AI cannot path-find), so enemies are never stuck pressing against a wall.

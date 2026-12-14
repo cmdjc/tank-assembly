@@ -805,7 +805,7 @@ export function mountBuilder(
       return () => buttons.forEach(({ value, b }) => b.classList.toggle('on', current() === value));
     }
 
-    make('p', body, 'tk-note', 'What makes the tank harder to spot, for your crew and the enemy\'s alike. Paint that matches the ground, standing still and a low shape help most.');
+    make('p', body, 'tk-note', 'What makes a still tank harder to spot, for your crew and the enemy\'s alike: a pattern in colours that match the ground, nets, foliage and bushes. A small, low shape adds a little.');
 
     make('h3', body, '', 'Paint (free)');
     const pattern = choices(
