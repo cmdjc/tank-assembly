@@ -12,7 +12,7 @@ describe('world.blocked', () => {
 
   it('sees a crest, but not from above it', async () => {
     const w = await createWorld();
-    w.setTerrain(new Terrain((_x, z) => Math.max(0, 4 - Math.abs(z - 15))));
+    w.setTerrain(new Terrain((_x, z) => (z === 20 ? 4 : 0)));
     expect(w.blocked([0, 1.5, 0], [0, 1.5, 30])).toBe(true);
     expect(w.blocked([0, 5, 0], [0, 5, 30])).toBe(false);
   });

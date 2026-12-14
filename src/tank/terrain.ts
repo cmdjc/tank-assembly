@@ -3,8 +3,10 @@
 
 import type { V3 } from './types';
 
-const HALF = 100;
-const CELL = 2;
+/** The ground is a square from -GROUND_HALF to GROUND_HALF in x and z. */
+export const GROUND_HALF = 500;
+const HALF = GROUND_HALF;
+const CELL = 10;
 /** Cells per side. */
 const N = (2 * HALF) / CELL;
 /** Vertices per side. */
@@ -15,7 +17,7 @@ const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.m
 const toGrid = (v: number): number => (v + HALF) / CELL;
 
 export class Terrain {
-  /** xyz per vertex, rows of constant z, both running from -100 to 100. */
+  /** xyz per vertex, rows of constant z, both running from -GROUND_HALF to GROUND_HALF. */
   readonly vertices = new Float32Array(ROW * ROW * 3);
   /** Two upward-facing triangles per cell, split from (+x, -z) to (-x, +z). */
   readonly indices = new Uint32Array(N * N * 6);

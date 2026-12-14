@@ -7,7 +7,7 @@ export interface EnemySpec {
   pos: V3;
   /** Initial heading (rad, forward = (sin yaw, 0, cos yaw)). */
   yaw?: number;
-  /** AI aim error in metres at the target. Default 0. */
+  /** AI aim error as an angle in milliradians (metres at 1 km). Default 0. */
   inaccuracy?: number;
   /** AI reaction time in seconds. Default 0.4. */
   reaction?: number;
@@ -86,8 +86,8 @@ export const LEVELS: LevelDef[] = [
     terrain: 'flat',
     budget: 5000,
     seed: 1,
-    playerStart: [0, 0.6, 0],
-    enemies: [{ design: gruntDesign(), pos: [0, 0.6, 35], yaw: FACE_PLAYER, inaccuracy: 4, reaction: 0.8 }],
+    playerStart: [0, 0.6, -200],
+    enemies: [{ design: gruntDesign(), pos: [0, 0.6, 150], yaw: FACE_PLAYER, inaccuracy: 10, reaction: 0.8 }],
     obstacles: [],
   },
   {
@@ -96,10 +96,10 @@ export const LEVELS: LevelDef[] = [
     terrain: 'hills',
     budget: 8000,
     seed: 2,
-    playerStart: [0, 0.6, 0],
+    playerStart: [0, 0.6, -200],
     enemies: [
-      { design: raiderDesign(), pos: [-8, 0.6, 36], yaw: FACE_PLAYER, inaccuracy: 3, reaction: 0.6 },
-      { design: gruntDesign(), pos: [9, 0.6, 38], yaw: FACE_PLAYER, inaccuracy: 3, reaction: 0.6 },
+      { design: raiderDesign(), pos: [-70, 0.6, 160], yaw: FACE_PLAYER, inaccuracy: 12, reaction: 0.6 },
+      { design: gruntDesign(), pos: [90, 0.6, 200], yaw: FACE_PLAYER, inaccuracy: 12, reaction: 0.6 },
     ],
     obstacles: [],
   },
@@ -109,19 +109,28 @@ export const LEVELS: LevelDef[] = [
     terrain: 'cover',
     budget: 12000,
     seed: 3,
-    playerStart: [0, 0.6, 0],
+    playerStart: [0, 0.6, -200],
     enemies: [
-      { design: bulwarkDesign(), pos: [0, 0.6, 38], yaw: FACE_PLAYER, inaccuracy: 3, reaction: 0.75 },
-      { design: stalkerDesign(), pos: [-12, 0.6, 34], yaw: FACE_PLAYER, inaccuracy: 4.5, reaction: 0.9 },
-      { design: raiderDesign(), pos: [12, 0.6, 34], yaw: FACE_PLAYER, inaccuracy: 4.5, reaction: 0.9 },
+      { design: bulwarkDesign(), pos: [0, 0.6, 220], yaw: FACE_PLAYER, inaccuracy: 4, reaction: 0.75 },
+      { design: stalkerDesign(), pos: [-120, 0.6, 180], yaw: FACE_PLAYER, inaccuracy: 6, reaction: 0.9 },
+      { design: raiderDesign(), pos: [130, 0.6, 180], yaw: FACE_PLAYER, inaccuracy: 6, reaction: 0.9 },
     ],
     // Flanking cover only: nothing sits on the straight lines between the start and the enemies
     // (the AI cannot path-find), so enemies are never stuck pressing against a wall.
     obstacles: [
-      { kind: 'box', center: [-9, 1, 9], half: [2.5, 1, 0.4] },
-      { kind: 'box', center: [9, 1, 9], half: [2.5, 1, 0.4] },
-      { kind: 'box', center: [-15, 1, 20], half: [0.4, 1, 3] },
-      { kind: 'box', center: [15, 1, 20], half: [0.4, 1, 3] },
+      // Beside the player's start.
+      { kind: 'box', center: [-14, 1, -180], half: [2.5, 1, 0.4] },
+      { kind: 'box', center: [14, 1, -180], half: [2.5, 1, 0.4] },
+      { kind: 'box', center: [-30, 1, -160], half: [0.4, 1, 3] },
+      { kind: 'box', center: [30, 1, -160], half: [0.4, 1, 3] },
+      // Half way across.
+      { kind: 'box', center: [-35, 1, -20], half: [6, 1, 0.4] },
+      { kind: 'box', center: [40, 1, 10], half: [6, 1, 0.4] },
+      // The enemy line.
+      { kind: 'box', center: [-20, 1, 200], half: [5, 1, 0.4] },
+      { kind: 'box', center: [20, 1, 200], half: [5, 1, 0.4] },
+      { kind: 'box', center: [-145, 1, 160], half: [5, 1, 0.4] },
+      { kind: 'box', center: [155, 1, 160], half: [5, 1, 0.4] },
     ],
   },
 ];

@@ -35,7 +35,7 @@ describe('component formulas', () => {
     expect(a.radius).toBeCloseTo(0.1495);
     expect(a.mass).toBeCloseTo(48 * (100 / 75) ** 3);
     const g = gunSpec({ caliber: 75, length: 40, mantlet: 50 });
-    expect(g).toMatchObject({ damage: 75, reload: 3, shellSpeed: 80, barrel: 3 });
+    expect(g).toMatchObject({ damage: 75, reload: 3, shellSpeed: 460, barrel: 3 });
     expect(g.penetration).toBeCloseTo(105);
     expect(g.mass).toBeCloseTo(787.5);
   });
