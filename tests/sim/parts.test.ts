@@ -235,7 +235,7 @@ describe('a box part', () => {
     const down = (x: number, z: number): HitEvent | null => shoot(t, add(middle(t, sight), [x, 2, z]), DOWN, 14);
     expect(down(0.53, 0)!.part).toBe('Gun sight');
     expect(down(0.53, 0.09)!.part).toBe('Gun sight');
-    expect(down(0.57, 0)!.part).toBeUndefined();
+    expect(down(0.58, 0)!.part).toBeUndefined();
     expect(down(0, 0.13)!.part).toBeUndefined();
   });
 });

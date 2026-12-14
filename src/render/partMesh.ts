@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { CUPOLA_SPECS } from '../tank/optics';
+import { LEVEL_SHAPES, standOff } from '../tank/partShape';
 import { size } from '../tank/parts';
 import type { CupolaType, Part, SightType, V3, ViewportType } from '../tank/types';
 
@@ -199,12 +200,7 @@ const CUPOLAS: Record<CupolaType, (r: number, h: number) => THREE.Mesh[]> = {
 };
 
 // ---- periscopes and sights stay level and look forward, whatever plate they are on ----
-
-/** Centre of a w by h by d body standing just clear of the plate with normal n. */
-function standOff(n: V3, w: number, h: number, d: number): V3 {
-  const reach = (Math.abs(n[0]) * w + Math.abs(n[1]) * h + Math.abs(n[2]) * d) / 2;
-  return [n[0] * reach, n[1] * reach, n[2] * reach];
-}
+// The pieces placed here must stay within the outlines in tank/partShape.ts, which are what shells hit.
 
 /** A round neck from just inside the plate out to the body. */
 function neck(n: V3, to: V3, radius: number): THREE.BufferGeometry {
@@ -219,7 +215,7 @@ function neck(n: V3, to: V3, radius: number): THREE.BufferGeometry {
 const plus = (a: V3, x: number, y: number, z: number): V3 => [a[0] + x, a[1] + y, a[2] + z];
 
 function driverPeriscope(n: V3): THREE.Mesh[] {
-  const c = standOff(n, 0.22, 0.16, 0.18);
+  const c = standOff(n, LEVEL_SHAPES['driver-periscope'].clear);
   return [
     merged('body', [
       neck(n, c, 0.075),
@@ -232,7 +228,7 @@ function driverPeriscope(n: V3): THREE.Mesh[] {
 
 const SIGHTS: Record<SightType, (n: V3) => THREE.Mesh[]> = {
   telescopic: (n) => {
-    const c = standOff(n, 0.14, 0.14, 0.24);
+    const c = standOff(n, LEVEL_SHAPES.telescopic.clear);
     return [
       merged('body', [
         neck(n, c, 0.055),
@@ -244,7 +240,7 @@ const SIGHTS: Record<SightType, (n: V3) => THREE.Mesh[]> = {
     ];
   },
   iron: (n) => {
-    const c = standOff(n, 0.11, 0.18, 0.3);
+    const c = standOff(n, LEVEL_SHAPES.iron.clear);
     return [
       merged('body', [
         neck(n, plus(c, 0, -0.07, 0), 0.035),
@@ -258,7 +254,7 @@ const SIGHTS: Record<SightType, (n: V3) => THREE.Mesh[]> = {
     ];
   },
   periscope: (n) => {
-    const c = standOff(n, 0.18, 0.22, 0.22);
+    const c = standOff(n, LEVEL_SHAPES.periscope.clear);
     return [
       merged('body', [
         neck(n, plus(c, 0, -0.05, -0.02), 0.05),
@@ -271,7 +267,8 @@ const SIGHTS: Record<SightType, (n: V3) => THREE.Mesh[]> = {
   },
   rangefinder: (n) => {
     // On a side plate the whole bar would be inside the armor: it stands off by half its length there.
-    const c = standOff(n, 1.14, 0.18, 0.22);
+    // (That clearance, like the others, is in tank/partShape.ts, where the hit shapes are.)
+    const c = standOff(n, LEVEL_SHAPES.rangefinder.clear);
     return [
       merged('body', [
         neck(n, c, 0.09),
@@ -287,7 +284,7 @@ const SIGHTS: Record<SightType, (n: V3) => THREE.Mesh[]> = {
     ];
   },
   armored: (n) => {
-    const c = standOff(n, 0.34, 0.25, 0.25);
+    const c = standOff(n, LEVEL_SHAPES.armored.clear);
     return [
       merged('body', [
         neck(n, plus(c, 0, -0.02, 0), 0.1),

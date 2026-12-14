@@ -61,7 +61,7 @@ export const DRIVER_SPECS: Record<ViewportType, PartSpec> = {
 /** The commander looks all round. */
 export const CUPOLA_SPECS: Record<CupolaType, PartSpec> = {
   hatch: { name: 'Flat hatch', mass: 30, cost: 30, armor: 15, size: cylinder(0.28, 0.06), view: view(0, 0, 0), open: open(8, view(360, 70, 650)) },
-  slit: { name: 'Slit cupola', mass: 90, cost: 120, armor: 30, size: cylinder(0.3, 0.22), view: view(360, 15, 380), open: open(10, view(360, 70, 650)) },
+  slit: { name: 'Slit cupola', mass: 90, cost: 120, armor: 30, size: cylinder(0.3, 0.22), view: view(360, 15, 450), open: open(10, view(360, 70, 650)) },
   periscope: { name: 'Periscope cupola', mass: 80, cost: 260, armor: 30, size: cylinder(0.32, 0.18), view: view(360, 30, 550), open: open(10, view(360, 70, 700)) },
   ring: { name: 'Open ring', mass: 35, cost: 70, armor: 10, size: cylinder(0.32, 0.12), view: view(360, 80, 650), open: null },
   armored: { name: 'Armoured cupola', mass: 220, cost: 380, armor: 80, size: cylinder(0.34, 0.28), view: view(360, 20, 450), open: open(12, view(360, 70, 750)) },

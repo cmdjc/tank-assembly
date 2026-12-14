@@ -1,6 +1,6 @@
 # Tank Assembly
 
-A browser game in the spirit of Aviassembly: you shape a tank yourself, then fight AI tanks with it. There are no fixed parts to snap together. You drag the hull outline, size the engine, fuel tanks and ammo racks with sliders, choose the armor thickness of every plate and the length of the gun, and the result decides weight, speed, range, what a shell can get through and what it hurts when it does. Three levels give you a money budget each. The maps are a kilometre across and fights open at 300 to 500 m.
+A browser game in the spirit of Aviassembly: you shape a tank yourself, then fight AI tanks with it. There are no fixed parts to snap together. You drag the hull outline, size the engine, fuel tanks and ammo racks with sliders, choose the armor thickness of every plate and the length of the gun, and you bolt viewports, a cupola and gun sights onto the armor. The result decides weight, speed, range, what a shell can get through, what it hurts when it does, and what your crew can see: an enemy only shows up when somebody in your tank spots it. Three levels give you a money budget each. The maps are a kilometre across and fights open at 300 to 500 m.
 
 **[▶ Play in your browser](https://cmdjc.github.io/tank-assembly/)**
 
@@ -32,11 +32,16 @@ Fight:
 | Mouse | Aim every gun at the 3D point under the cursor (an enemy hull, the ground, a stone or a wall). Ground and cover between the camera and your own tank are ignored |
 | Left click | Fire the turret gun (the hull gun if the tank has no turret) |
 | Right click or Space | Fire the hull gun |
-| Z (hold) | Zoom 6x toward the point under the cursor |
-| Mouse wheel | Zoom in and out, 1x to 8x. While zoomed, the cursor at the edge of the screen pans the view |
+| 1 | Chase view, from behind and above the tank |
+| 2 | Driver's viewport |
+| 3 | Commander's cupola |
+| 4 | Gunner's sight. With two guns, press 4 again for the other sight |
+| H | Open or close hatches, visors and armoured optics |
+| Z (hold) | Zoom 6x toward the point under the cursor (2x in a crew view) |
+| Mouse wheel | Zoom in and out, 1x to 8x (2x in a crew view). While zoomed in the chase view, the cursor at the edge of the screen pans the view |
 | Esc | Pause menu (Resume, Quit to builder) |
 
-A ring per gun shows where its shell would land. A red chevron marks each enemy that is still alive, since at this range a tank is only a few pixels. Guns turn and elevate at limited speed (elevation -8 to +20 degrees), the turret turns a full circle, and the hull gun only swings 10 degrees to each side, so you have to turn the tank to aim it further.
+A ring per gun shows where its shell would land (in the gunner's view only a rangefinder gives you that). A red chevron marks each living enemy your crew can see, since at this range a tank is only a few pixels. Guns turn and elevate at limited speed (elevation -8 to +20 degrees), the turret turns a full circle, and the hull gun only swings 10 degrees to each side, so you have to turn the tank to aim it further. In a crew view you look through the part itself: the picture pans when the cursor nears the edge of the opening, and a gun sight follows its gun.
 
 Builder:
 
@@ -46,8 +51,10 @@ Builder:
   - a cheek diamond at a front corner (on the Hull, Superstructure and Turret tabs): inward to widen the cheek, back to deepen it.
   - a gun barrel: along its axis, to change barrel length (live penetration, mass and cost).
   - a front or rear end wheel of the track: in the side plane, to stretch the track.
+  - a viewport, cupola or sight: over the armor. It stays on a plate it can be fitted to, and follows the plate when you reshape the tank.
   - in x-ray (Internals tab): an engine, fuel tank or ammo rack. Shift raises or lowers it.
 - Side and top views at the bottom edit the active shape: drag a point, double-click an edge to add a point (4 to 8 points), right-click a point to remove it. In the top view, the green diamonds cut the cheeks: the one ahead of the nose sets the width, the one beside the hull sets the depth.
+- Optics tab: pick the driver's viewport, the cupola and a sight for each gun, set their size (and the magnification of a telescopic sight), and tick the box to see everything open.
 - Internals tab: add parts, pick one, set its sliders and position, "Turn 90°" lays it along or across the tank; Delete removes the selected part.
 - Ctrl+Z / Ctrl+Y (or the Undo and Redo buttons): one drag or slider gesture is one step.
 - Five save slots (pick a number, then Save or Load) keep designs in localStorage. Preset buttons: Scout, Assault gun (which has hull cheeks), Lee.
@@ -63,11 +70,31 @@ Builder:
 - Guns: caliber, barrel length (in calibers) and mantlet thickness set penetration, reload, shell speed, mass and cost. The turret gun sits in a turret placed on the deck (the ring must fit the deck). The hull gun (casemate) is fixed in the front plate. At least one gun is required; the turret turns more slowly as it gets heavier. Mass and cost of every part follow the formulas in `src/tank/parts.ts` and `src/tank/design.ts`.
 - The Performance list shows cost against the budget, weight, power, power to weight, top speed, range, effective front, side and rear armor, each gun's penetration and reload, turret turn rate and rounds. Problems appear under Check, and Fight stays disabled while the design is invalid or over budget.
 
+## Seeing
+
+Enemies are only drawn while your crew can see them. Each part in working order is an eye with an arc and a range; the parts and their figures are in `src/tank/optics.ts`.
+
+| Position | Parts |
+| --- | --- |
+| Driver (one, required) | Vision slit, opening visor, periscope, vision block |
+| Commander (at most one) | Flat hatch, slit cupola, periscope cupola, open ring, armoured cupola |
+| Gunner (at most one per gun) | Telescopic sight (magnification slider), open iron sight, periscope sight, rangefinder, armoured sight |
+
+- The driver looks forward, the cupola all round, a sight along its gun. A gun without a sight still fires, but nothing is spotted through it.
+- Ground, stones and walls block sight. Trees do not.
+- **H** opens the hatch, the visor and the armoured cupola or sight: wider and further, but the armor there becomes very thin. A flat hatch shows nothing at all while shut.
+- A tank within 8 m is always noticed. A tank that fires gives itself away for 3 seconds to anyone with a working part and a clear line, whatever way they are looking.
+- When you lose sight of an enemy, a faded **?** marks where it was last seen for 6 seconds. Wrecks stay visible.
+- Enemies follow the same rules. They drive to where they last saw you and look around, open up when they have seen nothing for a while, and close again once their shut optics can see you.
+- A rangefinder shows the distance to what the gun is laid on, and its predicted point of impact.
+- The guns are elevated so that shells land on the point under the cursor. Other sights have no rangefinder: their reticle shows where the bore points, so at long range the shot falls a little below it, at the cursor.
+
 ## How damage works
 
 - A shell leaves at 300 + 4 x barrel length m/s (longer guns are faster) and flies nearly flat: it drops under 1 m in 500 m, and gun elevation makes up for that when you or the AI aim at a point. Nobody leads a moving target for you. It hits the first thing it crosses, using the same solids that are drawn. It never hits its own tank or a friend. Ground, hills, stones and walls stop it; it passes through trees and knocks them over.
 - Track runs and gun barrels intercept shells before the armor behind them, and a gun mantlet replaces the front or cheek plate within 0.35 m of the gun axis if it is thicker.
 - Effective thickness is plate thickness divided by the cosine of the impact angle from the plate's normal. If the gun's penetration beats that, the shell gets in. If not, it bounces. Beyond 70 degrees it ricochets without effect. Sloping a plate, or cutting a cheek, therefore raises its effective thickness, and bigger caliber and longer barrels raise penetration.
+- Viewports, cupolas and sights can be hit and broken (100 hit points). A vision slit or visor is flush: within its outline the plate is only as thick as the part. Every other part stands proud of the plate, is hit where it is drawn (a rangefinder on a side plate sticks a long way out), and has its own thickness, much less while open. A shell that gets through a part damages it, flies on with less penetration and may still enter the plate behind; one going down through a cupola gets into the tank by the hole under it. A destroyed part loses its view; driving and firing still work.
 - A shell that gets in continues along its line through the interior. Every internal it crosses, nearest first, takes damage (1.2 times the gun's damage) and costs the shell 30 mm of remaining penetration, until it has none left.
 - Engine hit points are 100, fuel tank 100, ammo rack 80, track 150, gun 100.
 - A destroyed engine stops the tank. A hit on a fuel tank makes it leak (5 L/s) and may set it on fire (35 percent), which burns internals within 1 m for 10 seconds. At zero fuel the tank stops. An ammo rack hit while it holds rounds may explode (40 percent) and destroys the tank. A destroyed fuel tank or rack loses its contents. Shot-off tracks stop that side, a destroyed gun cannot fire, and no ammo means no firing.
@@ -76,7 +103,7 @@ Builder:
 
 ## Budgets and levels
 
-Every design has a cost from armor mass, engine power, guns, running gear, fuel and ammunition. A design must be valid and cost no more than the level's budget to enter it. The level screen disables a level and says why (locked, invalid, or over budget with both numbers). The builder shows the cost against the next unbeaten level's budget. Beating a level unlocks the next, and progress is saved in localStorage.
+Every design has a cost from armor mass, engine power, guns, running gear, fuel, ammunition and optics. Designs saved before optics existed get a set of default parts when loaded, which adds a few hundred to their cost. A design must be valid and cost no more than the level's budget to enter it. The level screen disables a level and says why (locked, invalid, or over budget with both numbers). The builder shows the cost against the next unbeaten level's budget. Beating a level unlocks the next, and progress is saved in localStorage.
 
 | Level | Terrain | Budget | Enemies |
 | --- | --- | --- | --- |
@@ -98,10 +125,10 @@ Enemies are ordinary designs built from the same parameters. The starting Scout 
 
 ```
 src/tank/       pure model, no Three or Rapier: types, convex geometry, parts and derived stats,
-                validation, presets, running-gear layout, damage, AI decisions, levels, height grid,
+                optics, mounting and spotting, validation, presets, running-gear layout, damage, AI decisions, levels, height grid,
                 stone and tree layout, storage
 src/sim/        Rapier world, tank bodies and driving, guns and shells, enemy controller
-src/render/     Three.js tank meshes (tankMesh.ts) and the battlefield (scenery.ts)
+src/render/     Three.js tank meshes (tankMesh.ts, partMesh.ts) and the battlefield (scenery.ts)
 src/ui/         builder (model, shape editors, 3D editing, internals views), fight screen, HUD
 src/app.ts      screen flow (menu, builder, levels, fight, result); `window.__game` test hook
 src/devTank.ts  the /?dev=tank page
@@ -112,7 +139,7 @@ docs/           design specs and implementation plans
 
 ## Known limitations
 
-- No curved armor, shell types, crew, multiple turrets or more than one hull gun, and designs saved by the old grid builder are not read.
+- No curved armor, shell types, individual crew members, night, weather, radios or camouflage, no multiple turrets or more than one hull gun, and designs saved by the old grid builder are not read.
 - The AI does not path-find; it drives toward you, so walls and stones are kept off the straight lines from your start to the enemies.
 - The arena ends 480 m from the middle for tanks (a tank that leaves it is put back).
 - Tank-on-tank contact is a soft push on the ground footprint: tanks cannot stack, climb or interlock, and a heavy tank can slowly shove a light one.
