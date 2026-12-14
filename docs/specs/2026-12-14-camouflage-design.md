@@ -16,5 +16,8 @@ Status: decisions recorded; no plan yet. Build after the optics and spotting pla
 - Smoke: how many launchers, how long a screen lasts, whether the enemy uses it.
 
 ## Also later: decals
-Requested by the user; no questions asked yet. To settle when planning: which decals (numbers,
-insignia, kill marks, names, custom), how they are placed on the armor, and whether they affect spotting.
+Decisions (from the user):
+- **Kinds:** numbers and letters; insignia and symbols (generic emblems).
+- **Placing:** drag onto any armor plate, with sliders for size and rotation.
+- **Gameplay:** looks only; free, no effect on spotting or cost.
+- **Wear:** battle damage. Hits leave scorch marks and holes over paint and decals.
