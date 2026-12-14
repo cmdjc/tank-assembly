@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cameraFloor, chasePosition, pickPoint } from '../../src/ui/fight';
+import { cameraFloor, chasePosition, cursorPoint, pickPoint } from '../../src/ui/fight';
 import type { Cover } from '../../src/sim/combat';
 import { Terrain } from '../../src/tank/terrain';
 import type { V3 } from '../../src/tank/types';
@@ -33,6 +33,54 @@ describe('pickPoint', () => {
 
   it('gives a far point when nothing is in the way', () => {
     expect(pickPoint([0, 3, 0], [0, 0, 1], [], cover(), 50)).toEqual([0, 3, 50]);
+  });
+});
+
+describe('cursorPoint', () => {
+  // The chase camera's view: behind and above the player's tank, looking forward and a little down.
+  const eye: V3 = [0, 6, -10];
+  const tank: V3 = [0, 1.3, 0];
+  const at = (p: V3): V3 => unit(p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]);
+
+  it('ignores a stone between the camera and the player tank', () => {
+    const stones = [{ x: 0, z: -5, r: 1.5, h: 6 }];
+    const dir = at([0, 2, 20]);
+    expect(pickPoint(eye, dir, [], cover({ stones }))[2]).toBeLessThan(0);
+    const p = cursorPoint(eye, dir, tank, [], cover({ stones }));
+    pickPoint(eye, dir, [], cover()).forEach((v, i) => expect(p[i]).toBeCloseTo(v));
+    expect(p[2]).toBeGreaterThan(20);
+  });
+
+  it('ignores a wall between the camera and the player tank', () => {
+    const wall = { center: [0, 3, -4] as V3, half: [2, 3, 0.5] as V3, yaw: 0, pitch: 0 };
+    expect(cursorPoint(eye, at([0, 2, 20]), tank, [], cover({ obstacles: [wall] }))[2]).toBeGreaterThan(20);
+  });
+
+  it('ignores a stone the ray enters nearer than the tank and leaves farther away', () => {
+    const stones = [{ x: 2, z: 0, r: 2.5, h: 4 }];
+    expect(cursorPoint(eye, at([0, 0, 10]), tank, [], cover({ stones }))[2]).toBeCloseTo(10);
+  });
+
+  it('never aims back at ground behind the tank', () => {
+    const p = cursorPoint(eye, at([0, 0, -5]), tank, [], cover());
+    expect(p[2]).toBeGreaterThan(0);
+  });
+
+  it('ignores a crest behind the tank that hides the ground beyond', () => {
+    const ridge = new Terrain((_x, z) => Math.max(0, 5 - Math.abs(z + 6) * 2.5));
+    const p = cursorPoint(eye, at([0, 0, 10]), tank, [], cover({ terrain: ridge }));
+    expect(p[2]).toBeCloseTo(10);
+  });
+
+  it('still picks ground, stones and walls beyond the tank', () => {
+    expect(cursorPoint(eye, at([0, 0, 20]), tank, [], cover())[2]).toBeCloseTo(20);
+    const stones = [{ x: 0, z: 10, r: 1.5, h: 4 }];
+    expect(cursorPoint(eye, at([0, 1, 10]), tank, [], cover({ stones }))[2]).toBeCloseTo(8.5);
+  });
+
+  it('leaves a ray from a muzzle stopping at near cover', () => {
+    const stones = [{ x: 0, z: 2, r: 1, h: 3 }];
+    expect(pickPoint([0, 1.5, 0], [0, 0, 1], [], cover({ stones }))[2]).toBeCloseTo(1);
   });
 });
 
