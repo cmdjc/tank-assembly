@@ -41,7 +41,7 @@ Fight:
 | Mouse wheel | Zoom in and out, 1x to 8x (2x in a crew view). While zoomed in the chase view, the cursor at the edge of the screen pans the view |
 | Esc | Pause menu (Resume, Quit to builder) |
 
-A ring per gun shows where its shell would land (in the gunner's view only a rangefinder gives you that). A red chevron marks each living enemy your crew can see, since at this range a tank is only a few pixels. Guns turn and elevate at limited speed (elevation -8 to +20 degrees), the turret turns a full circle, and the hull gun only swings 10 degrees to each side, so you have to turn the tank to aim it further. In a crew view you look through the part itself: the picture pans when the cursor nears the edge of the opening, and a gun sight follows its gun.
+A ring per gun shows where its shell would land (in the gunner's view the reticle does that; a rangefinder keeps the ring too). A red chevron marks each living enemy your crew can see, since at this range a tank is only a few pixels. Guns turn and elevate at limited speed (elevation -8 to +20 degrees), the turret turns a full circle, and the hull gun only swings 10 degrees to each side, so you have to turn the tank to aim it further. In a crew view you look through the part itself: the picture pans when the cursor nears the edge of the opening, and a gun sight follows its gun.
 
 Builder:
 
@@ -86,8 +86,8 @@ Enemies are only drawn while your crew can see them. Each part in working order 
 - A tank within 8 m is always noticed. A tank that fires gives itself away for 3 seconds to anyone with a working part and a clear line, whatever way they are looking.
 - When you lose sight of an enemy, a faded **?** marks where it was last seen for 6 seconds. Wrecks stay visible.
 - Enemies follow the same rules. They drive to where they last saw you and look around, open up when they have seen nothing for a while, and close again once their shut optics can see you.
-- A rangefinder shows the distance to what the gun is laid on, and its predicted point of impact.
-- The guns are elevated so that shells land on the point under the cursor. Other sights have no rangefinder: their reticle shows where the bore points, so at long range the shot falls a little below it, at the cursor.
+- The guns are elevated so that shells land on the point under the cursor. In every gunner's sight the reticle marks where a shell would land from the gun as it is laid now, drop included, so it sits on the cursor once the gun has caught up and trails it while the gun is still turning.
+- Only a rangefinder also shows the distance to that point of impact.
 
 ## How damage works
 
