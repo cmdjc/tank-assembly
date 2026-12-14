@@ -43,7 +43,7 @@ export function gunSpec(g: Gun) {
     penetration: caliber * (0.6 + length / 50), // mm
     damage: caliber,
     reload: 1 + 2 * (caliber / 75) ** 2, // s
-    shellSpeed: 40 + length, // m/s
+    shellSpeed: 300 + 4 * length, // m/s
     mass: 0.0035 * caliber * caliber * length,
     barrel: (caliber * length) / 1000, // m
   };

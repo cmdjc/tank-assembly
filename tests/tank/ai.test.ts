@@ -45,12 +45,34 @@ describe('decideAction', () => {
     expect(a.aimAt![1]).toBeCloseTo(1.7);
   });
 
-  it('inaccuracy moves the aim point within its radius', () => {
-    let i = 0;
-    const seq = [0.25, 1, 0.5];
-    const a = decideAction(view({}, [0, 1, 30]), () => seq[i++ % 3], 4);
-    expect(Math.hypot(a.aimAt![0], a.aimAt![2] - 30)).toBeCloseTo(4);
-    expect(Math.abs(a.aimAt![1] - 1)).toBeLessThanOrEqual(4 * AI.VERTICAL_ERROR + 1e-9);
+  it('inaccuracy is an angle: the aim point scatters wider the farther the target is', () => {
+    for (const [distance, radius] of [
+      [100, 0.4],
+      [400, 1.6],
+    ]) {
+      let i = 0;
+      const seq = [0.25, 1, 0.5];
+      const a = decideAction(view({}, [0, 1, distance]), () => seq[i++ % 3], 4); // 4 mrad
+      expect(Math.hypot(a.aimAt![0], a.aimAt![2] - distance)).toBeCloseTo(radius);
+      expect(Math.abs(a.aimAt![1] - 1)).toBeLessThanOrEqual(radius * AI.VERTICAL_ERROR + 1e-9);
+    }
+  });
+
+  it('at long range fires only when the gun is within a fraction of a metre of the target', () => {
+    const shot = (yaw: number, pitch = 0): boolean =>
+      decideAction(view({ guns: [gun('turret', yaw, pitch)] }, [0, 1, 400], 300), never).fire.turret;
+    expect(shot(0)).toBe(true);
+    expect(shot(deg(0.3))).toBe(false); // 2 m wide
+    expect(shot(0, deg(0.3))).toBe(false);
+  });
+
+  it('expects the gun to point above the target by the drop of its shell', () => {
+    // 0.5 * 1 * (500 / 400)^2 = 0.78 m at 500 m.
+    const up = Math.atan2(0.78125, 500);
+    const at = (pitch: number): boolean =>
+      decideAction(view({ guns: [{ ...gun('turret', 0, pitch), shellSpeed: 400 }] }, [0, 1, 500], 300), never).fire.turret;
+    expect(at(up)).toBe(true);
+    expect(at(0)).toBe(false);
   });
 
   it('casemate-only tank: stops and turns the hull until the gun bears, then fires', () => {
@@ -74,7 +96,8 @@ describe('decideAction', () => {
 
   it('does not fire at a target above the elevation range or beyond range', () => {
     expect(decideAction(view({}, [0, 40, 30]), never).fire.turret).toBe(false);
-    expect(decideAction(view({}, [0, 1, 80]), never).fire.turret).toBe(false);
+    expect(decideAction(view({}, [0, 1, AI.MAX_FIRE_RANGE + 10]), never).fire.turret).toBe(false);
+    expect(decideAction(view({}, [0, 1, AI.MAX_FIRE_RANGE - 10]), never).fire.turret).toBe(true);
   });
 
   it('out of ammo: never fires, backs away when close, idles when far; without fuel it stays put', () => {
@@ -116,12 +139,13 @@ describe('decideAction', () => {
   });
 
   it('stops retreating at the arena edge, but may still reverse back inward', () => {
-    const near: V3 = [0, 1, -81];
-    expect(decideAction(view({ pos: [0, 0, -86] }, near), never).throttle).toBe(0);
-    expect(decideAction(view({ pos: [0, 0, -86], ammo: 0 }, near), never).throttle).toBe(0);
-    expect(decideAction(view({ pos: [-86, 0, 0], heading: deg(90) }, [-81, 1, 0]), never).throttle).toBe(0);
-    expect(decideAction(view({ pos: [0, 0, 86] }, [0, 1, 91]), never).throttle).toBeLessThan(0);
-    expect(decideAction(view({ pos: [0, 0, -84] }, [0, 1, -79]), never).throttle).toBeLessThan(0);
+    const e = AI.EDGE_LIMIT;
+    const near: V3 = [0, 1, -(e - 4)];
+    expect(decideAction(view({ pos: [0, 0, -(e + 1)] }, near), never).throttle).toBe(0);
+    expect(decideAction(view({ pos: [0, 0, -(e + 1)], ammo: 0 }, near), never).throttle).toBe(0);
+    expect(decideAction(view({ pos: [-(e + 1), 0, 0], heading: deg(90) }, [-(e - 4), 1, 0]), never).throttle).toBe(0);
+    expect(decideAction(view({ pos: [0, 0, e + 1] }, [0, 1, e + 6]), never).throttle).toBeLessThan(0);
+    expect(decideAction(view({ pos: [0, 0, -(e - 1)] }, [0, 1, -(e - 6)]), never).throttle).toBeLessThan(0);
   });
 
   it('angleDiff wraps', () => {

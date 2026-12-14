@@ -1,9 +1,10 @@
+import { SHELL_GRAVITY, shellDrop } from '../tank/ballistics';
 import { applyShell, HP, hitGun, hitTrack } from '../tank/damage';
 import { raySolid, raySolids, type Face, type Solid } from '../tank/geometry';
 import { gunSpec } from '../tank/parts';
 import type { GunSlot } from '../tank/design';
 import type { Stone } from '../tank/scenery';
-import type { Terrain } from '../tank/terrain';
+import { GROUND_HALF, type Terrain } from '../tank/terrain';
 import type { V3 } from '../tank/types';
 import type { SimTank, SimTree, StaticBoxInfo } from './world';
 
@@ -16,15 +17,15 @@ export const GUN = {
   ELEV_MAX: 20 * RAD,
   /** Casemate traverse each side of hull forward. */
   CASEMATE_ARC: 10 * RAD,
-  /** m/s^2; shells fly nearly flat. */
-  GRAVITY: 1.0,
+  GRAVITY: SHELL_GRAVITY,
   /** rad/s */
   ELEV_RATE: 0.35,
   /** rad/s, casemate traverse. */
   CASEMATE_RATE: 0.5,
   FIXED_DT: 1 / 60,
   SHELL_LIFE: 5,
-  ARENA_LIMIT: 100,
+  /** Shells are gone once they leave the ground. */
+  ARENA_LIMIT: GROUND_HALF,
   /** Shell origin is pushed this far past the muzzle (m). */
   MUZZLE_OFFSET: 0.05,
 } as const;
@@ -278,9 +279,14 @@ export function muzzleOf(t: SimTank, slot: GunSlot): { pos: V3; dir: V3 } | null
 export function stepGuns(t: SimTank, h: number): void {
   for (const g of t.guns) g.reload = Math.max(0, g.reload - h);
   if (!t.aimTarget) return;
-  const aim = t.toLocal(t.aimTarget);
+  const target = t.aimTarget;
+  const at = t.pose().pos;
+  const distance = Math.hypot(target[0] - at[0], target[1] - at[1], target[2] - at[2]);
   for (const g of t.guns) {
     if (g.disabled) continue;
+    // The gun points above the aim point by as much as its shell drops on the way there.
+    const cfg = g.slot === 'turret' ? t.design.turret!.gun : t.design.casemate!.gun;
+    const aim = t.toLocal([target[0], target[1] + shellDrop(distance, gunSpec(cfg).shellSpeed), target[2]]);
     let wantYaw: number;
     let wantPitch: number;
     let origin: V3;
@@ -382,6 +388,10 @@ function segmentCylinder(a: V3, b: V3, x: number, z: number, r: number, y0: numb
   return t0 <= t1 ? t0 : null;
 }
 
+/** Whether the ground-plane bounding box of a->b comes within r of (x, z); cheap, so props are sifted by it first. */
+const nearSegment = (a: V3, b: V3, x: number, z: number, r: number): boolean =>
+  x >= Math.min(a[0], b[0]) - r && x <= Math.max(a[0], b[0]) + r && z >= Math.min(a[2], b[2]) - r && z <= Math.max(a[2], b[2]) + r;
+
 /**
  * Where segment a->b first meets the ground, a stone or an unrotated box obstacle, as a fraction of its
  * length; null if nothing is in the way.
@@ -389,6 +399,7 @@ function segmentCylinder(a: V3, b: V3, x: number, z: number, r: number, y0: numb
 export function firstCover(cover: Cover, a: V3, b: V3): number | null {
   let stop = cover.terrain.raycastGround(a, b) ?? Infinity;
   for (const s of cover.stones) {
+    if (!nearSegment(a, b, s.x, s.z, s.r)) continue;
     const ground = cover.terrain.heightAt(s.x, s.z);
     const u = segmentCylinder(a, b, s.x, s.z, s.r, ground - STONE_DEPTH, ground + s.h);
     if (u !== null && u < stop) stop = u;
@@ -413,7 +424,7 @@ function fellTrees(trees: SimTree[], terrain: Terrain, a: V3, b: V3): void {
   const flat = Math.hypot(dx, dz);
   if (flat < 1e-9) return;
   for (const t of trees) {
-    if (t.fallen) continue;
+    if (t.fallen || !nearSegment(a, b, t.x, t.z, CANOPY.radius)) continue;
     const ground = terrain.heightAt(t.x, t.z);
     const top = ground + t.h;
     const hit =

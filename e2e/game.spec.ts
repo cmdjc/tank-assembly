@@ -18,6 +18,7 @@ interface HookFight {
   player: HookTank | null;
   enemies: HookTank[];
   state(): { won: boolean | null; playerAlive: boolean; enemiesAlive: number };
+  zoom(): number;
 }
 /** The level's ground and props, as the sim world holds them. */
 interface HookWorld {
@@ -165,6 +166,15 @@ test.describe('tank assembly', () => {
     expect(await game(page, (g) => g.fight!.enemies.length)).toBe(1);
     const start = await game(page, (g) => ({ pos: g.fight!.player!.pose().pos, ammo: g.fight!.player!.ammo }));
 
+    // The fight opens at long range.
+    const range = await game(page, (g) => {
+      const a = g.fight!.player!.pose().pos;
+      const b = g.fight!.enemies[0].pose().pos;
+      return Math.hypot(a[0] - b[0], a[2] - b[2]);
+    });
+    expect(range).toBeGreaterThan(300);
+    expect(range).toBeLessThan(500);
+
     // W and the left mouse button are real input events. The mouse never moves over the canvas, so the game
     // keeps the aim set through the hook; an in-page loop (one call per rendered frame) points the guns at the
     // enemy, standing in for the mouse so the test does not depend on the camera.
@@ -182,15 +192,14 @@ test.describe('tank assembly', () => {
     });
     await page.mouse.down();
     await page.keyboard.down('KeyW');
+    // Drive on a little while firing; the guns reach all the way.
     await page.waitForFunction(
-      () => {
+      (z) => {
         const f = (window as W).__game!.fight!;
-        const a = f.player!.pose().pos;
-        const b = f.enemies[0].pose().pos;
-        return Math.hypot(a[0] - b[0], a[2] - b[2]) < 20 || f.state().won !== null;
+        return f.player!.pose().pos[2] - z > 5 || f.state().won !== null;
       },
-      undefined,
-      { timeout: 80_000 },
+      start.pos[2],
+      { timeout: 45_000 },
     );
     await page.keyboard.up('KeyW');
     const moved = await game(page, (g) => g.fight!.player!.pose().pos);
@@ -315,7 +324,7 @@ test.describe('tank assembly', () => {
     expect(pageErrors).toEqual([]);
   });
 
-  test('level 2: hills, stones and trees, and the tank climbs as it drives', async ({ page }) => {
+  test('level 2: hills, stones and trees, and the tank follows the ground as it drives', async ({ page }) => {
     const w = watchErrors(page);
     await seedStorage(page, { [PROGRESS_KEY]: '{"levelsCompleted":1}' });
     await startLevelByUi(page, 2);
@@ -327,11 +336,14 @@ test.describe('tank assembly', () => {
     });
     const ground = await game(page, (g) => {
       const world = g.fight!.world!;
-      return { stones: world.stones.length, trees: world.trees.length, hill: world.terrain.heightAt(0, 20) };
+      const h = (x: number, z: number): number => world.terrain.heightAt(x, z);
+      return { stones: world.stones.length, trees: world.trees.length, valley: h(0, 0), ridge: h(270, 60), edge: h(499, 499) };
     });
-    expect(ground.stones).toBeGreaterThan(20);
-    expect(ground.trees).toBeGreaterThan(50);
-    expect(ground.hill).toBeGreaterThan(1.5);
+    expect(ground.stones).toBeGreaterThan(180);
+    expect(ground.trees).toBeGreaterThan(900);
+    expect(ground.valley).toBeLessThan(-4);
+    expect(ground.ridge).toBeGreaterThan(10);
+    expect(ground.edge).toBe(0);
 
     /** The player's position and its height above the ground there. */
     const where = (): Promise<{ pos: V3; above: number }> =>
@@ -340,14 +352,31 @@ test.describe('tank assembly', () => {
         return { pos, above: pos[1] - g.fight!.world!.terrain.heightAt(pos[0], pos[2]) };
       });
     const start = await where();
-    // Forward from the start is a hill.
+    // Forward from the start the ground falls away into the valley.
     await page.keyboard.down('KeyW');
-    await page.waitForFunction(() => (window as W).__game!.fight!.player!.pose().pos[2] > 15, undefined, { timeout: 45_000 });
+    await page.waitForFunction(() => (window as W).__game!.fight!.player!.pose().pos[2] > -85, undefined, { timeout: 60_000 });
     await page.keyboard.up('KeyW');
     const end = await where();
-    expect(end.pos[1] - start.pos[1]).toBeGreaterThan(0.8);
+    expect(start.pos[1] - end.pos[1]).toBeGreaterThan(1);
     expect(Math.abs(end.above - start.above)).toBeLessThan(0.4); // still on the ground: not sunk, not flying
     expect(Math.abs(end.pos[0])).toBeLessThan(5);
+    expect(w.errors).toEqual([]);
+  });
+
+  test('zoom: holding Z or scrolling narrows the view, and letting go restores it', async ({ page }) => {
+    const w = watchErrors(page);
+    await startLevelByUi(page, 1);
+    const zoom = (): Promise<number> => game(page, (g) => g.fight!.zoom());
+    expect(await zoom()).toBe(1);
+    await page.mouse.move(640, 300);
+    await page.keyboard.down('KeyZ');
+    await expect.poll(zoom).toBeGreaterThan(5);
+    await page.keyboard.up('KeyZ');
+    await expect.poll(zoom).toBe(1);
+    await page.mouse.wheel(0, -100);
+    await expect.poll(zoom).toBeGreaterThan(1.2);
+    await page.mouse.wheel(0, 100);
+    await expect.poll(zoom).toBe(1);
     expect(w.errors).toEqual([]);
   });
 

@@ -3,7 +3,9 @@ import { createWorld, type SimTank, type SimWorld } from '../sim/world';
 import { firstCover, toTurretFrame, type Cover, type HitEvent } from '../sim/combat';
 import { EnemyController } from '../sim/enemyController';
 import { buildDesignMesh, disposeObject, type TankVisual } from '../render/tankMesh';
-import { buildScenery } from '../render/scenery';
+import { buildScenery, VIEW_DISTANCE } from '../render/scenery';
+import { shellPosition } from '../tank/ballistics';
+import { rayThrough, Zoom, ZOOM } from './zoom';
 import { raySolid, raySolids } from '../tank/geometry';
 import { gunSpec } from '../tank/parts';
 import type { LevelDef } from '../tank/levels';
@@ -21,7 +23,16 @@ const MAX_SHELL_MESHES = 64;
 const MAX_PARTICLES = 400;
 const FEED_LINES = 6;
 const FEED_SECONDS = 7;
-const FAR = 300;
+/** How far the cursor and the aim markers reach: just past the diagonal of the map. */
+const FAR = 1500;
+/** Length of the straight pieces a shell's path is checked in. */
+const PATH_STEP = 40;
+/** Diameter of an aim marker on the screen, in CSS pixels. */
+const MARKER_PIXELS = 18;
+/** Width of the chevron over an enemy, which at long range is only a few pixels itself. */
+const TAG_PIXELS = 12;
+/** The chase camera looks this far ahead of the tank, so that the distance fills most of the view. */
+const LOOK_AHEAD = 20;
 
 export interface FightState {
   /** null while the fight is running. */
@@ -38,6 +49,8 @@ export interface FightHandle {
   ready: Promise<void>;
   /** Available once `ready` has resolved, else null. */
   readonly world: SimWorld | null;
+  /** The view's magnification, 1 when not zoomed. */
+  zoom(): number;
   readonly player: SimTank | null;
   readonly enemies: SimTank[];
   state(): FightState;
@@ -114,6 +127,24 @@ export function pickPoint(origin: V3, dir: V3, targets: SimTank[], cover: Cover,
 }
 
 /**
+ * Where a shell leaving `pos` along unit `dir` at `speed` first strikes something, drop and all; the end
+ * of its path if it strikes nothing.
+ */
+export function impactPoint(pos: V3, dir: V3, speed: number, targets: SimTank[], cover: Cover): V3 {
+  const vel: V3 = [dir[0] * speed, dir[1] * speed, dir[2] * speed];
+  let from = pos;
+  for (let d = PATH_STEP; d <= FAR; d += PATH_STEP) {
+    const to = shellPosition(pos, vel, d / speed);
+    const seg: V3 = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+    const len = Math.hypot(...seg);
+    const hit = pickPoint(from, [seg[0] / len, seg[1] / len, seg[2] / len], targets, cover, len);
+    if (Math.hypot(hit[0] - from[0], hit[1] - from[1], hit[2] - from[2]) < len - 1e-6) return hit;
+    from = to;
+  }
+  return from;
+}
+
+/**
  * The point under the cursor, for the guns to aim at: `eye` and `dir` are the camera's ray through it.
  * Cover between the camera and the player's tank is ignored, or the guns would swing back at it.
  */
@@ -173,6 +204,7 @@ export function startFight(
   let paused = false;
   let simTime = 0;
   let cleanup: () => void = () => {};
+  const zoom = new Zoom();
 
   const handle: FightHandle = {
     ready: Promise.resolve(),
@@ -183,6 +215,7 @@ export function startFight(
       return player;
     },
     enemies,
+    zoom: () => zoom.level,
     state() {
       return {
         won,
@@ -255,7 +288,8 @@ export function startFight(
     }
 
     // Shells.
-    const shellGeo = new THREE.BoxGeometry(0.1, 0.1, 0.7);
+    // A tracer streak trailing behind the shell, long enough to be followed at range.
+    const shellGeo = new THREE.BoxGeometry(0.14, 0.14, 6).translate(0, 0, -3);
     const shellMats = { player: new THREE.MeshBasicMaterial({ color: 0xffee66 }), enemy: new THREE.MeshBasicMaterial({ color: 0xff7a4a }) };
     const shellMeshes: THREE.Mesh[] = [];
     for (let i = 0; i < MAX_SHELL_MESHES; i++) {
@@ -274,9 +308,11 @@ export function startFight(
     ): void => {
       if (particles.length >= MAX_PARTICLES) return;
       const opacity = o.opacity ?? 0.9;
+      // Hits and fires far off are drawn bigger than life, or they could not be seen.
+      const far = Math.max(1, Math.min(3.5, camera.position.distanceTo(at) / 90));
       const mesh = new THREE.Mesh(particleGeo, new THREE.MeshBasicMaterial({ color: o.color, transparent: true, opacity, depthWrite: false }));
       mesh.position.copy(at);
-      mesh.scale.setScalar(o.size);
+      mesh.scale.setScalar(o.size * far);
       scene.add(mesh);
       particles.push({ mesh, vel: o.vel ?? new THREE.Vector3(), age: 0, life: o.life, grow: o.grow ?? 1, opacity, gravity: o.gravity ?? 0 });
     };
@@ -322,12 +358,20 @@ export function startFight(
       }
     };
 
-    // Aim markers: one per player gun, drawn on top of everything.
-    const markerGeo = new THREE.SphereGeometry(0.5, 12, 8);
+    // Aim markers: one ring per player gun where its shell would land, drawn on top of everything and the
+    // same size on the screen at any range, so that the target shows through it.
+    const markerGeo = new THREE.RingGeometry(0.36, 0.5, 24);
     const markers = me.guns.map((g) => {
       const m = new THREE.Mesh(
         markerGeo,
-        new THREE.MeshBasicMaterial({ color: g.slot === 'turret' ? 0xffa030 : 0x40d0ff, transparent: true, opacity: 0.85, depthTest: false }),
+        new THREE.MeshBasicMaterial({
+          color: g.slot === 'turret' ? 0xffa030 : 0x40d0ff,
+          transparent: true,
+          opacity: 0.95,
+          depthTest: false,
+          fog: false,
+          side: THREE.DoubleSide,
+        }),
       );
       m.renderOrder = 999;
       m.name = `marker-${g.slot}`;
@@ -335,7 +379,19 @@ export function startFight(
       return { slot: g.slot, mesh: m };
     });
 
-    const camera = new THREE.PerspectiveCamera(60, size().w / size().h, 0.1, 500);
+    // A chevron over each enemy that is still alive.
+    const tagGeo = new THREE.BufferGeometry();
+    tagGeo.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, 1.5, 0, 0, 0.8, 0, 0.5, 1.5, 0], 3));
+    const tagMat = new THREE.MeshBasicMaterial({ color: 0xff4030, depthTest: false, fog: false, side: THREE.DoubleSide });
+    const tags = enemies.map((tank) => {
+      const m = new THREE.Mesh(tagGeo, tagMat);
+      m.renderOrder = 998;
+      m.name = 'enemy-tag';
+      scene.add(m);
+      return { tank, mesh: m };
+    });
+
+    const camera = new THREE.PerspectiveCamera(ZOOM.FOV, size().w / size().h, 0.5, VIEW_DISTANCE);
     const hud = createHud(container, {
       onResume: () => setPaused(false),
       onQuit: () => opts.onExit(),
@@ -381,6 +437,10 @@ export function startFight(
       else if (e.button === 2) fireHull = false;
     };
     const onContext = (e: Event): void => e.preventDefault();
+    const onWheel = (e: WheelEvent): void => {
+      e.preventDefault();
+      if (!paused) zoom.wheel(e.deltaY);
+    };
     const onResize = (): void => {
       const s = size();
       renderer.setSize(s.w, s.h);
@@ -394,6 +454,7 @@ export function startFight(
     canvas.addEventListener('mousemove', onMove);
     canvas.addEventListener('mousedown', onDown);
     canvas.addEventListener('contextmenu', onContext);
+    canvas.addEventListener('wheel', onWheel, { passive: false });
     window.addEventListener('mouseup', onUp);
 
     const raycaster = new THREE.Raycaster();
@@ -415,14 +476,24 @@ export function startFight(
     };
 
     const updateMarkers = (): void => {
+      // World size per metre of depth of MARKER_PIXELS on the screen.
+      const scale = (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * MARKER_PIXELS) / size().h;
+      for (const tag of tags) {
+        tag.mesh.visible = !tag.tank.dead;
+        const [x, y, z] = tag.tank.pose().pos;
+        tag.mesh.position.set(x, y + 2.5, z);
+        const depth = tag.mesh.position.distanceTo(camera.position);
+        tag.mesh.scale.setScalar(depth * ((scale * TAG_PIXELS) / MARKER_PIXELS));
+        tag.mesh.quaternion.copy(camera.quaternion);
+      }
       for (const mk of markers) {
         const m = me.muzzle(mk.slot);
         mk.mesh.visible = !!m && !me.dead;
-        if (!m) continue;
-        const p = pickPoint(m.pos, m.dir, enemies, w);
-        mk.mesh.position.set(...p);
-        const dist = Math.hypot(p[0] - m.pos[0], p[1] - m.pos[1], p[2] - m.pos[2]);
-        mk.mesh.scale.setScalar(Math.max(0.12, dist * 0.008));
+        const gun = mk.slot === 'turret' ? me.design.turret?.gun : me.design.casemate?.gun;
+        if (!m || !gun) continue;
+        mk.mesh.position.set(...impactPoint(m.pos, m.dir, gunSpec(gun).shellSpeed, enemies, w));
+        mk.mesh.scale.setScalar(mk.mesh.position.distanceTo(camera.position) * scale);
+        mk.mesh.quaternion.copy(camera.quaternion);
       }
     };
 
@@ -463,7 +534,6 @@ export function startFight(
     };
 
     const camPos = new THREE.Vector3();
-    const look = new THREE.Vector3();
     const tmp = new THREE.Vector3();
     let firstFrame = true;
     let acc = 0;
@@ -549,9 +619,7 @@ export function startFight(
 
     const updateCamera = (dt: number): void => {
       const yaw = me.headingYaw();
-      const fwd = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
       const pos = me.pose().pos;
-      const centre = new THREE.Vector3(...pos).add(new THREE.Vector3(0, 1.3, 0));
       const target = tmp.set(...chasePosition(pos, yaw, w));
       if (firstFrame) camPos.copy(target);
       else camPos.lerp(target, 1 - Math.exp(-4 * dt));
@@ -559,8 +627,19 @@ export function startFight(
       // Easing toward the target must not cut through a crest or a stone.
       camPos.y = Math.max(camPos.y, cameraFloor(w, camPos.x, camPos.z));
       camera.position.copy(camPos);
-      look.copy(centre).addScaledVector(fwd, 5);
-      camera.lookAt(look);
+      // The chase view looks past the tank; zooming turns and narrows it toward the cursor.
+      const dx = pos[0] + Math.sin(yaw) * LOOK_AHEAD - camPos.x;
+      const dy = pos[1] + 1.3 - camPos.y;
+      const dz = pos[2] + Math.cos(yaw) * LOOK_AHEAD - camPos.z;
+      const chase = { yaw: Math.atan2(dx, dz), pitch: Math.atan2(dy, Math.hypot(dx, dz)) };
+      zoom.update(paused ? 0 : dt, keys.has('KeyZ'), mouse.x, mouse.y, chase, camera.aspect);
+      if (camera.fov !== THREE.MathUtils.radToDeg(zoom.fov)) {
+        camera.fov = THREE.MathUtils.radToDeg(zoom.fov);
+        camera.updateProjectionMatrix();
+      }
+      const d = rayThrough(zoom.look(chase), zoom.fov, camera.aspect, 0, 0);
+      camera.lookAt(camPos.x + d[0], camPos.y + d[1], camPos.z + d[2]);
+      camera.updateMatrixWorld();
     };
 
     const hudView = (): HudView => {
@@ -583,6 +662,7 @@ export function startFight(
         rows: componentRows(me.design, me.damage),
         feed: feed.filter((f) => simTime - f.at < FEED_SECONDS),
         status: reasons.join(' | '),
+        zoom: zoom.level,
       };
     };
 
@@ -611,6 +691,7 @@ export function startFight(
       window.removeEventListener('blur', onBlur);
       window.removeEventListener('resize', onResize);
       window.removeEventListener('mouseup', onUp);
+      canvas.removeEventListener('wheel', onWheel);
       hud.dispose();
       for (const v of views) disposeObject(v.visual.root);
       shellGeo.dispose();
@@ -618,6 +699,8 @@ export function startFight(
       shellMats.enemy.dispose();
       particleGeo.dispose();
       markerGeo.dispose();
+      tagGeo.dispose();
+      tagMat.dispose();
       for (const f of particles) (f.mesh.material as THREE.Material).dispose();
       for (const mk of markers) (mk.mesh.material as THREE.Material).dispose();
       scenery.dispose();

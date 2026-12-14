@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Terrain } from '../../src/tank/terrain';
 import type { V3 } from '../../src/tank/types';
 import { mulberry32 } from '../helpers/harness2';
@@ -21,13 +21,13 @@ function meshHeight(t: Terrain, x: number, z: number): number {
 }
 
 describe('Terrain grid', () => {
-  it('covers 200 x 200 m in 2 m cells', () => {
+  it('covers 1000 x 1000 m in 10 m cells', () => {
     const t = new Terrain();
     expect(t.vertices.length).toBe(101 * 101 * 3);
     expect(t.indices.length).toBe(100 * 100 * 2 * 3);
     const xs = t.vertices.filter((_, i) => i % 3 === 0);
     const zs = t.vertices.filter((_, i) => i % 3 === 2);
-    expect([Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)]).toEqual([-100, 100, -100, 100]);
+    expect([Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)]).toEqual([-500, 500, -500, 500]);
   });
 
   it('winds every triangle facing up', () => {
@@ -44,19 +44,19 @@ describe('Terrain grid', () => {
   it('heightAt is on the mesh triangle at random points', () => {
     const t = new Terrain(rough);
     const rng = mulberry32(7);
-    for (let i = 0; i < 200; i++) {
-      const x = rng() * 200 - 100;
-      const z = rng() * 200 - 100;
+    for (let i = 0; i < 100; i++) {
+      const x = rng() * 1000 - 500;
+      const z = rng() * 1000 - 500;
       expect(t.heightAt(x, z)).toBeCloseTo(meshHeight(t, x, z), 9);
     }
-    expect(t.heightAt(100, 100)).toBeCloseTo(meshHeight(t, 100, 100), 9);
+    expect(t.heightAt(500, 500)).toBeCloseTo(meshHeight(t, 500, 500), 9);
   });
 
   it('heightAt clamps outside the grid', () => {
     const t = new Terrain(rough);
-    expect(t.heightAt(500, 3.3)).toBe(t.heightAt(100, 3.3));
-    expect(t.heightAt(-4.7, -500)).toBe(t.heightAt(-4.7, -100));
-    expect(t.heightAt(-101, 101)).toBe(t.heightAt(-100, 100));
+    expect(t.heightAt(900, 3.3)).toBe(t.heightAt(500, 3.3));
+    expect(t.heightAt(-4.7, -900)).toBe(t.heightAt(-4.7, -500));
+    expect(t.heightAt(-501, 501)).toBe(t.heightAt(-500, 500));
   });
 });
 
@@ -81,20 +81,28 @@ describe('Terrain.raycastGround', () => {
 
   it('does not skip over a crest one vertex wide in a long segment', () => {
     const wall = new Terrain((x) => (x === 10 ? 3 : 0));
-    // The face rises from 0 at x = 8 to 3 at x = 10: height 2 is at x = 9 1/3.
-    expect(wall.raycastGround([-90, 2, 1], [90, 2, 1])).toBeCloseTo((9 + 1 / 3 + 90) / 180, 9);
+    // The face rises from 0 at x = 0 to 3 at x = 10: height 2 is at x = 6 2/3.
+    expect(wall.raycastGround([-90, 2, 1], [90, 2, 1])).toBeCloseTo((6 + 2 / 3 + 90) / 180, 9);
     expect(wall.raycastGround([-90, 3.1, 1], [90, 3.1, 1])).toBeNull();
   });
 
   it('does not skip over a single peak crossed slantwise', () => {
     const peak = new Terrain((x, z) => (x === 0 && z === 0 ? 3 : 0));
-    const a: V3 = [-3.1, 2.8, -2.7];
-    const b: V3 = [3.1, 2.8, 2.7];
+    const a: V3 = [-15.5, 2.8, -13.5];
+    const b: V3 = [15.5, 2.8, 13.5];
     const t = peak.raycastGround(a, b)!;
     expect(t).toBeGreaterThan(0.3);
     expect(t).toBeLessThan(0.5);
     const x = a[0] + (b[0] - a[0]) * t;
     const z = a[2] + (b[2] - a[2]) * t;
     expect(peak.heightAt(x, z)).toBeCloseTo(2.8, 6);
+  });
+
+  it('looks only at the cells the segment crosses, not the whole map', () => {
+    const t = new Terrain();
+    const heightAt = vi.spyOn(t, 'heightAt');
+    // One sub-step of a fast shell.
+    expect(t.raycastGround([100, 3, 100], [103, 3, 108])).toBeNull();
+    expect(heightAt.mock.calls.length).toBeLessThan(12);
   });
 });

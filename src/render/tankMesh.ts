@@ -1,5 +1,6 @@
 // Low-poly mesh of a parametric design, in design coordinates (+z forward, +y up).
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { deckY, internalBox } from '../tank/design';
 import { bounds, boundsOf, buildSolid, hullSolids, raySolids, type Solid } from '../tank/geometry';
 import { gunSpec, size } from '../tank/parts';
@@ -156,19 +157,22 @@ function wheel(name: 'roadWheel' | 'sprocket' | 'idler', radius: number, width: 
   return w;
 }
 
-/** A closed band around the wheels, one box per outline edge. */
+/**
+ * A closed band around the wheels, one box per outline edge, merged into one mesh: a track has dozens
+ * of links, far too many to draw one by one for tanks that are a few pixels across.
+ */
 function trackBand(circles: Circle[], width: number): THREE.Group {
   const band = new THREE.Group();
   const loop = trackLoop(circles.map((c) => ({ ...c, r: c.r + TRACK_THICKNESS / 2 })));
-  const material = mat(RUBBER);
-  loop.forEach(([z, y], i) => {
+  const links = loop.map(([z, y], i) => {
     const [z2, y2] = loop[(i + 1) % loop.length];
     const length = Math.hypot(z2 - z, y2 - y);
-    const link = new THREE.Mesh(new THREE.BoxGeometry(width, TRACK_THICKNESS, length + 0.02), material);
-    link.position.set(0, (y + y2) / 2, (z + z2) / 2);
-    link.rotation.x = -Math.atan2(y2 - y, z2 - z);
-    band.add(link);
+    return new THREE.BoxGeometry(width, TRACK_THICKNESS, length + 0.02)
+      .rotateX(-Math.atan2(y2 - y, z2 - z))
+      .translate(0, (y + y2) / 2, (z + z2) / 2);
   });
+  band.add(new THREE.Mesh(mergeGeometries(links), mat(RUBBER)));
+  for (const g of links) g.dispose();
   return band;
 }
 
