@@ -1,6 +1,6 @@
 // Penetration and internal damage. Pure: no three, no Rapier, no sim.
 import { computeStats, internalBox, turretPivot } from './design';
-import { boundsOf, hullSolids, type Face } from './geometry';
+import { boundsOf, hullSolids, plateThickness, type Face } from './geometry';
 import { fuelSpec } from './parts';
 import { runningLayout, trackCircles, TRACK_THICKNESS } from './running';
 import type { Design, Internal, V3 } from './types';
@@ -144,9 +144,9 @@ export function applyShell(
 ): { result: HitResult; damaged: string[] } {
   const armor = hit.solid === 'hull' ? d.hull.armor : d.turret?.armor;
   if (!armor) return { result: 'bounced', damaged: [] };
-  const cls = hit.face.cls === 'bottom' ? 'top' : hit.face.cls;
-  let thickness = armor[cls];
-  if (hit.face.cls === 'front' && hit.mantlet !== undefined) thickness = Math.max(thickness, hit.mantlet);
+  let thickness = plateThickness(armor, hit.face.cls);
+  const gunPlate = hit.face.cls === 'front' || hit.face.cls === 'cheek';
+  if (gunPlate && hit.mantlet !== undefined) thickness = Math.max(thickness, hit.mantlet);
   const len = Math.hypot(...hit.dir) || 1;
   const dir: V3 = [hit.dir[0] / len, hit.dir[1] / len, hit.dir[2] / len];
   const cos = Math.abs(dot(hit.face.normal, dir));

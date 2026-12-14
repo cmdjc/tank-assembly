@@ -1,8 +1,8 @@
 // The builder's state and edit rules; no DOM.
 import { cloneDesign, computeStats, internalFits, ringFits, validate, type Stats } from '../tank/design';
-import { boundsOf, buildSolid, hullSolids, raySolids } from '../tank/geometry';
+import { boundsOf, buildSolid, hullSolids, raySolids, turretSolidOf } from '../tank/geometry';
 import { endsFit } from '../tank/running';
-import { LIMITS, type Design, type Internal, type Shape, type ShapePoint, type V3 } from '../tank/types';
+import { LIMITS, type Cheek, type Design, type Internal, type Shape, type ShapePoint, type V3 } from '../tank/types';
 
 export type ShapeTarget = 'hull' | 'upper' | 'turret';
 
@@ -10,6 +10,18 @@ export const clampTo = (v: number, key: string): number => Math.min(Math.max(v, 
 
 export const shapeOf = (d: Design, target: ShapeTarget): Shape | null =>
   target === 'hull' ? d.hull.shape : target === 'upper' ? d.hull.upper : (d.turret?.shape ?? null);
+
+/** The stored cheek of a body; zero by zero when it has none. */
+export const cheekOf = (d: Design, target: ShapeTarget): Cheek =>
+  (target === 'hull' ? d.hull.cheek : target === 'upper' ? d.hull.upperCheek : d.turret?.cheek) ?? { depth: 0, width: 0 };
+
+function putCheek(d: Design, target: ShapeTarget, cheek: Cheek | undefined): void {
+  const [owner, key] =
+    target === 'turret' ? [d.turret!, 'cheek' as const] : [d.hull, target === 'hull' ? ('cheek' as const) : ('upperCheek' as const)];
+  const o = owner as Partial<Record<typeof key, Cheek>>;
+  if (cheek) o[key] = cheek;
+  else delete o[key];
+}
 
 function clampPoint(p: ShapePoint, target: ShapeTarget): ShapePoint {
   const key = target === 'turret' ? 'turret' : 'hull';
@@ -76,10 +88,43 @@ export class BuilderModel {
     return this.reshape(target, (shape) => shape.filter((_, i) => i !== index));
   }
 
+  cheek(target: ShapeTarget): Cheek {
+    return cheekOf(this.current, target);
+  }
+
+  /**
+   * Sets a cheek's depth, width or both, clamped so the plates stop at the centreline and the rear.
+   * The first value given to a body without a cheek sets the other to match (a 45 degree plate), for
+   * as long as that gesture lasts. False if there is no such body or a value is not finite.
+   */
+  setCheek(target: ShapeTarget, patch: Partial<Cheek>): boolean {
+    const shape = shapeOf(this.current, target);
+    if (!shape || !Object.values(patch).every((v) => Number.isFinite(v))) return false;
+    const before = cheekOf(this.dragStart ?? this.current, target);
+    const next = { ...cheekOf(this.current, target), ...patch };
+    if (patch.depth === undefined && before.depth === 0 && patch.width !== undefined) next.depth = patch.width;
+    if (patch.width === undefined && before.width === 0 && patch.depth !== undefined) next.width = patch.depth;
+    const zs = shape.map((p) => p.z);
+    const limit = (v: number, max: number): number => Math.round(Math.min(Math.max(v, 0), max) * 1000) / 1000;
+    const cheek = {
+      depth: limit(next.depth, Math.max(...zs) - Math.min(...zs)),
+      width: limit(next.width, Math.max(...shape.map((p) => p.w))),
+    };
+    const draft = cloneDesign(this.current);
+    putCheek(draft, target, cheek.depth > 0 || cheek.width > 0 ? cheek : undefined);
+    this.commit(draft);
+    return true;
+  }
+
   /** Adds or removes the superstructure block. A new one sits on the lower hull's flat top. */
   setUpper(on: boolean): void {
     if (!on) {
-      if (this.current.hull.upper) this.update((d) => void (d.hull.upper = null));
+      if (this.current.hull.upper) {
+        this.update((d) => {
+          d.hull.upper = null;
+          delete d.hull.upperCheek;
+        });
+      }
       return;
     }
     if (this.current.hull.upper) return;
@@ -121,7 +166,7 @@ export class BuilderModel {
   addInternal(kind: Internal['kind'], mount: 'hull' | 'turret' = 'hull'): string | null {
     const d = this.current;
     if (mount === 'turret' && (!d.turret || kind !== 'ammo')) return null;
-    const solids = mount === 'turret' ? [buildSolid(d.turret!.shape)].filter((x) => x !== null) : hullSolids(d);
+    const solids = mount === 'turret' ? [turretSolidOf(d)].filter((x) => x !== null) : hullSolids(d);
     const box = boundsOf(solids);
     if (!box) return null;
     let n = 1;
@@ -215,7 +260,8 @@ export class BuilderModel {
     const ys: number[] = [];
     for (let k = 0; k * 0.05 <= top; k++) {
       const y = Math.round(k * 5) / 100;
-      if (raySolids(solids, [0, y, 100], [0, y, -100])?.face.cls === 'front') ys.push(y);
+      const plate = raySolids(solids, [0, y, 100], [0, y, -100])?.face.cls;
+      if (plate === 'front' || plate === 'cheek') ys.push(y);
     }
     draft.casemate = { gun: { caliber: 75, length: 32, mantlet: 60 }, y: ys.length ? ys[Math.floor(ys.length / 2)] : 0.5 };
     this.commit(draft);
