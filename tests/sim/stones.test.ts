@@ -4,7 +4,7 @@ import { computeStats } from '../../src/tank/design';
 import { boundsOf } from '../../src/tank/geometry';
 import { LEVELS } from '../../src/tank/levels';
 import { casematePreset, leePreset, scoutPreset } from '../../src/tank/presets';
-import type { Stone } from '../../src/tank/scenery';
+import { levelScenery, type Stone } from '../../src/tank/scenery';
 import { Terrain } from '../../src/tank/terrain';
 import type { Design } from '../../src/tank/types';
 import { run, upY } from '../helpers/simRun';
@@ -113,16 +113,17 @@ describe('stones and tanks', () => {
 
   it('stops a tank on a level 2 hill', async () => {
     const w = await createWorld();
-    w.loadLevel(LEVELS[1]);
-    const t = w.spawnOnGround(scoutPreset(), [0, 0, 0], 'player');
-    const s = { x: 0, z: 15, r: 1.2, h: 1.5 };
+    w.setTerrain(levelScenery(LEVELS[1]).terrain);
+    // Facing up the flank of the east ridge.
+    const t = w.spawnOnGround(scoutPreset(), [180, 0, 60], 'player', Math.PI / 2);
+    const s = { x: 195, z: 60, r: 1.2, h: 1.5 };
     w.addStone(s);
     run(w, 1);
     const { deepest, minUp } = ram(w, t, s);
     expect(deepest).toBeGreaterThan(-0.1);
     expect(overlap(t, s)).toBeLessThan(0.15);
     expect(minUp).toBeGreaterThan(0.9);
-    expect(t.pose().pos[2]).toBeLessThan(s.z - s.r);
+    expect(t.pose().pos[0]).toBeLessThan(s.x - s.r);
   });
 
   it.each(PRESETS)('the bumper leaves the %s mass and inertia alone', async (_name, make) => {

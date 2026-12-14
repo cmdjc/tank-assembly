@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { cameraFloor, chasePosition, cursorPoint, pickPoint } from '../../src/ui/fight';
+import { cameraFloor, chasePosition, cursorPoint, impactPoint, pickPoint } from '../../src/ui/fight';
+import { shellDrop } from '../../src/tank/ballistics';
 import type { Cover } from '../../src/sim/combat';
 import { Terrain } from '../../src/tank/terrain';
 import type { V3 } from '../../src/tank/types';
@@ -67,7 +68,8 @@ describe('cursorPoint', () => {
   });
 
   it('ignores a crest behind the tank that hides the ground beyond', () => {
-    const ridge = new Terrain((_x, z) => Math.max(0, 5 - Math.abs(z + 6) * 2.5));
+    const ridge = new Terrain((_x, z) => (z === -10 ? 8 : 0));
+    expect(ridge.raycastGround([0, 1.3, 0], [0, 1.3, -20])).not.toBeNull(); // there is a crest behind the tank
     const p = cursorPoint(eye, at([0, 0, 10]), tank, [], cover({ terrain: ridge }));
     expect(p[2]).toBeCloseTo(10);
   });
@@ -84,6 +86,24 @@ describe('cursorPoint', () => {
   });
 });
 
+describe('impactPoint', () => {
+  const stone = { x: 0, z: 400, r: 1.5, h: 6 };
+
+  it('follows the drop of the shell out to long range', () => {
+    const p = impactPoint([0, 3, 0], [0, 0, 1], 400, [], cover({ stones: [stone] }));
+    expect(p[2]).toBeCloseTo(398.5, 1);
+    expect(p[1]).toBeCloseTo(3 - shellDrop(398.5, 400), 2);
+  });
+
+  it('lands on the ground where a level shot comes down to it', () => {
+    // 0.3 m of drop at 400 m/s: after sqrt(2 * 0.3) s, 310 m out.
+    const p = impactPoint([0, 0.3, 0], [0, 0, 1], 400, [], cover());
+    // The shell comes down at a grazing angle, so a millimetre of height is most of a metre of range.
+    expect(Math.abs(p[2] - 400 * Math.sqrt(0.6))).toBeLessThan(1);
+    expect(p[1]).toBeCloseTo(0, 2);
+  });
+});
+
 describe('chase camera', () => {
   it('sits behind and above the tank on flat ground', () => {
     const p = chasePosition([0, 1, 0], 0, cover());
@@ -93,7 +113,7 @@ describe('chase camera', () => {
   });
 
   it('rises until the ground behind the tank no longer hides it', () => {
-    const ridge = new Terrain((_x, z) => Math.max(0, 7 - Math.abs(z + 6) * 1.5));
+    const ridge = new Terrain((_x, z) => (z === -10 ? 7 : 0));
     const p = chasePosition([0, 1, 0], 0, cover({ terrain: ridge }));
     expect(p[1]).toBeGreaterThanOrEqual(ridge.heightAt(p[0], p[2]) + 1);
     expect(ridge.raycastGround([0, 2.3, 0], p)).toBeNull();

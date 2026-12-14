@@ -16,12 +16,6 @@ const PRESETS: [string, () => Design][] = [
 /** A uniform slope rising toward +z, flat below z = 0. */
 const ramp = (grade: number): Terrain => new Terrain((_x, z) => Math.max(0, z) * grade);
 
-async function level2(): Promise<SimWorld> {
-  const w = await createWorld();
-  w.loadLevel(LEVELS[1]);
-  return w;
-}
-
 describe('loadLevel', () => {
   it('has flat terrain and no props before a level is loaded', async () => {
     const w = await createWorld();
@@ -71,20 +65,31 @@ describe('spawnOnGround', () => {
   });
 });
 
+/** Level 2's ground without its props, so that no stone is in the way. */
+async function hills(): Promise<SimWorld> {
+  const w = await createWorld();
+  w.setTerrain(levelScenery(LEVELS[1]).terrain);
+  return w;
+}
+
+/** The flank of level 2's east ridge climbs toward +x, about 11 degrees here. */
+const EAST = Math.PI / 2;
+
 describe('driving on terrain', () => {
-  it.each(PRESETS)('%s climbs a level 2 hill and rests on it', async (_name, make) => {
-    const w = await level2();
-    const t = w.spawnOnGround(make(), [0, 0, 0], 'player');
+  it.each(PRESETS)('%s climbs a level 2 ridge and rests on it', async (_name, make) => {
+    const w = await hills();
+    const t = w.spawnOnGround(make(), [180, 0, 60], 'player', EAST);
     run(w, 1);
+    const from = t.pose().pos[1];
     t.setInput({ throttle: 0.4, steer: 0 });
     run(w, 10, () => {
-      if (t.pose().pos[2] > 13) t.setInput({ throttle: 0, steer: 0 });
+      if (t.pose().pos[0] > 193) t.setInput({ throttle: 0, steer: 0 });
     });
     run(w, 3);
     const rest = t.pose().pos;
-    expect(rest[2]).toBeGreaterThan(12);
-    expect(rest[2]).toBeLessThan(20);
-    expect(w.terrain.heightAt(rest[0], rest[2])).toBeGreaterThan(0.5);
+    expect(rest[0]).toBeGreaterThan(192);
+    expect(rest[0]).toBeLessThan(200);
+    expect(rest[1] - from).toBeGreaterThan(1.5);
 
     let lo = rest[1];
     let hi = rest[1];
@@ -99,9 +104,9 @@ describe('driving on terrain', () => {
     expect(upY(t)).toBeGreaterThan(0.95);
   });
 
-  it('never sinks or jumps while crossing level 2 hills at full throttle', async () => {
-    const w = await level2();
-    const t = w.spawnOnGround(scoutPreset(), [0, 0, 0], 'player');
+  it('never sinks or jumps while crossing level 2 slopes at full throttle', async () => {
+    const w = await hills();
+    const t = w.spawnOnGround(scoutPreset(), [180, 0, 60], 'player', EAST);
     run(w, 1);
     t.setInput({ throttle: 1, steer: 0 });
     let lowest = Infinity;
@@ -112,7 +117,7 @@ describe('driving on terrain', () => {
       lowest = Math.min(lowest, h);
       highest = Math.max(highest, h);
     });
-    expect(t.pose().pos[2]).toBeGreaterThan(20);
+    expect(t.pose().pos[0]).toBeGreaterThan(200);
     expect(lowest).toBeGreaterThan(0.2);
     expect(highest).toBeLessThan(1.5);
   });
@@ -129,20 +134,20 @@ describe('driving on terrain', () => {
   });
 
   it('puts a tank that got under the ground back on it', async () => {
-    const w = await level2();
-    const t = w.spawnOnGround(scoutPreset(), [0, 0, 20], 'player');
+    const w = await hills();
+    const t = w.spawnOnGround(scoutPreset(), [200, 0, 60], 'player');
     run(w, 1);
     const good = t.pose();
-    const ground = w.terrain.heightAt(0, 20);
-    t.setPose([0, ground - 1.5, 20], good.quat);
+    const ground = w.terrain.heightAt(200, 60);
+    t.setPose([200, ground - 1.5, 60], good.quat);
     run(w, 1);
     expect(t.pose().pos[1]).toBeGreaterThan(ground);
   });
 
   it('rights a tank that rolled over on a hill', async () => {
-    const w = await level2();
-    const t = w.spawnOnGround(scoutPreset(), [0, 0, 13], 'player');
-    t.setPose([0, w.terrain.heightAt(0, 13) + 2.5, 13], [0, 0, 1, 0]);
+    const w = await hills();
+    const t = w.spawnOnGround(scoutPreset(), [200, 0, 60], 'player');
+    t.setPose([200, w.terrain.heightAt(200, 60) + 2.5, 60], [0, 0, 1, 0]);
     run(w, 7);
     const p = t.pose().pos;
     expect(upY(t)).toBeGreaterThan(0.9);

@@ -6,7 +6,8 @@ type P = [number, number];
 
 const spawns = (l: LevelDef): P[] => [l.playerStart, ...l.enemies.map((e) => e.pos)].map((p) => [p[0], p[2]]);
 const dist = (a: { x: number; z: number }, [x, z]: P): number => Math.hypot(a.x - x, a.z - z);
-const inPlay = (p: { x: number; z: number }): boolean => Math.abs(p.x) < 30 && p.z > -10 && p.z < 50;
+/** The ground the two sides fight over. */
+const inPlay = (p: { x: number; z: number }): boolean => Math.abs(p.x) < 200 && p.z > -250 && p.z < 260;
 
 function segmentDist(p: { x: number; z: number }, [ax, az]: P, [bx, bz]: P): number {
   const [dx, dz] = [bx - ax, bz - az];
@@ -33,25 +34,19 @@ describe('level ground', () => {
 
   const level = LEVELS[1];
   const { terrain } = levelScenery(level);
+  const heights = terrain.vertices.filter((_, i) => i % 3 === 1);
 
-  it('level 2 has a crest of 1.8 m or more between the player and the enemies', () => {
-    let top = 0;
-    for (let x = -8; x <= 9; x++) for (let z = 8; z <= 30; z++) top = Math.max(top, terrain.heightAt(x, z));
-    expect(top).toBeGreaterThanOrEqual(1.8);
-  });
-
-  it('level 2 heights stay within 0..2.8 m and vanish towards the arena edge', () => {
+  it('level 2 has ridges and valleys of a few metres to 15 m, level towards the edge', () => {
+    const hi = heights.reduce((a, b) => Math.max(a, b));
+    const lo = heights.reduce((a, b) => Math.min(a, b));
+    expect(hi).toBeGreaterThanOrEqual(10);
+    expect(hi).toBeLessThanOrEqual(16);
+    expect(lo).toBeLessThanOrEqual(-4);
+    expect(lo).toBeGreaterThanOrEqual(-10);
     const v = terrain.vertices;
-    let [lo, hi, edge] = [0, 0, 0];
     for (let i = 0; i < v.length; i += 3) {
-      lo = Math.min(lo, v[i + 1]);
-      hi = Math.max(hi, v[i + 1]);
-      if (Math.abs(v[i]) > 85 || Math.abs(v[i + 2]) > 85) edge = Math.max(edge, v[i + 1]);
+      if (Math.abs(v[i]) >= 490 || Math.abs(v[i + 2]) >= 490) expect(v[i + 1]).toBe(0);
     }
-    expect(lo).toBe(0);
-    expect(hi).toBeGreaterThanOrEqual(2.2);
-    expect(hi).toBeLessThanOrEqual(2.8);
-    expect(edge).toBe(0);
   });
 
   it('level 2 slopes are under 15 degrees everywhere', () => {
@@ -67,24 +62,18 @@ describe('level ground', () => {
     expect((steepest * 180) / Math.PI).toBeLessThan(15);
   });
 
-  it('level 2 is very nearly flat within 6 m of every spawn', () => {
+  it('level 2 is flat within 8 m of every spawn', () => {
     for (const [sx, sz] of spawns(level)) {
-      let top = 0;
-      for (let x = -6; x <= 6; x += 0.5) {
-        for (let z = -6; z <= 6; z += 0.5) {
-          if (Math.hypot(x, z) <= 6) top = Math.max(top, terrain.heightAt(sx + x, sz + z));
-        }
+      for (let x = -8; x <= 8; x += 2) {
+        for (let z = -8; z <= 8; z += 2) expect(Math.abs(terrain.heightAt(sx + x, sz + z))).toBeLessThan(0.15);
       }
-      expect(top).toBeLessThan(0.15);
     }
   });
 
-  it('level 2: the central hill stops a low ray and lets a high one pass', () => {
-    const t = terrain.raycastGround([0, 1.2, 0], [0, 1.2, 38])!;
-    expect(t).toBeGreaterThan(0.1);
-    expect(t).toBeLessThan(0.5);
-    expect(terrain.heightAt(0, 38 * t)).toBeCloseTo(1.2, 5);
-    expect(terrain.raycastGround([0, 3, 0], [0, 3, 38])).toBeNull();
+  it('level 2: the ridges cut long sight lines, but the enemies are in view from the start', () => {
+    expect(terrain.raycastGround([-400, 2, 0], [400, 2, 0])).not.toBeNull();
+    const [[sx, sz], ...enemies] = spawns(level);
+    for (const [x, z] of enemies) expect(terrain.raycastGround([sx, 1.7, sz], [x, 1.7, z])).toBeNull();
   });
 });
 
@@ -107,11 +96,11 @@ describe('level props', () => {
       const all = [...stones, ...trees];
       const [start, ...enemies] = spawns(level);
 
-      it('has a few dozen stones and about a hundred trees of the right sizes', () => {
-        expect(stones.length).toBeGreaterThanOrEqual(30);
-        expect(stones.length).toBeLessThanOrEqual(60);
-        expect(trees.length).toBeGreaterThanOrEqual(90);
-        expect(trees.length).toBeLessThanOrEqual(160);
+      it('has a few hundred stones and over a thousand trees of the right sizes', () => {
+        expect(stones.length).toBeGreaterThanOrEqual(180);
+        expect(stones.length).toBeLessThanOrEqual(400);
+        expect(trees.length).toBeGreaterThanOrEqual(900);
+        expect(trees.length).toBeLessThanOrEqual(1600);
         for (const s of stones) {
           expect(s.r >= 0.7 && s.r <= 1.8 && s.h >= 1.2 && s.h <= 2.2).toBe(true);
         }
@@ -120,42 +109,58 @@ describe('level props', () => {
         }
       });
 
-      it('has several stones usable as cover, and fewer trees in the fighting area', () => {
-        expect(stones.filter(inPlay).length).toBeGreaterThanOrEqual(8);
-        const play = 60 * 60;
-        const inside = trees.filter(inPlay).length / play;
-        const outside = trees.filter((t) => !inPlay(t)).length / (180 * 180 - play);
-        expect(inside).toBeLessThan(outside / 2);
-      });
-
-      it('keeps stones 4 m clear of the lines from the start to the enemies', () => {
-        for (const s of stones) {
-          for (const e of enemies) expect(segmentDist(s, start, e) - s.r).toBeGreaterThanOrEqual(4);
+      it('gathers them in rock clusters, tree lines and groves, spread over the whole map', () => {
+        for (const [list, near] of [
+          [stones, 12],
+          [trees, 10],
+        ] as const) {
+          const close = list.filter((p) => list.some((q) => q !== p && Math.hypot(p.x - q.x, p.z - q.z) < near));
+          expect(close.length).toBeGreaterThan(0.75 * list.length);
+          for (const [sx, sz] of [
+            [-1, -1],
+            [-1, 1],
+            [1, -1],
+            [1, 1],
+          ]) {
+            expect(list.filter((p) => p.x * sx > 100 && p.z * sz > 100).length).toBeGreaterThan(0.04 * list.length);
+          }
         }
       });
 
-      it('keeps the spawns clear for 6 m', () => {
+      it('has stones usable as cover between the two sides', () => {
+        expect(stones.filter(inPlay).length).toBeGreaterThanOrEqual(50);
+      });
+
+      it('keeps stones 4 m, trees 12 m and walls 4 m clear of the lines from the start to the enemies', () => {
+        for (const e of enemies) {
+          for (const s of stones) expect(segmentDist(s, start, e) - s.r).toBeGreaterThanOrEqual(4);
+          for (const t of trees) expect(segmentDist(t, start, e) - t.r).toBeGreaterThanOrEqual(12);
+          for (const o of level.obstacles) {
+            const centre = { x: o.center[0], z: o.center[2] };
+            expect(segmentDist(centre, start, e) - Math.max(o.half[0], o.half[2])).toBeGreaterThanOrEqual(4);
+          }
+        }
+      });
+
+      it('keeps the spawns clear for 10 m', () => {
         for (const p of all) {
-          for (const at of [start, ...enemies]) expect(dist(p, at) - p.r).toBeGreaterThanOrEqual(6);
+          for (const at of [start, ...enemies]) expect(dist(p, at) - p.r).toBeGreaterThanOrEqual(10);
         }
       });
 
       it('overlaps nothing: stones, trees and obstacles', () => {
-        stones.forEach((s, i) => {
-          for (const o of stones.slice(i + 1)) expect(dist(s, [o.x, o.z])).toBeGreaterThan(s.r + o.r);
-          for (const t of trees) expect(dist(s, [t.x, t.z])).toBeGreaterThan(s.r + t.r);
-        });
-        trees.forEach((t, i) => {
-          for (const o of trees.slice(i + 1)) expect(dist(t, [o.x, o.z])).toBeGreaterThan(t.r + o.r);
-        });
-        for (const p of all) {
+        const sorted = [...all].sort((a, b) => a.x - b.x);
+        sorted.forEach((p, i) => {
+          for (let j = i + 1; j < sorted.length && sorted[j].x - p.x < 4; j++) {
+            expect(Math.hypot(p.x - sorted[j].x, p.z - sorted[j].z)).toBeGreaterThan(p.r + sorted[j].r);
+          }
           for (const o of level.obstacles) expect(boxDist(p, o)).toBeGreaterThan(p.r);
-        }
+        });
       });
 
-      it('stays inside 90 m', () => {
+      it('stays on the part of the map tanks can reach', () => {
         for (const p of all) {
-          expect(Math.max(Math.abs(p.x), Math.abs(p.z)) + p.r).toBeLessThan(90);
+          expect(Math.max(Math.abs(p.x), Math.abs(p.z)) + p.r).toBeLessThan(480);
         }
       });
     });
