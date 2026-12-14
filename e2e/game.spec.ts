@@ -517,3 +517,76 @@ test.describe('tank assembly', () => {
     expect(w.errors).toEqual([]);
   });
 });
+
+test.describe('fight views', () => {
+  type ViewHook = HookFight & {
+    view(): { name: string; status: string };
+    sighting(): { shown: boolean; marker: boolean }[];
+    player: HookTank & { damage: { open: boolean; parts: Record<string, number> } };
+    enemies: (HookTank & { setPose(pos: V3, quat: number[]): void })[];
+  };
+  const view = (page: Page): Promise<{ name: string; status: string }> =>
+    page.evaluate(() => ((window as W).__game!.fight as ViewHook).view());
+
+  test('keys 1 to 4 switch the crew views and H opens and closes the hatches', async ({ page }) => {
+    const w = watchErrors(page);
+    await startLevelByUi(page, 1);
+    const overlay = page.getByTestId('view-overlay');
+    const title = page.getByTestId('view-title');
+    const optics = page.getByTestId('hud-optics');
+    await expect(overlay).toBeHidden();
+    await expect(optics).toContainText('View: Chase');
+
+    await page.keyboard.press('Digit2');
+    await expect(overlay).toHaveAttribute('data-mask', 'slit');
+    await expect(title).toHaveText('Driver: Opening visor');
+    await page.keyboard.press('KeyH');
+    await expect(overlay).toHaveAttribute('data-mask', 'visor-open');
+    await expect(optics).toContainText('Hatches OPEN');
+    expect(await page.evaluate(() => ((window as W).__game!.fight as ViewHook).player.damage.open)).toBe(true);
+    await page.keyboard.press('KeyH');
+    await expect(overlay).toHaveAttribute('data-mask', 'slit');
+    await expect(optics).toContainText('Hatches shut');
+
+    await page.keyboard.press('Digit3');
+    await expect(overlay).toHaveAttribute('data-mask', 'cupola-slits');
+    await expect(title).toContainText('Commander');
+    await page.keyboard.press('Digit4');
+    await expect(overlay).toHaveAttribute('data-mask', 'telescopic');
+    await expect(page.getByTestId('reticle')).toBeAttached();
+    await expect(page.getByTestId('range')).toHaveCount(0); // no rangefinder, no distance
+    expect(await view(page)).toEqual({ name: 'gunner', status: 'ok' });
+    // Zoom behind optics only leans in a little.
+    await page.keyboard.down('KeyZ');
+    await expect.poll(() => game(page, (g) => g.fight!.zoom())).toBe(2);
+    await page.keyboard.up('KeyZ');
+
+    // A destroyed part loses its view.
+    await page.evaluate(() => {
+      const parts = ((window as W).__game!.fight as ViewHook).player.damage.parts;
+      for (const id in parts) parts[id] = 0;
+    });
+    await expect(page.getByTestId('view-message')).toContainText('destroyed');
+    await page.keyboard.press('Digit1');
+    await expect(overlay).toBeHidden();
+    expect(w.errors).toEqual([]);
+  });
+
+  test('an enemy is drawn only while seen, and leaves a last-seen marker', async ({ page }) => {
+    const w = watchErrors(page);
+    await startLevelByUi(page, 1);
+    const sighting = (): Promise<{ shown: boolean; marker: boolean }> =>
+      page.evaluate(() => ((window as W).__game!.fight as ViewHook).sighting()[0]);
+    await expect.poll(sighting).toEqual({ shown: true, marker: false });
+    // Blind the crew: the enemy vanishes and its last place is marked for a few seconds.
+    await page.evaluate(() => {
+      const f = (window as W).__game!.fight as ViewHook;
+      f.enemies[0].ammo = 0; // a shot would give it away
+      for (const id in f.player.damage.parts) f.player.damage.parts[id] = 0;
+    });
+    await expect.poll(sighting).toEqual({ shown: false, marker: true });
+    await expect.poll(sighting, { timeout: 45_000 }).toEqual({ shown: false, marker: false });
+    await expect(page.getByTestId('hud-enemies')).toHaveText('Enemies left: 1/1');
+    expect(w.errors).toEqual([]);
+  });
+});
