@@ -8,9 +8,13 @@
   strong, can be opened to see more).
 - Parts are dragged onto the armor, with sliders for size and type.
 - They are hittable and breakable.
+- **Maps are much larger,** so tanks are seen and fought at a distance, like real tank battles.
 - The chase camera stays, showing only spotted enemies. A lost enemy leaves a faded last-seen marker.
 
 ## Defaults (not discussed; change on request)
+- Maps are 1000 x 1000 m (now 200 x 200 m). Fights open with tanks 300 to 500 m apart.
+- Shells become several times faster so they stay nearly flat at that range.
+- Sight ranges and magnification are scaled to these distances.
 - One driver viewport on the hull (required), at most one cupola, at most one sight per gun. A gun
   without a sight still fires but its crew spots nothing through it.
 - Presets, enemy tanks and existing saves get sensible parts added automatically.
