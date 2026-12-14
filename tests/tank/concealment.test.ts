@@ -157,12 +157,22 @@ describe('the factor on view range', () => {
     }
   });
 
-  it('takes less than a quarter off a plain still tank in the open, so that it can still be found', () => {
+  it('leaves a plain still tank in the open at its full distance, so that it can still be found', () => {
     for (let x = -200; x <= 200; x += 40) {
-      for (const d of [scoutPreset(), casematePreset(), leePreset()]) {
-        expect(of(target(d, { pos: [x, 0.6, x / 2] })).factor).toBeGreaterThan(0.76);
+      for (const d of [scoutPreset(), casematePreset(), leePreset(), painted([GROUND])]) {
+        expect(of(target(d, { pos: [x, 0.6, x / 2] })).factor).toBeGreaterThan(0.97);
       }
     }
+  });
+
+  it('takes a fair part off for any one kind of deliberate camouflage', () => {
+    const pattern = painted([GROUND, GROUND + 0x020202], 'blotches');
+    const netted = { ...painted([GROUND]), nets: 'both' as const };
+    for (const d of [pattern, netted]) {
+      expect(of(target(d)).factor).toBeLessThan(0.85);
+      expect(of(target(d)).factor).toBeGreaterThan(0.65);
+    }
+    expect(of(target(scoutPreset()), clump).factor).toBeLessThan(0.8);
   });
 
   it('is about a half for a well camouflaged still tank, and never lower', () => {
@@ -177,7 +187,7 @@ describe('the factor on view range', () => {
     const c = of(target(hidden(), { nets: 'none', foliage: [] }));
     const w = CONCEALMENT.WEIGHT;
     const product = (1 - w.paint * c.paint) * (1 - w.still * c.still) * (1 - w.size * c.size) * (1 - w.cover * c.cover) * (1 - w.vegetation * c.vegetation);
-    expect(c.factor).toBeCloseTo(Math.max(CONCEALMENT.FLOOR, product), 10);
+    expect(c.factor).toBeCloseTo(Math.min(1, Math.max(CONCEALMENT.FLOOR, product / CONCEALMENT.ORDINARY)), 10);
     expect(c.amount).toBeCloseTo((1 - c.factor) / (1 - CONCEALMENT.FLOOR), 10);
   });
 

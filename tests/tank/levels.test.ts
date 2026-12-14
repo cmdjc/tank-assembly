@@ -1,3 +1,5 @@
+import { groundColor, hexOfLinear, linearOfHex, type RGB } from '../../src/tank/groundColor';
+import { levelScenery } from '../../src/tank/scenery';
 import { describe, expect, it } from 'vitest';
 import { computeStats, validate } from '../../src/tank/design';
 import { canEnter, completeLevel, isLevelAvailable, LEVELS } from '../../src/tank/levels';
@@ -64,5 +66,27 @@ describe('canEnter', () => {
     const d = scoutPreset();
     d.internals = [];
     expect(canEnter(LEVELS[0], d, { levelsCompleted: 0 })).toBeTruthy();
+  });
+});
+
+describe('enemy paint', () => {
+  it('is one plain coat that fits the level’s ground', () => {
+    for (const level of LEVELS) {
+      const { terrain } = levelScenery(level);
+      const sum = [0, 0, 0];
+      let n = 0;
+      for (let x = -180; x <= 180; x += 12) {
+        for (let z = -230; z <= 250; z += 12) {
+          groundColor(terrain, x, z).forEach((v, i) => (sum[i] += v));
+          n++;
+        }
+      }
+      const mean = linearOfHex(hexOfLinear(sum.map((v) => v / n) as RGB));
+      for (const { design } of level.enemies) {
+        expect(design.paint.pattern).toBe('solid');
+        const paint = linearOfHex(design.paint.colors[0]);
+        for (let i = 0; i < 3; i++) expect(Math.abs(paint[i] - mean[i])).toBeLessThan(0.02);
+      }
+    }
   });
 });
