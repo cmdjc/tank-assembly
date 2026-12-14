@@ -1,6 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { computeStats, maxCaliber, turretPivot, type Stats } from '../tank/design';
-import { boundsOf, buildSolid, hullSolids, type Solid } from '../tank/geometry';
+import { boundsOf, buildSolid, hullSolids, plateThickness, turretSolidOf, type Solid } from '../tank/geometry';
 import { createDamageState, status as damageStatus, stepDamage, trackBoxes, HP, type DamageState, type TankStatus, type TrackBox } from '../tank/damage';
 import { createGuns, fireGun, firstCover, muzzleOf, stepGuns, stepShells, STONE_DEPTH, type GunSlot, type GunState, type HitEvent, type Shell } from './combat';
 import { ammoSpec, engineSpec, fuelSpec, gunSpec } from '../tank/parts';
@@ -133,7 +133,7 @@ function centreOfMass(d: Design, hull: Solid[], stats: Stats): V3 {
   const plates = (s: Solid | null, armor: Armor, offset: V3): void => {
     for (const f of s?.faces ?? []) {
       const centre = scale(f.verts.reduce<V3>(add, [0, 0, 0]), 1 / f.verts.length);
-      const mm = armor[f.cls === 'bottom' ? 'top' : f.cls];
+      const mm = plateThickness(armor, f.cls);
       put(f.area * (mm / 1000) * STEEL, add(centre, offset));
     }
   };
@@ -146,7 +146,7 @@ function centreOfMass(d: Design, hull: Solid[], stats: Stats): V3 {
     ),
   );
   if (d.turret) {
-    plates(buildSolid(d.turret.shape), d.turret.armor, pivot);
+    plates(turretSolidOf(d), d.turret.armor, pivot);
     put(gunSpec(d.turret.gun).mass, add(pivot, [0, d.turret.gunY, 0]));
   }
   if (d.casemate) put(gunSpec(d.casemate.gun).mass, [0, d.casemate.y, max[2]]);
@@ -268,7 +268,7 @@ export class SimTank {
     this.trackBoxes = trackBoxes(design);
     this.turretTurnRate = this.stats.turretTurnRate;
     this.hullSolids = solids;
-    this.turretSolid = design.turret ? buildSolid(design.turret.shape) : null;
+    this.turretSolid = turretSolidOf(design);
     this.burn = design.internals.reduce((sum, i) => sum + (i.kind === 'engine' ? engineSpec(i).burn : 0), 0);
 
     this.hullBounds = boundsOf(solids)!;

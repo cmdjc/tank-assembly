@@ -1,6 +1,6 @@
 // Pure helpers for dragging the edges of a shape in the 3D view.
-import { buildSolid } from '../tank/geometry';
-import type { Armor, Shape, V3 } from '../tank/types';
+import { buildSolid, cheekSpan, plateThickness, raySolid } from '../tank/geometry';
+import type { Armor, Cheek, Shape, V3 } from '../tank/types';
 
 /**
  * An editable edge of a shape's solid. A 'cross' edge spans -w..+w at one profile point
@@ -72,7 +72,7 @@ export function plateInfo(shape: Shape, edge: Edge, armor: Armor): PlateInfo[] {
   const [p, q] = edgeSegment(shape, edge, 1);
   const out: PlateInfo[] = [];
   for (const f of solid.faces) {
-    if (f.cls === 'top' || f.cls === 'bottom') continue;
+    if (f.cls !== 'front' && f.cls !== 'side' && f.cls !== 'rear') continue;
     const has = (v: V3): boolean => f.verts.some((u) => same(u, v));
     if (!has(p) || !has(q)) continue;
     const along = f.cls === 'side' ? Math.abs(f.normal[0]) : Math.abs(f.normal[2]);
@@ -83,4 +83,56 @@ export function plateInfo(shape: Shape, edge: Edge, armor: Armor): PlateInfo[] {
     });
   }
   return out;
+}
+
+/** How far a cheek's drag handle floats off the plate, so it does not sit on the shape's edges. */
+const HANDLE_OFF = 0.15;
+
+/**
+ * Where the 3D drag handle of one cheek goes, in shape coordinates: just outside the middle of the
+ * plate, or just off the front corner while there is none. Null for an unbuildable shape.
+ */
+export function cheekHandle(shape: Shape, cheek: Cheek, side: 1 | -1): V3 | null {
+  const solid = buildSolid(shape, cheek);
+  if (!solid) return null;
+  const plate = solid.faces.find((f) => f.cls === 'cheek' && f.normal[0] * side > 0);
+  let at: V3;
+  let out: V3;
+  if (plate) {
+    at = [0, 1, 2].map((k) => plate.verts.reduce((sum, v) => sum + v[k], 0) / plate.verts.length) as V3;
+    out = plate.normal;
+  } else {
+    const ys = shape.map((p) => p.y);
+    const y = (Math.min(...ys) + Math.max(...ys)) / 2;
+    const zs = shape.map((p) => p.z);
+    const z = raySolid(solid, [0, y, 100], [0, y, -100])?.point[2] ?? Math.max(...zs);
+    at = [side * Math.max(...shape.map((p) => p.w)), y, z];
+    out = [side * Math.SQRT1_2, 0, Math.SQRT1_2];
+  }
+  return [at[0] + out[0] * HANDLE_OFF, at[1] + out[1] * HANDLE_OFF, at[2] + out[2] * HANDLE_OFF];
+}
+
+/**
+ * The cheek after its handle moved `outward` (away from the centreline) and `forward` metres. The
+ * handle is at the middle of the plate, so each size changes twice as fast as the pointer. A plain
+ * corner dragged only one way gets a 45 degree plate.
+ */
+export function dragCheek(start: Cheek, outward: number, forward: number): Cheek {
+  const size = (v: number): number => Math.max(0, Math.round(v * 100) / 100);
+  const width = size(start.width - 2 * outward);
+  const depth = size(start.depth - 2 * forward);
+  const fresh = start.depth === 0 || start.width === 0;
+  return fresh ? { width: width || depth, depth: depth || width } : { width, depth };
+}
+
+/** A cheek plate's angle from head-on (degrees) and what a level shot from ahead has to get through. */
+export function cheekInfo(shape: Shape, cheek: Cheek, armor: Armor): { angle: number; thickness: number; effective: number } | null {
+  const span = cheekSpan(shape, cheek);
+  if (!span) return null;
+  const thickness = plateThickness(armor, 'cheek');
+  return {
+    angle: (Math.atan2(span.depth, span.width) * 180) / Math.PI,
+    thickness,
+    effective: (thickness * Math.hypot(span.depth, span.width)) / span.width,
+  };
 }

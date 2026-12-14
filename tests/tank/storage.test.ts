@@ -154,3 +154,49 @@ describe('design storage', () => {
     expect(loadProgress(s)).toEqual({ levelsCompleted: 0 });
   });
 });
+
+describe('cheek storage', () => {
+  const withCheeks = (): Design => {
+    const d = leePreset();
+    d.hull.cheek = { depth: 0.6, width: 0.4 };
+    d.hull.upperCheek = { depth: 0.3, width: 0.2 };
+    d.hull.armor.cheek = 80;
+    d.turret!.cheek = { depth: 0.4, width: 0.3 };
+    d.turret!.armor.cheek = 45;
+    return d;
+  };
+
+  it('round-trips cheeks', () => {
+    const s = new MemoryStorage();
+    const d = withCheeks();
+    saveDesign(1, d, s);
+    expect(loadDesign(1, s)).toEqual(d);
+  });
+
+  it('loads a save without cheek fields as a tank without cheeks', () => {
+    const old = damaged((j) => {
+      delete j.hull.cheek;
+      delete j.hull.upperCheek;
+      delete j.hull.armor.cheek;
+      delete j.turret.cheek;
+      delete j.turret.armor.cheek;
+    }, withCheeks())!;
+    expect(old.hull.cheek).toBeUndefined();
+    expect(old.hull.upperCheek).toBeUndefined();
+    expect(old.hull.armor.cheek).toBeUndefined();
+    expect(old.turret!.cheek).toBeUndefined();
+  });
+
+  it('rejects bad cheek values', () => {
+    const bad: unknown[] = [null, 5, [], {}, { depth: 1 }, { depth: -0.1, width: 0.2 }, { depth: 1, width: 'x' }, { depth: 1e9, width: 0.2 }, { depth: 1, width: null }];
+    for (const value of bad) {
+      expect(damaged((j) => (j.hull.cheek = value), withCheeks())).toBeNull();
+      expect(damaged((j) => (j.hull.upperCheek = value), withCheeks())).toBeNull();
+      expect(damaged((j) => (j.turret.cheek = value), withCheeks())).toBeNull();
+    }
+    for (const value of [null, 0, 500, '40']) {
+      expect(damaged((j) => (j.hull.armor.cheek = value), withCheeks())).toBeNull();
+      expect(damaged((j) => (j.turret.armor.cheek = value), withCheeks())).toBeNull();
+    }
+  });
+});

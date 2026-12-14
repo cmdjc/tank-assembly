@@ -5,7 +5,7 @@ import { gunSpec } from '../tank/parts';
 import type { GunSlot } from '../tank/design';
 import type { Stone } from '../tank/scenery';
 import { GROUND_HALF, type Terrain } from '../tank/terrain';
-import type { V3 } from '../tank/types';
+import type { FaceClass, V3 } from '../tank/types';
 import type { SimTank, SimTree, StaticBoxInfo } from './world';
 
 export type { GunSlot };
@@ -64,6 +64,8 @@ export interface HitEvent {
   killed: boolean;
   /** World coordinates. */
   point: V3;
+  /** Class of the armor plate struck; unset for tracks and barrels. */
+  plate?: FaceClass;
 }
 
 export interface GunState {
@@ -168,7 +170,7 @@ export function resolveHit(target: SimTank, a: V3, b: V3, shell: Shell, rng: () 
   // Mantlet: a front plate near the gun axis counts as the thicker of plate and mantlet.
   const gun = pick.kind === 'turret' ? target.guns.find((g) => g.slot === 'turret') : target.guns.find((g) => g.slot === 'casemate');
   let mantlet: number | undefined;
-  if (gun && pick.face.cls === 'front') {
+  if (gun && (pick.face.cls === 'front' || pick.face.cls === 'cheek')) {
     const cfg = pick.kind === 'turret' ? d.turret?.gun : d.casemate?.gun;
     if (cfg && lineDistance(local, originLocal(target, gun), dirLocal(gun)) <= MANTLET_RADIUS) mantlet = cfg.mantlet;
   }
@@ -179,7 +181,7 @@ export function resolveHit(target: SimTank, a: V3, b: V3, shell: Shell, rng: () 
   } else {
     res = applyShell(d, target.damage, { solid: 'hull', face: pick.face, point: local, dir: sub3(lb, la), mantlet }, shell, rng);
   }
-  return event(res.result, res.damaged);
+  return { ...event(res.result, res.damaged), plate: pick.face.cls };
 }
 
 /** Shortest signed angle difference a - b in (-pi, pi]. */

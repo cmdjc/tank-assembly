@@ -1,7 +1,20 @@
-import { bounds, boundsOf, buildSolid, contains, hullSolids, overlapping, raySolids, topOfSolids, type Solid } from './geometry';
+import {
+  bounds,
+  boundsOf,
+  contains,
+  hullSolids,
+  lowerSolid,
+  overlapping,
+  plateThickness,
+  raySolids,
+  topOfSolids,
+  turretSolidOf,
+  upperSolid,
+  type Solid,
+} from './geometry';
 import { endsFit, trackExtra } from './running';
 import { ammoSpec, engineSpec, fuelSpec, gunSpec, size } from './parts';
-import { LIMITS, type Armor, type Design, type Gun, type Internal, type Running, type Shape, type V3 } from './types';
+import { LIMITS, type Armor, type Cheek, type Design, type Gun, type Internal, type Running, type Shape, type V3 } from './types';
 
 const STEEL = 7850; // kg/m3
 const EPS = 1e-6;
@@ -73,17 +86,18 @@ export function turretPivot(d: Design): V3 | null {
 function armorMass(s: Solid | null, armor: Armor): number {
   if (!s) return 0;
   return s.faces.reduce(
-    (sum, f) => sum + f.area * (size(armor[f.cls === 'bottom' ? 'top' : f.cls]) / 1000) * STEEL,
+    (sum, f) => sum + f.area * (size(plateThickness(armor, f.cls)) / 1000) * STEEL,
     0,
   );
 }
 
 function effectiveArmor(solids: Solid[], armor: Armor): Stats['armor'] {
   const weakest = (cls: 'front' | 'side' | 'rear', axis: 0 | 2): number => {
+    // A cheek is met both from ahead and from the side.
     const plates = solids
       .flatMap((s) => s.faces)
-      .filter((f) => f.cls === cls)
-      .map((f) => size(armor[cls]) / Math.abs(f.normal[axis]));
+      .filter((f) => f.cls === cls || (f.cls === 'cheek' && cls !== 'rear' && Math.abs(f.normal[axis]) > 1e-3))
+      .map((f) => size(plateThickness(armor, f.cls)) / Math.abs(f.normal[axis]));
     return plates.length ? Math.min(...plates) : 0;
   };
   return { front: weakest('front', 2), side: weakest('side', 0), rear: weakest('rear', 2) };
@@ -97,12 +111,12 @@ function hullLength(d: Design): number {
 /** Finite for any design, valid or not. */
 export function computeStats(d: Design): Stats {
   const solids = hullSolids(d);
-  const upperSolid = d.hull.upper ? buildSolid(d.hull.upper) : null;
-  const turretSolid = d.turret ? buildSolid(d.turret.shape) : null;
+  const upper = upperSolid(d);
+  const turretSolid = turretSolidOf(d);
   // The upper block's bottom sits inside the lower one.
   const hullArmorKg =
-    armorMass(buildSolid(d.hull.shape), d.hull.armor) +
-    (upperSolid ? armorMass({ ...upperSolid, faces: upperSolid.faces.filter((f) => f.cls !== 'bottom') }, d.hull.armor) : 0);
+    armorMass(lowerSolid(d), d.hull.armor) +
+    (upper ? armorMass({ ...upper, faces: upper.faces.filter((f) => f.cls !== 'bottom') }, d.hull.armor) : 0);
   const turretArmorKg = d.turret ? armorMass(turretSolid, d.turret.armor) : 0;
 
   const r = d.running;
@@ -184,21 +198,41 @@ function checkPlates(errors: string[], what: string, shape: Shape, armor: Armor,
   }
 }
 
+/** The superstructure shares the hull's plates, so only hull and turret have a cheek thickness. */
+function checkCheekArmor(errors: string[], what: string, armor: Armor): void {
+  if (armor.cheek !== undefined) checkLimit(errors, `${what} cheek armor`, armor.cheek, 'armor');
+}
+
+function checkCheek(errors: string[], what: string, cheek: Cheek | undefined): void {
+  if (!cheek) return;
+  checkLimit(errors, `${what} cheek depth`, cheek.depth, 'cheekDepth');
+  checkLimit(errors, `${what} cheek width`, cheek.width, 'cheekWidth');
+}
+
 function checkGun(errors: string[], what: string, g: Gun): void {
   checkLimit(errors, `${what} caliber`, g.caliber, 'caliber');
   checkLimit(errors, `${what} barrel length`, g.length, 'gunLength');
   checkLimit(errors, `${what} mantlet`, g.mantlet, 'mantlet');
 }
 
-/** The deck must be wide and level enough along the whole ring. */
+/** The deck must be wide and level enough along the whole ring, and the ring must clear the cheeks. */
 export function ringFits(hull: Solid[], z: number, radius: number): boolean {
+  // Cheeks are checked as circles below; the square test here is on the deck without them.
+  const uncut = hull.map((s) => ({ ...s, faces: s.faces.filter((f) => f.cls !== 'cheek') }));
   const heights: number[] = [];
+  const decks = new Set<Solid>();
   for (const at of [z - radius, z, z + radius]) {
-    const top = topOfSolids(hull, at);
+    const top = topOfSolids(uncut, at);
     if (!top || !(top.halfWidth >= radius - EPS)) return false;
     heights.push(top.y);
+    decks.add(hull[uncut.findIndex((s) => topOfSolids([s], at)?.y === top.y)]);
   }
-  return Math.max(...heights) - Math.min(...heights) <= 0.15 + EPS;
+  const clear = [...decks].every((s) =>
+    s.faces
+      .filter((f) => f.cls === 'cheek')
+      .every((f) => f.normal[0] * -f.verts[0][0] + f.normal[2] * (z - f.verts[0][2]) <= -radius + EPS),
+  );
+  return clear && Math.max(...heights) - Math.min(...heights) <= 0.15 + EPS;
 }
 
 /** Corners and edge midpoints of the box must each lie in some solid. */
@@ -220,7 +254,7 @@ const overlaps = (a: { min: V3; max: V3 }, b: { min: V3; max: V3 }): boolean =>
 export function internalFits(d: Design, i: Internal, solids: Solid[] = hullSolids(d)): boolean {
   let inside = solids;
   if (i.mount === 'turret') {
-    const turret = d.turret ? buildSolid(d.turret.shape) : null;
+    const turret = turretSolidOf(d);
     if (!turret || i.kind !== 'ammo') return false;
     inside = [turret];
   }
@@ -232,15 +266,18 @@ export function internalFits(d: Design, i: Internal, solids: Solid[] = hullSolid
 /** One sentence per problem; an empty list means the design is valid. */
 export function validate(d: Design): string[] {
   const errors: string[] = [];
-  const hull = buildSolid(d.hull.shape);
+  const hull = lowerSolid(d);
   const solids = hullSolids(d);
   const turret = d.turret;
-  const turretSolid = turret ? buildSolid(turret.shape) : null;
+  const turretSolid = turretSolidOf(d);
 
   if (!hull) errors.push('The hull shape is not a solid with 4 to 8 corner points.');
   checkPlates(errors, 'Hull', d.hull.shape, d.hull.armor, 'hull');
+  checkCheekArmor(errors, 'Hull', d.hull.armor);
+  checkCheek(errors, 'Hull', d.hull.cheek);
   if (d.hull.upper) {
-    const upper = buildSolid(d.hull.upper);
+    checkCheek(errors, 'Superstructure', d.hull.upperCheek);
+    const upper = upperSolid(d);
     if (!upper) errors.push('The superstructure shape is not a solid with 4 to 8 corner points.');
     checkPlates(errors, 'Superstructure', d.hull.upper, d.hull.armor, 'hull');
     if (upper && hull && !overlapping(hull, upper)) {
@@ -268,6 +305,8 @@ export function validate(d: Design): string[] {
   if (turret) {
     if (!turretSolid) errors.push('The turret shape is not a solid with 4 to 8 corner points.');
     checkPlates(errors, 'Turret', turret.shape, turret.armor, 'turret');
+    checkCheekArmor(errors, 'Turret', turret.armor);
+    checkCheek(errors, 'Turret', turret.cheek);
     checkGun(errors, 'Turret gun', turret.gun);
     checkLimit(errors, 'Turret ring radius', turret.ringRadius, 'ringRadius');
     if (turretSolid) {
@@ -283,7 +322,8 @@ export function validate(d: Design): string[] {
   if (d.casemate) {
     checkGun(errors, 'Hull gun', d.casemate.gun);
     const y = d.casemate.y;
-    if (solids.length && raySolids(solids, [0, y, 100], [0, y, -100])?.face.cls !== 'front') {
+    const plate = raySolids(solids, [0, y, 100], [0, y, -100])?.face.cls;
+    if (solids.length && plate !== 'front' && plate !== 'cheek') {
       errors.push('The hull gun must be mounted on the front of the hull.');
     }
   }
