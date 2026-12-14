@@ -257,6 +257,8 @@ export class SimTank {
   spawnShell: (s: Shell) => void = () => {};
   /** Set by SimWorld: SimWorld.blocked, for the AI's line of fire. */
   lineBlocked: (from: V3, to: V3) => boolean = () => false;
+  /** Set by SimWorld: SimWorld.contact for this tank, for the AI. */
+  contactOf: (target: SimTank) => Readonly<Contact> | null = () => null;
 
   private readonly world: RAPIER.World;
   private readonly hullBounds: { min: V3; max: V3 };
@@ -404,13 +406,13 @@ export class SimTank {
     return this.damage.open;
   }
 
-  /** The places the crew can look from now; none once the tank is destroyed. */
-  eyes(): Eye[] {
+  /** The places the crew can look from, hatches as they are or as given; none once destroyed. */
+  eyes(open: boolean = this.damage.open): Eye[] {
     if (this.dead) return [];
     return eyesOf({
       design: this.design,
       parts: this.damage.parts,
-      open: this.damage.open,
+      open,
       turretYaw: this.turretYaw,
       turretOrigin: this.turretOrigin,
       guns: this.guns,
@@ -421,6 +423,11 @@ export class SimTank {
   /** World points of this tank that another may catch sight of. */
   visiblePoints(): V3[] {
     return this.sightPoints.map((p) => this.toWorld(p));
+  }
+
+  /** Whether the optics, with hatches open or closed, show `target` as things stand. */
+  wouldSee(target: SimTank, open: boolean): boolean {
+    return canSee(this.eyes(open), target.visiblePoints(), this.lineBlocked);
   }
 
   /** Fires one gun if it exists, is ready and there is ammo. */
@@ -775,6 +782,7 @@ export class SimWorld {
     // Tanks take turns, so that their sight lines are not all traced in the same step.
     t.lookIn = this.tanks.length % LOOK_TICKS;
     t.lineBlocked = (from, to) => this.blocked(from, to);
+    t.contactOf = (target) => this.contact(t, target);
     this.tanks.push(t);
     return t;
   }

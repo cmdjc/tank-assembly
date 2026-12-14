@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { AI, angleDiff, decideAction, type AiGunView, type AiView } from '../../src/tank/ai';
+import { AI, angleDiff, decideAction, Seeker, type AiGunView, type AiView } from '../../src/tank/ai';
 import type { V3 } from '../../src/tank/types';
 
 const never = () => 0.5;
@@ -150,5 +150,59 @@ describe('decideAction', () => {
 
   it('angleDiff wraps', () => {
     expect(angleDiff(deg(350), deg(10))).toBeCloseTo(deg(-20));
+  });
+});
+
+describe('Seeker', () => {
+  const self = (over: Partial<Omit<AiView['self'], 'guns'>> = {}) => ({ pos: [0, 0, 0] as V3, heading: 0, canDrive: true, ammo: 10, ...over });
+  const sighting = (pos: V3, time = 1) => ({ pos, time });
+
+  it('drives at a last-seen point, the guns on it', () => {
+    const a = new Seeker(0, never).step(0.1, self(), sighting([0, 0, 100]));
+    expect(a.throttle).toBe(1);
+    expect(a.steer).toBe(0);
+    expect(a.aimAt[2]).toBeCloseTo(100);
+  });
+
+  it('gives up on a point it cannot reach and looks around from where it is', () => {
+    const s = new Seeker(0, never);
+    const seen = sighting([0, 0, 100]);
+    for (let t = 0; t < AI.PURSUE_SECONDS + 1; t++) s.step(1, self(), seen);
+    expect(s.step(0.1, self(), seen)).toMatchObject({ throttle: 0, steer: 1 });
+  });
+
+  it('follows a newer sighting after finishing a search', () => {
+    const s = new Seeker(0, never);
+    for (let t = 0; t <= AI.SEARCH_SECONDS; t++) s.step(1, self(), sighting([0, 0, 2]));
+    expect(s.step(0.1, self(), sighting([0, 0, 2])).steer).not.toBe(1); // on patrol again
+    expect(s.step(0.1, self(), sighting([0, 0, 100], 2))).toMatchObject({ throttle: 1, steer: 0 });
+  });
+
+  it('out of ammo it goes looking for nobody, and backs away from where one was', () => {
+    expect(new Seeker(0, never).step(0.1, self({ ammo: 0 }), null)).toMatchObject({ throttle: 0, steer: 0 });
+    expect(new Seeker(0, never).step(0.1, self({ ammo: 0 }), sighting([0, 0, 50])).throttle).toBeLessThan(0);
+  });
+
+  it('a tank that cannot drive stays put and still swings its guns round', () => {
+    const s = new Seeker(0, never);
+    const first = s.step(1, self({ canDrive: false }), null);
+    const later = s.step(3, self({ canDrive: false }), null);
+    expect(first).toMatchObject({ throttle: 0, steer: 0 });
+    expect(later.aimAt).not.toEqual(first.aimAt);
+  });
+
+  it('picks a next waypoint well away from where it is', () => {
+    // The first two draws name the spot the tank is standing on.
+    const draws = [0.5, 0.5, 1, 1];
+    let i = 0;
+    const s = new Seeker(0, () => draws[i++ % draws.length]);
+    for (let t = 0; t < AI.SEARCH_SECONDS; t++) s.step(1, self(), sighting([0, 0, 2]));
+    const a = s.step(0.1, self(), sighting([0, 0, 2]));
+    expect(a.steer).not.toBe(0); // heading for the far corner, off to the side
+  });
+
+  it('does not patrol off the edge of the arena', () => {
+    const a = new Seeker(0, never).step(0.1, self({ pos: [0, 0, AI.EDGE_LIMIT + 1] }), null);
+    expect(a.throttle).toBe(0);
   });
 });
