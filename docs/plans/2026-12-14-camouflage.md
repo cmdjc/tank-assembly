@@ -3,7 +3,7 @@
 Status: in progress
 Spec: `docs/specs/2026-12-14-camouflage-design.md`
 
-- [ ] Task 1: Data: paint, foliage, nets, smoke launchers
+- [x] Task 1: Data: paint, foliage, nets, smoke launchers
 - [ ] Task 2: Builder tab and rendering
 - [ ] Task 3: Concealment in spotting, bushes on the maps
 - [ ] Task 4: Knocked-off foliage, blocked optics, smoke in fights and AI
