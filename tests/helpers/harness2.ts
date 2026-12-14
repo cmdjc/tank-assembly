@@ -55,23 +55,8 @@ export async function playLevel(
     controllers.push(new EnemyController(t, () => player, { rng, inaccuracy: e.inaccuracy ?? 0, reaction: e.reaction ?? 0.4 }));
   }
   const alive = (t: SimTank): boolean => t.status().alive;
-  const nearest = (): SimTank | undefined => {
-    const p = player.pose().pos;
-    let best: SimTank | undefined;
-    let bd = Infinity;
-    for (const e of enemies) {
-      if (!alive(e)) continue;
-      const q = e.pose().pos;
-      const d = Math.hypot(q[0] - p[0], q[2] - p[2]);
-      if (d < bd) {
-        bd = d;
-        best = e;
-      }
-    }
-    return best;
-  };
-  // A good shot: 1.5 mrad is 0.6 m at 400 m.
-  const pilot = new EnemyController(player, nearest, { rng, inaccuracy: 1.5, reaction: 0.2 });
+  // A good shot: 1.5 mrad is 0.6 m at 400 m. It is given every enemy and picks by what it can see.
+  const pilot = new EnemyController(player, () => enemies, { rng, inaccuracy: 1.5, reaction: 0.2 });
   while (time < maxSeconds && alive(player) && enemies.some(alive)) {
     pilot.update(DT);
     controllers.forEach((c) => c.update(DT));

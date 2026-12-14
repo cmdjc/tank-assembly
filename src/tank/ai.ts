@@ -88,6 +88,29 @@ export const AI = {
   FIRE_WITHIN: 0.6,
   /** Vertical aim error is this fraction of the horizontal inaccuracy. */
   VERTICAL_ERROR: 0.25,
+  /** Hatches and visors are opened after this long with no enemy in sight (s). */
+  OPEN_AFTER: 1,
+  /** A last-seen point this close (m) has been reached: inside SPOTTING.NOTICE_RANGE. */
+  PURSUE_ARRIVE: 5,
+  /** A patrol waypoint this close (m) has been reached. */
+  ARRIVE: 20,
+  /** A last-seen point that cannot be reached in this long is searched from where the tank is (s). */
+  PURSUE_SECONDS: 60,
+  /** How long to look around at the last-seen point (s). */
+  SEARCH_SECONDS: 10,
+  /** Turn rate (rad/s) of the gun while looking around. */
+  SEARCH_TURN: 0.8,
+  /** First patrol leg: this far (m) the way the tank faced at the start. */
+  PATROL_LEG: 350,
+  /** Later waypoints lie within this distance of the map centre in x and z (m). */
+  PATROL_AREA: 250,
+  /** and, if it can be had in a few draws, at least this far from the tank (m). */
+  PATROL_MIN_LEG: 150,
+  /** A waypoint not reached in this long is dropped (s). */
+  PATROL_SECONDS: 45,
+  /** On patrol the gun swings this far (rad) either side of the way ahead, once per SWEEP_SECONDS. */
+  SWEEP: 70 * RAD,
+  SWEEP_SECONDS: 12,
 } as const;
 
 /** Shortest signed angle a - b in (-pi, pi]. */
@@ -175,4 +198,118 @@ export function decideAction(v: AiView, rng: () => number, inaccuracy = 0): AiAc
     }
   }
   return { throttle, steer, aimAt, fire };
+}
+
+/** Where an enemy was last seen, and when (any clock that only goes forward). */
+export interface Sighting {
+  pos: V3;
+  time: number;
+}
+
+export interface SeekAction {
+  throttle: number;
+  steer: number;
+  /** Where to point the guns (and with them the gun sights) while looking. */
+  aimAt: V3;
+}
+
+/**
+ * What a tank does with no enemy in sight: drive to where it last saw one and look around there, and
+ * failing that patrol, first the way it was facing and then between random points. Knows nothing of
+ * where the enemies really are.
+ */
+export class Seeker {
+  /** Sightings up to this time have been searched. */
+  private searched = -Infinity;
+  /** The sighting being followed up, and how long for. */
+  private following = -Infinity;
+  private followTime = 0;
+  /** Seconds spent looking around, or null while not. */
+  private looking: number | null = null;
+  private waypoint: { x: number; z: number } | null = null;
+  private legTime = 0;
+  private sweepTime = 0;
+  private firstLeg = true;
+
+  constructor(
+    private home: number,
+    private rng: () => number,
+    private preferredRange: number = AI.PREFERRED_RANGE,
+  ) {}
+
+  step(dt: number, self: Omit<AiView['self'], 'guns'>, last: Sighting | null): SeekAction {
+    this.sweepTime += dt;
+    const action = this.plan(dt, self, last);
+    if (!self.canDrive) return { ...action, throttle: 0, steer: 0 };
+    if (action.throttle !== 0 && headsOffArena(self.pos, self.heading, action.throttle)) action.throttle = 0;
+    return action;
+  }
+
+  private plan(dt: number, self: Omit<AiView['self'], 'guns'>, last: Sighting | null): SeekAction {
+    if (self.ammo < 1) {
+      // Nothing to shoot with: keep away from where the enemy was.
+      const near = last && Math.hypot(last.pos[0] - self.pos[0], last.pos[2] - self.pos[2]) < this.preferredRange * AI.RETREAT_FACTOR;
+      return { throttle: near ? AI.BACKOFF_THROTTLE : 0, steer: 0, aimAt: lookAlong(self.pos, self.heading) };
+    }
+    if (last && last.time > this.searched) return this.followUp(dt, self, last);
+    return this.patrol(dt, self);
+  }
+
+  private followUp(dt: number, self: Omit<AiView['self'], 'guns'>, last: Sighting): SeekAction {
+    if (last.time !== this.following) {
+      this.following = last.time;
+      this.followTime = 0;
+      this.looking = null;
+      this.waypoint = null;
+      this.firstLeg = false;
+    }
+    this.followTime += dt;
+    const dx = last.pos[0] - self.pos[0];
+    const dz = last.pos[2] - self.pos[2];
+    const dist = Math.hypot(dx, dz);
+    if (this.looking === null && (dist < AI.PURSUE_ARRIVE || this.followTime > AI.PURSUE_SECONDS)) this.looking = 0;
+    if (this.looking === null) {
+      return { ...driveTo(self.heading, Math.atan2(dx, dz)), aimAt: [last.pos[0], last.pos[1] + 1, last.pos[2]] };
+    }
+    this.looking += dt;
+    if (this.looking >= AI.SEARCH_SECONDS) this.searched = last.time;
+    // Pivot on the spot, the gun going round with a lead on the hull.
+    return { throttle: 0, steer: 1, aimAt: lookAlong(self.pos, this.home + this.looking * AI.SEARCH_TURN) };
+  }
+
+  private patrol(dt: number, self: Omit<AiView['self'], 'guns'>): SeekAction {
+    this.legTime += dt;
+    const w = this.waypoint;
+    if (!w || Math.hypot(w.x - self.pos[0], w.z - self.pos[2]) < AI.ARRIVE || this.legTime > AI.PATROL_SECONDS) this.nextLeg(self.pos);
+    const bearing = Math.atan2(this.waypoint!.x - self.pos[0], this.waypoint!.z - self.pos[2]);
+    const sweep = AI.SWEEP * Math.sin((2 * Math.PI * this.sweepTime) / AI.SWEEP_SECONDS);
+    return { ...driveTo(self.heading, bearing), aimAt: lookAlong(self.pos, bearing + sweep) };
+  }
+
+  private nextLeg(pos: V3): void {
+    const clamp = (v: number): number => Math.max(-AI.EDGE_LIMIT, Math.min(AI.EDGE_LIMIT, v));
+    const random = (): number => (this.rng() * 2 - 1) * AI.PATROL_AREA;
+    if (this.firstLeg) {
+      this.waypoint = { x: clamp(pos[0] + Math.sin(this.home) * AI.PATROL_LEG), z: clamp(pos[2] + Math.cos(this.home) * AI.PATROL_LEG) };
+    } else {
+      for (let n = 0; n < 8; n++) {
+        this.waypoint = { x: random(), z: random() };
+        if (Math.hypot(this.waypoint.x - pos[0], this.waypoint.z - pos[2]) >= AI.PATROL_MIN_LEG) break;
+      }
+    }
+    this.firstLeg = false;
+    this.legTime = 0;
+  }
+}
+
+/** A point far out along `yaw`, about level with the tank's guns. */
+function lookAlong(pos: V3, yaw: number): V3 {
+  return [pos[0] + Math.sin(yaw) * AI.PREFERRED_RANGE, pos[1] + 1.5, pos[2] + Math.cos(yaw) * AI.PREFERRED_RANGE];
+}
+
+/** Drive toward a bearing, pivoting first while it is far off the heading. */
+function driveTo(heading: number, bearing: number): { throttle: number; steer: number } {
+  const err = angleDiff(bearing, heading);
+  const steer = Math.abs(err) > AI.DEAD_ZONE ? Math.max(-1, Math.min(1, -err * AI.STEER_GAIN)) : 0;
+  return { throttle: Math.abs(err) > AI.PIVOT_ERROR ? 0 : 1, steer };
 }
