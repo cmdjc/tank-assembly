@@ -1,10 +1,11 @@
 // Starting tanks. Each call returns a fresh object.
+import { plainCamo } from './camo';
 import { defaultParts, type PartChoices } from './mounting';
 import type { Design, Running, Shape } from './types';
 
-/** The design with viewports, a cupola and sights placed on its armor. */
-export function withParts(d: Omit<Design, 'parts'>, choices?: PartChoices): Design {
-  const design: Design = { ...d, parts: [] };
+/** A plain-painted design with viewports, a cupola and sights placed on its armor. */
+export function withParts(d: Omit<Design, 'parts' | keyof ReturnType<typeof plainCamo>>, choices?: PartChoices): Design {
+  const design: Design = { ...d, ...plainCamo(), parts: [] };
   design.parts = defaultParts(design, choices);
   return design;
 }

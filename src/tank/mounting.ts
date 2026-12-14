@@ -1,6 +1,6 @@
-// Where viewports, cupolas and sights may sit on the armor, and how they stay there. Pure.
+// Where viewports, cupolas, sights and foliage may sit on the armor, and how they stay there. Pure.
 import { boundsOf, contains, hullSolids, lowerSolid, topOfSolids, turretSolidOf, upperSolid, type Face, type Solid } from './geometry';
-import type { CupolaType, Design, GunSlot, Mount, Part, PartBody, SightType, V3, ViewportType } from './types';
+import type { CupolaType, Design, GunSlot, Mount, Mountable, Part, PartBody, SightType, V3, ViewportType } from './types';
 
 /** How far off a plate a part may be and still count as on it (m). */
 export const MOUNT_TOLERANCE = 0.02;
@@ -21,21 +21,28 @@ const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[
 const length = (a: V3): number => Math.hypot(...a);
 const round = (a: V3): V3 => a.map((v) => Math.round(v * 1e4) / 1e4 + 0) as V3;
 
-const KIND_NAME: Record<Part['kind'], string> = { driver: 'Driver viewport', cupola: 'Cupola', sight: 'Gun sight' };
-export const partName = (p: Part): string => `${KIND_NAME[p.kind]} "${p.id}"`;
+const KIND_NAME: Record<Mountable['kind'], string> = { driver: 'Driver viewport', cupola: 'Cupola', sight: 'Gun sight', foliage: 'Foliage' };
+export const partName = (p: Mountable): string => `${KIND_NAME[p.kind]} "${p.id}"`;
 
 export const hasGun = (d: Design, slot: GunSlot): boolean => (slot === 'turret' ? d.turret : d.casemate) !== null;
 
 /** The bodies this part may be bolted to, among those the design has. */
-export function allowedBodies(d: Design, p: Part): PartBody[] {
+export function allowedBodies(d: Design, p: Mountable): PartBody[] {
   const bodies: PartBody[] =
-    p.kind === 'driver' ? ['hull', 'upper'] : p.kind === 'cupola' ? ['turret', 'upper', 'hull'] : p.gun === 'turret' ? ['turret'] : ['hull', 'upper'];
+    p.kind === 'driver'
+      ? ['hull', 'upper']
+      : p.kind === 'cupola' || p.kind === 'foliage'
+        ? ['turret', 'upper', 'hull']
+        : p.gun === 'turret'
+          ? ['turret']
+          : ['hull', 'upper'];
   return bodies.filter((b) => (b === 'turret' ? d.turret !== null : b !== 'upper' || d.hull.upper !== null));
 }
 
 /** Whether this part can be fitted to a plate of this class and slope. */
-function takes(p: Part, f: Face): boolean {
+function takes(p: Mountable, f: Face): boolean {
   if (f.normal[1] < MIN_UP) return false;
+  if (p.kind === 'foliage') return true;
   const front = f.cls === 'front' || f.cls === 'cheek' || (f.cls === 'top' && f.normal[2] >= GLACIS);
   const top = f.cls === 'top';
   if (p.kind === 'driver') return front || (top && p.type === 'periscope');
@@ -85,7 +92,7 @@ function exposure(d: Design, body: PartBody): (p: V3) => boolean {
 }
 
 /** True if the part sits on a plate it may use, facing the way the plate does. */
-export function onSurface(d: Design, p: Part): boolean {
+export function onSurface(d: Design, p: Mountable): boolean {
   const { body, pos, normal } = p.mount;
   if (!allowedBodies(d, p).includes(body)) return false;
   const solid = solidOf(d, body);
@@ -129,7 +136,7 @@ function candidates(f: Face, p: V3): V3[] {
   return out;
 }
 
-function snapAmong(d: Design, p: Part, bodies: PartBody[], point: V3, normal?: V3): Mount | null {
+function snapAmong(d: Design, p: Mountable, bodies: PartBody[], point: V3, normal?: V3): Mount | null {
   let best: Mount | null = null;
   let bestScore = Infinity;
   for (const body of bodies) {
@@ -156,12 +163,12 @@ function snapAmong(d: Design, p: Part, bodies: PartBody[], point: V3, normal?: V
  * The nearest mount this part may use to `point` (hull coordinates, turret facing forward), preferring
  * plates that face like `normal`. Null if the design has no plate for it.
  */
-export function snapToSurface(d: Design, p: Part, point: V3, normal?: V3): Mount | null {
+export function snapToSurface(d: Design, p: Mountable, point: V3, normal?: V3): Mount | null {
   return snapAmong(d, p, allowedBodies(d, p), point, normal);
 }
 
 /** A part's place after the armor changed: the nearest on its own body, else on any it may use. */
-function resnap(d: Design, p: Part): Part {
+function resnap<T extends Mountable>(d: Design, p: T): T {
   if (onSurface(d, p)) return p;
   const { body, pos, normal } = p.mount;
   // Turret parts stay with the turret; hull and superstructure are one surface.
@@ -174,13 +181,14 @@ function resnap(d: Design, p: Part): Part {
 }
 
 /**
- * Puts every part back on the armor after a change of shape, turret or guns, dropping the sights of
- * removed guns. Returns `d` itself if nothing had to change.
+ * Puts every part and bunch of foliage back on the armor after a change of shape, turret or guns,
+ * dropping the sights of removed guns. Returns `d` itself if nothing had to change.
  */
 export function resnapParts(d: Design): Design {
   const parts = d.parts.filter((p) => p.kind !== 'sight' || hasGun(d, p.gun)).map((p) => resnap(d, p));
-  const same = parts.length === d.parts.length && parts.every((p, i) => p === d.parts[i]);
-  return same ? d : { ...d, parts };
+  const foliage = d.foliage.map((f) => resnap(d, f));
+  const same = parts.length === d.parts.length && parts.every((p, i) => p === d.parts[i]) && foliage.every((f, i) => f === d.foliage[i]);
+  return same ? d : { ...d, parts, foliage };
 }
 
 export interface PartChoices {
