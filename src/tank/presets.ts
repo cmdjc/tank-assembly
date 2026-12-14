@@ -52,7 +52,9 @@ export function casematePreset(): Design {
         [2, 0], [2.6, 0.55], [1.2, 1.35], [-1.3, 1.35], [-2.4, 0.9], [-2.1, 0],
       ]),
       upper: null,
-      armor: { front: 60, side: 30, rear: 20, top: 15 },
+      // Thick enough that the cut corners weigh what the plain ones did.
+      armor: { front: 60, side: 30, rear: 20, top: 15, cheek: 75 },
+      cheek: { depth: 0.8, width: 0.45 },
     },
     running: { wheelCount: 6, wheelRadius: 0.3, wheelStyle: 'bogie', sprocket: 'front', trackWidth: 0.4, ends: NO_ENDS() },
     turret: null,
