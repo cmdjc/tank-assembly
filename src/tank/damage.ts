@@ -43,6 +43,8 @@ export interface DamageState {
   parts: Record<string, number>;
   /** Hatches, visors and armoured optics are open: wider view, thinner plate. */
   open: boolean;
+  /** Foliage (by id) and nets (camo.ts netId) that hits have knocked off. */
+  knocked: string[];
 }
 
 export interface ShellStats {
@@ -87,6 +89,7 @@ export function createDamageState(d: Design): DamageState {
     leaks: [],
     parts: Object.fromEntries(d.parts.map((p) => [p.id, PART_HP])),
     open: false,
+    knocked: [],
   };
 }
 

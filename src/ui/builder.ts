@@ -9,7 +9,7 @@ import { runningLayout } from '../tank/running';
 import { listDesigns, loadDesign, saveDesign, SLOT_COUNT } from '../tank/storage';
 import { MAX_FOLIAGE, MAX_PAINT_COLORS, netParts, SMOKE_SPECS } from '../tank/camo';
 import { LIMITS, type Armor, type Design, type Internal, type NetCover, type PaintPattern, type Part, type Running, type SmokeType } from '../tank/types';
-import { describeFoliage, describeNets, describeSmoke, PAINT_PRESETS, PATTERN_NAMES } from './camoText';
+import { describeFoliage, describeNets, describeObstruction, describeObstructions, describeSmoke, PAINT_PRESETS, PATTERN_NAMES } from './camoText';
 import { BuilderModel, cheekOf, clampTo, partIn, shapeOf, type PartSlot, type ShapeTarget } from './builderModel';
 import { createInternalsView, KIND_NAME, type InternalsLink } from './internalsView';
 import { plateName } from './partDrag';
@@ -782,6 +782,8 @@ export function mountBuilder(
           if (magnifies) zoom!();
           info.replaceChildren();
           for (const line of describePart(part)) make('p', info, 'tk-note', line);
+          const taken = describeObstruction(part, d);
+          if (taken) make('p', info, 'tk-note warn', `View obstructed: ${taken}. See the Camouflage tab.`);
         };
       }),
     );
@@ -901,6 +903,8 @@ export function mountBuilder(
     const netButtons = body.lastElementChild!.querySelectorAll('button');
     const netInfo = make('p', body, 'tk-note');
     netInfo.dataset.testid = 'nets-info';
+    const obstructed = make('p', body, 'tk-note warn');
+    obstructed.dataset.testid = 'obstruction-warning';
 
     make('h3', body, '', 'Smoke launchers');
     make('p', body, 'tk-note', 'Press G in a fight to lay a smoke cloud. It blocks sight for about 15 seconds, not shells.');
@@ -947,6 +951,8 @@ export function mountBuilder(
       nets();
       netButtons.forEach((b, i) => (b.disabled = !d.turret && netParts(netNames[i][0]).includes('turret')));
       netInfo.textContent = describeNets(d.nets);
+      obstructed.textContent = describeObstructions(d);
+      obstructed.hidden = !obstructed.textContent;
       smoke();
       smokeInfo.textContent = describeSmoke(d.smoke);
     };

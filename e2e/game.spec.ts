@@ -709,6 +709,29 @@ test.describe('fight views', () => {
     expect(w.errors).toEqual([]);
   });
 
+  test('G lays smoke that hides the enemy, and the HUD counts the salvos down', async ({ page }) => {
+    const w = watchErrors(page);
+    await openBuilder(page);
+    await page.getByTestId('tab-camo').click();
+    await page.getByTestId('smoke-light').click();
+    await page.getByTestId('fight').click();
+    await page.getByTestId('level-1').click();
+    await page.waitForFunction(() => (window as W).__game?.fight?.world != null);
+    await page.evaluate(() => (window as W).__game!.fight!.ready);
+    await page.evaluate(() => {
+      (window as W).__game!.fight!.enemies[0].ammo = 0;
+    });
+    const smoke = page.getByTestId('hud-smoke');
+    const sighting = (): Promise<{ shown: boolean; marker: boolean }> =>
+      page.evaluate(() => ((window as W).__game!.fight as ViewHook).sighting()[0]);
+    await expect(smoke).toHaveText('Smoke: 2 salvos (G)');
+    await expect.poll(sighting).toEqual({ shown: true, marker: false });
+    await page.keyboard.press('KeyG');
+    await expect(smoke).toContainText('Smoke: 1 salvo, ready in');
+    await expect.poll(sighting).toMatchObject({ shown: false });
+    expect(w.errors).toEqual([]);
+  });
+
   test('an enemy is drawn only while seen, and leaves a last-seen marker', async ({ page }) => {
     const w = watchErrors(page);
     await startLevelByUi(page, 1);

@@ -138,6 +138,12 @@ export type NetCover = 'none' | 'hull' | 'turret' | 'both';
 /** Smoke launchers: none, or a set with two or three salvos (camo.ts). */
 export type SmokeType = 'none' | 'light' | 'heavy';
 
+/** What is fitted to hide a tank; once hits have knocked pieces off, what is left of it (camo.ts). */
+export interface Cover {
+  foliage: readonly Foliage[];
+  nets: NetCover;
+}
+
 export interface Design {
   version: 2;
   name: string;

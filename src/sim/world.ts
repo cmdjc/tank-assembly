@@ -1,4 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat';
+import { coverLeft, SMOKE_SPECS } from '../tank/camo';
 import { concealment, type Concealment } from '../tank/concealment';
 import { computeStats, maxCaliber, turretPivot, type Stats } from '../tank/design';
 import { boundsOf, buildSolid, hullSolids, plateThickness, turretSolidOf, type Solid } from '../tank/geometry';
@@ -9,6 +10,7 @@ import { runningLayout, TRACK_THICKNESS } from '../tank/running';
 import type { LevelDef } from '../tank/levels';
 import { levelScenery, type Bush, type Stone, type Tree } from '../tank/scenery';
 import { mountPoint } from '../tank/mounting';
+import { SMOKE, smokeBlocks, type SmokeCloud } from '../tank/smoke';
 import { canSee, eyesOf, flashSeen, samplePoints, SPOTTING, type Eye } from '../tank/spotting';
 import { GROUND_HALF, Terrain } from '../tank/terrain';
 import type { Armor, Design, V3 } from '../tank/types';
@@ -254,6 +256,16 @@ export class SimTank {
   readonly turretTurnRate: number;
   /** SimWorld.time up to which a shot gives this tank away. */
   revealedUntil = -Infinity;
+  /** SimWorld.time of the last shell that struck this tank or its foliage. */
+  hitAt = -Infinity;
+  /** Smoke salvos left. */
+  smokeLeft: number;
+  /** Seconds until the launchers can fire again. */
+  smokeCooldown = 0;
+  /** Set by SimWorld: where fired smoke goes. */
+  spawnSmoke: (pos: V3) => void = () => {};
+  /** Set by SimWorld: how long ago (s) a shell last struck this tank; Infinity if none has. */
+  sinceHit: () => number = () => Infinity;
   /** @internal Sub-steps left before SimWorld looks round for this tank. */
   lookIn = 0;
   private readonly turretOrigin: V3;
@@ -296,6 +308,7 @@ export class SimTank {
     if (!buildSolid(design.hull.shape)) throw new Error('Cannot spawn a tank: the hull shape is not a solid.');
     this.stats = computeStats(design);
     this.damage = createDamageState(design);
+    this.smokeLeft = SMOKE_SPECS[design.smoke].salvos;
     this.trackBoxes = trackBoxes(design);
     this.turretTurnRate = this.stats.turretTurnRate;
     this.hullSolids = solids;
@@ -424,6 +437,7 @@ export class SimTank {
       turretOrigin: this.turretOrigin,
       guns: this.guns,
       toWorld: (p) => this.toWorld(p),
+      cover: coverLeft(this.design, this.damage.knocked),
     });
   }
 
@@ -440,6 +454,26 @@ export class SimTank {
   /** Fires one gun if it exists, is ready and there is ammo. */
   fire(slot: GunSlot): boolean {
     return fireGun(this, slot, this.spawnShell);
+  }
+
+  /** The way the launchers fire, as a ground-plane heading: the turret's, or the hull's without one. */
+  smokeHeading(): number {
+    const yaw = this.design.turret ? this.turretYaw : 0;
+    const [from, to] = [this.toWorld([0, 0, 0]), this.toWorld([Math.sin(yaw), 0, Math.cos(yaw)])];
+    return Math.atan2(to[0] - from[0], to[2] - from[2]);
+  }
+
+  /** Fires a smoke salvo if there is one left and the launchers are ready. */
+  fireSmoke(): boolean {
+    if (this.dead || this.smokeLeft < 1 || this.smokeCooldown > 0) return false;
+    const yaw = this.smokeHeading();
+    const [x, , z] = this.pose().pos;
+    const at: V3 = [x + Math.sin(yaw) * SMOKE.DISTANCE, 0, z + Math.cos(yaw) * SMOKE.DISTANCE];
+    at[1] = this.ground().heightAt(at[0], at[2]) + SMOKE.RISE;
+    this.smokeLeft -= 1;
+    this.smokeCooldown = SMOKE.COOLDOWN;
+    this.spawnSmoke(at);
+    return true;
   }
 
   /** Barrel tip and unit direction in world coordinates; null if the slot has no gun. */
@@ -541,6 +575,7 @@ export class SimTank {
 
   /** @internal called by SimWorld before each physics step. */
   applyForces(dt: number): void {
+    this.smokeCooldown = Math.max(0, this.smokeCooldown - dt);
     const body = this.body;
     const { pos, quat } = this.pose();
     const lv = body.linvel();
@@ -675,6 +710,9 @@ export class SimWorld {
   /** Static obstacles added via addStaticBox (read-only view). */
   readonly obstacles: StaticBoxInfo[] = [];
   shells: Shell[] = [];
+  /** Smoke clouds in the air: they cut sight lines, not shells. */
+  smoke: SmokeCloud[] = [];
+  private nextCloud = 1;
   /** Called for every hit stepCombat returns. */
   onHit: ((e: HitEvent) => void) | null = null;
   /** Random source for hit resolution (Task 8); replace for deterministic tests. */
@@ -804,6 +842,8 @@ export class SimWorld {
     t.lineBlocked = (from, to) => this.blocked(from, to);
     t.contactOf = (target) => this.contact(t, target);
     t.concealmentOf = (target) => this.concealment(target, t).factor;
+    t.spawnSmoke = (at) => this.smoke.push({ id: this.nextCloud++, pos: at, age: 0 });
+    t.sinceHit = () => this.time - t.hitAt;
     this.tanks.push(t);
     return t;
   }
@@ -849,13 +889,20 @@ export class SimWorld {
       }
       this.shells = stepShells(this.tanks, this.shells, h, hits, this, this.rng);
     }
-    for (const e of hits) this.onHit?.(e);
+    for (const e of hits) {
+      const target = this.tanks.find((t) => t.uid === e.target);
+      if (target) target.hitAt = this.time;
+      this.onHit?.(e);
+    }
     return hits;
   }
 
-  /** True if the ground, a stone or an unrotated box obstacle cuts the line from `from` to `to`. */
+  /**
+   * True if the ground, a stone, an unrotated box obstacle or smoke cuts the line of sight from `from` to
+   * `to`. Shells go by firstCover, which smoke is no part of.
+   */
   blocked(from: V3, to: V3): boolean {
-    return firstCover(this, from, to) !== null;
+    return firstCover(this, from, to) !== null || smokeBlocks(this.smoke, from, to);
   }
 
   /**
@@ -874,8 +921,7 @@ export class SimWorld {
         pos: target.pose().pos,
         motion: target.motion(),
         revealed: this.time < target.revealedUntil,
-        foliage: target.design.foliage,
-        nets: target.design.nets,
+        ...coverLeft(target.design, target.damage.knocked),
       },
       eye,
       this,
@@ -1009,6 +1055,8 @@ export class SimWorld {
       for (const t of [...this.tanks]) t.postStep(h);
       this.fellTrees();
       this.time += h;
+      for (const c of this.smoke) c.age += h;
+      this.smoke = this.smoke.filter((c) => c.age < SMOKE.LIFE);
       for (const t of this.tanks) {
         if (t.lookIn-- > 0) continue;
         t.lookIn = LOOK_TICKS - 1;
