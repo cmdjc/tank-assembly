@@ -7,7 +7,7 @@ import { ammoSpec, engineSpec, fuelSpec, gunSpec } from '../tank/parts';
 import { runningLayout, TRACK_THICKNESS } from '../tank/running';
 import type { LevelDef } from '../tank/levels';
 import { levelScenery, type Stone, type Tree } from '../tank/scenery';
-import { Terrain } from '../tank/terrain';
+import { GROUND_HALF, Terrain } from '../tank/terrain';
 import type { Armor, Design, V3 } from '../tank/types';
 
 type Q4 = [number, number, number, number];
@@ -56,8 +56,9 @@ export const TUNING = {
   SPEED_CLAMP: 1.03,
   FLIP_UP_DOT: 0.2,
   FLIP_SECONDS: 3,
-  ARENA_HALF: 95,
-  GROUND_HALF: 100,
+  /** Tanks are put back once they leave this. */
+  ARENA_HALF: GROUND_HALF - 20,
+  GROUND_HALF,
   /** A tank whose centre of mass is this far under the terrain has fallen through it. */
   SUNK_DEPTH: 0.2,
   /** Above this speed (m/s) a tree falls the way the tank is moving, else away from its middle. */

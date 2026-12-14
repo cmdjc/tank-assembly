@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { EnemyController, hullCentre } from '../../src/sim/enemyController';
 import { createWorld, type SimTank, type SimWorld } from '../../src/sim/world';
+import { AI } from '../../src/tank/ai';
 import { casematePreset, leePreset, scoutPreset } from '../../src/tank/presets';
 import type { Design } from '../../src/tank/types';
 
@@ -158,14 +159,15 @@ describe('EnemyController', () => {
 
   it('stops retreating at the edge of the arena', async () => {
     const w = await createWorld();
-    const enemy = w.spawnTank(scoutPreset(), [0, 0.6, -80], 'enemy');
-    const player = w.spawnTank(scoutPreset(), [0, 0.6, -55], 'player');
+    const e = AI.EDGE_LIMIT;
+    const enemy = w.spawnTank(scoutPreset(), [0, 0.6, -(e - 5)], 'enemy');
+    const player = w.spawnTank(scoutPreset(), [0, 0.6, -(e - 30)], 'player');
     for (let i = 0; i < 120; i++) w.step(DT);
     enemy.ammo = 0;
     const ctl = new EnemyController(enemy, () => player, { reaction: 0.2, preferredRange: 20 });
     run(w, ctl, 15);
-    expect(enemy.pose().pos[2]).toBeGreaterThan(-88);
-    expect(enemy.pose().pos[2]).toBeLessThan(-83);
+    expect(enemy.pose().pos[2]).toBeGreaterThan(-(e + 3));
+    expect(enemy.pose().pos[2]).toBeLessThan(-(e - 2));
   });
 
   it('a dead target is ignored', async () => {

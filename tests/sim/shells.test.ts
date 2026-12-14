@@ -44,8 +44,8 @@ async function withTarget(z: number, terrain?: Terrain): Promise<{ w: SimWorld; 
 }
 
 const stone = { x: 0, z: 20, r: 1.2, h: 2 };
-/** A crest 4 m high at z = 15. */
-const crest = () => new Terrain((_x, z) => Math.max(0, 4 - Math.abs(z - 15)));
+/** A crest 4 m high at z = 20, one grid cell wide each way. */
+const crest = () => new Terrain((_x, z) => (z === 20 ? 4 : 0));
 
 describe('shells and stones', () => {
   it('hits the target when nothing is in the way', async () => {
@@ -124,7 +124,8 @@ describe('shells and terrain', () => {
   it('a level 2 hill stops a shell that would pass above flat ground', async () => {
     const w = await createWorld();
     w.loadLevel(LEVELS[1]);
-    shoot(w, [0, 1, 0], [0, 1, 40]);
+    // The flank of the east ridge starts at x = 155 and climbs several metres.
+    shoot(w, [150, 1, 60], [200, 1, 60]);
     combat(w, 0.3);
     expect(w.shells).toEqual([]);
   });
@@ -132,7 +133,7 @@ describe('shells and terrain', () => {
   it('a shell fired from a hill top flies on over lower ground', async () => {
     const w = await createWorld();
     w.setTerrain(crest());
-    shoot(w, [0, 5, 15], [0, 5, 60]);
+    shoot(w, [0, 5, 20], [0, 5, 60]);
     combat(w, 0.1);
     expect(w.shells).toHaveLength(1);
   });

@@ -457,7 +457,7 @@ export function mountBuilder(
     return () => {
       updates.forEach((u) => u());
       const spec = gunSpec(gun(model.design));
-      note.textContent = `Penetrates ${spec.penetration.toFixed(0)} mm of armor · reload ${spec.reload.toFixed(1)} s · shell speed ${spec.shellSpeed.toFixed(0)} · gun weighs ${spec.mass.toFixed(0)} kg`;
+      note.textContent = `Penetrates ${spec.penetration.toFixed(0)} mm of armor · reload ${spec.reload.toFixed(1)} s · shell speed ${spec.shellSpeed.toFixed(0)} m/s · gun weighs ${spec.mass.toFixed(0)} kg`;
     };
   }
 
