@@ -1,12 +1,14 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { computeStats, maxCaliber, turretPivot, type Stats } from '../tank/design';
-import { boundsOf, buildSolid, hullSolids, type Solid } from '../tank/geometry';
+import { boundsOf, buildSolid, hullSolids, plateThickness, turretSolidOf, type Solid } from '../tank/geometry';
 import { createDamageState, status as damageStatus, stepDamage, trackBoxes, HP, type DamageState, type TankStatus, type TrackBox } from '../tank/damage';
 import { createGuns, fireGun, firstCover, muzzleOf, stepGuns, stepShells, STONE_DEPTH, type GunSlot, type GunState, type HitEvent, type Shell } from './combat';
 import { ammoSpec, engineSpec, fuelSpec, gunSpec } from '../tank/parts';
 import { runningLayout, TRACK_THICKNESS } from '../tank/running';
 import type { LevelDef } from '../tank/levels';
 import { levelScenery, type Stone, type Tree } from '../tank/scenery';
+import { mountPoint } from '../tank/mounting';
+import { canSee, eyesOf, flashSeen, samplePoints, SPOTTING, type Eye } from '../tank/spotting';
 import { GROUND_HALF, Terrain } from '../tank/terrain';
 import type { Armor, Design, V3 } from '../tank/types';
 
@@ -86,7 +88,21 @@ const STONE_GROUPS = (GROUP_STONE << 16) | GROUP_BUMPER;
 /** Suspension rays see the world only, not other tanks' hulls. */
 const RAY_GROUPS = (0xffff << 16) | GROUP_WORLD;
 
+/** What one tank knows of one enemy it has seen at least once. */
+export interface Contact {
+  /** The enemy's uid. */
+  uid: string;
+  /** Seen at the last look. */
+  visible: boolean;
+  /** World position of the enemy's design origin when last seen. */
+  lastPos: V3;
+  /** SimWorld.time of that look. */
+  lastSeen: number;
+}
+
 const T = TUNING;
+/** Physics sub-steps between two looks of a tank. */
+const LOOK_TICKS = Math.round(SPOTTING.INTERVAL / TUNING.FIXED_DT);
 const STEEL = 7850; // kg/m3, as in tank/design.ts
 
 function qRotate(q: Q4, v: V3): V3 {
@@ -133,7 +149,7 @@ function centreOfMass(d: Design, hull: Solid[], stats: Stats): V3 {
   const plates = (s: Solid | null, armor: Armor, offset: V3): void => {
     for (const f of s?.faces ?? []) {
       const centre = scale(f.verts.reduce<V3>(add, [0, 0, 0]), 1 / f.verts.length);
-      const mm = armor[f.cls === 'bottom' ? 'top' : f.cls];
+      const mm = plateThickness(armor, f.cls);
       put(f.area * (mm / 1000) * STEEL, add(centre, offset));
     }
   };
@@ -146,7 +162,7 @@ function centreOfMass(d: Design, hull: Solid[], stats: Stats): V3 {
     ),
   );
   if (d.turret) {
-    plates(buildSolid(d.turret.shape), d.turret.armor, pivot);
+    plates(turretSolidOf(d), d.turret.armor, pivot);
     put(gunSpec(d.turret.gun).mass, add(pivot, [0, d.turret.gunY, 0]));
   }
   if (d.casemate) put(gunSpec(d.casemate.gun).mass, [0, d.casemate.y, max[2]]);
@@ -231,10 +247,18 @@ export class SimTank {
   readonly turretSolid: Solid | null;
   /** rad/s */
   readonly turretTurnRate: number;
+  /** SimWorld.time up to which a shot gives this tank away. */
+  revealedUntil = -Infinity;
+  /** @internal Sub-steps left before SimWorld looks round for this tank. */
+  lookIn = 0;
+  private readonly turretOrigin: V3;
+  private readonly sightPoints: V3[];
   /** Set by SimWorld: where fired shells go. */
   spawnShell: (s: Shell) => void = () => {};
   /** Set by SimWorld: SimWorld.blocked, for the AI's line of fire. */
   lineBlocked: (from: V3, to: V3) => boolean = () => false;
+  /** Set by SimWorld: SimWorld.contact for this tank, for the AI. */
+  contactOf: (target: SimTank) => Readonly<Contact> | null = () => null;
 
   private readonly world: RAPIER.World;
   private readonly hullBounds: { min: V3; max: V3 };
@@ -268,7 +292,9 @@ export class SimTank {
     this.trackBoxes = trackBoxes(design);
     this.turretTurnRate = this.stats.turretTurnRate;
     this.hullSolids = solids;
-    this.turretSolid = design.turret ? buildSolid(design.turret.shape) : null;
+    this.turretSolid = turretSolidOf(design);
+    this.turretOrigin = mountPoint(design, { body: 'turret', pos: [0, 0, 0], normal: [0, 0, 1] });
+    this.sightPoints = samplePoints(design, this.turretOrigin);
     this.burn = design.internals.reduce((sum, i) => sum + (i.kind === 'engine' ? engineSpec(i).burn : 0), 0);
 
     this.hullBounds = boundsOf(solids)!;
@@ -367,6 +393,41 @@ export class SimTank {
   /** Points every gun at a world point (turret yaw, elevation, casemate within its arc). */
   aimAt(world: V3): void {
     if (world.every(Number.isFinite)) this.aimTarget = [...world];
+  }
+
+  /** Opens or closes hatches, visors and armoured optics. */
+  setOpen(open: boolean): void {
+    this.damage.open = open;
+  }
+
+  /** Returns whether they are now open. */
+  toggleOpen(): boolean {
+    this.setOpen(!this.damage.open);
+    return this.damage.open;
+  }
+
+  /** The places the crew can look from, hatches as they are or as given; none once destroyed. */
+  eyes(open: boolean = this.damage.open): Eye[] {
+    if (this.dead) return [];
+    return eyesOf({
+      design: this.design,
+      parts: this.damage.parts,
+      open,
+      turretYaw: this.turretYaw,
+      turretOrigin: this.turretOrigin,
+      guns: this.guns,
+      toWorld: (p) => this.toWorld(p),
+    });
+  }
+
+  /** World points of this tank that another may catch sight of. */
+  visiblePoints(): V3[] {
+    return this.sightPoints.map((p) => this.toWorld(p));
+  }
+
+  /** Whether the optics, with hatches open or closed, show `target` as things stand. */
+  wouldSee(target: SimTank, open: boolean): boolean {
+    return canSee(this.eyes(open), target.visiblePoints(), this.lineBlocked);
   }
 
   /** Fires one gun if it exists, is ready and there is ammo. */
@@ -606,6 +667,10 @@ export class SimWorld {
   /** Random source for hit resolution (Task 8); replace for deterministic tests. */
   rng: () => number = Math.random;
   private combatAcc = 0;
+  /** Seconds of physics simulated by step(). */
+  time = 0;
+  /** By observer uid, then by enemy uid. */
+  private readonly known = new Map<string, Map<string, Contact>>();
   /** The ground; flat until a level or other terrain is set. */
   terrain = new Terrain();
   readonly stones: Stone[] = [];
@@ -710,8 +775,14 @@ export class SimWorld {
 
   spawnTank(d: Design, pos: V3, team: 'player' | 'enemy'): SimTank {
     const t = new SimTank(this.rapier, `tank-${this.nextId++}`, d, pos, team, () => this.terrain);
-    t.spawnShell = (s) => this.shells.push(s);
+    t.spawnShell = (s) => {
+      this.shells.push(s);
+      t.revealedUntil = this.time + SPOTTING.REVEAL_SECONDS;
+    };
+    // Tanks take turns, so that their sight lines are not all traced in the same step.
+    t.lookIn = this.tanks.length % LOOK_TICKS;
     t.lineBlocked = (from, to) => this.blocked(from, to);
+    t.contactOf = (target) => this.contact(t, target);
     this.tanks.push(t);
     return t;
   }
@@ -736,6 +807,8 @@ export class SimWorld {
     const i = this.tanks.indexOf(t);
     if (i < 0) return;
     this.tanks.splice(i, 1);
+    this.known.delete(t.uid);
+    for (const contacts of this.known.values()) contacts.delete(t.uid);
     this.rapier.removeRigidBody(t.body);
   }
 
@@ -762,6 +835,49 @@ export class SimWorld {
   /** True if the ground, a stone or an unrotated box obstacle cuts the line from `from` to `to`. */
   blocked(from: V3, to: V3): boolean {
     return firstCover(this, from, to) !== null;
+  }
+
+  /**
+   * Brings `observer`'s contacts up to date now. step() does this for every tank each
+   * SPOTTING.INTERVAL seconds.
+   */
+  look(observer: SimTank): void {
+    let contacts = this.known.get(observer.uid);
+    if (!contacts) this.known.set(observer.uid, (contacts = new Map()));
+    const alive = !observer.dead;
+    const eyes = observer.eyes();
+    const at = observer.pose().pos;
+    const blocked = (from: V3, to: V3): boolean => this.blocked(from, to);
+    for (const target of this.tanks) {
+      if (target.team === observer.team) continue;
+      const pos = target.pose().pos;
+      let visible = alive && Math.hypot(pos[0] - at[0], pos[1] - at[1], pos[2] - at[2]) <= SPOTTING.NOTICE_RANGE;
+      if (!visible && eyes.length) {
+        const points = target.visiblePoints();
+        visible = canSee(eyes, points, blocked) || (this.time < target.revealedUntil && flashSeen(eyes, points, blocked));
+      }
+      const contact = contacts.get(target.uid);
+      if (visible) {
+        const seen = { uid: target.uid, visible, lastPos: pos, lastSeen: this.time };
+        if (contact) Object.assign(contact, seen);
+        else contacts.set(target.uid, seen);
+      } else if (contact) contact.visible = false;
+    }
+  }
+
+  /** What `observer` knows of `target`; null if it has never seen it. */
+  contact(observer: SimTank, target: SimTank): Readonly<Contact> | null {
+    return this.known.get(observer.uid)?.get(target.uid) ?? null;
+  }
+
+  /** Every enemy `observer` has seen so far, visible now or not. */
+  contacts(observer: SimTank): Readonly<Contact>[] {
+    return [...(this.known.get(observer.uid)?.values() ?? [])];
+  }
+
+  /** Whether `observer` saw `target` at its last look. */
+  sees(observer: SimTank, target: SimTank): boolean {
+    return this.contact(observer, target)?.visible ?? false;
   }
 
   /** Fells every standing tree a tank has driven into, the way the tank is moving (or away from it). */
@@ -844,6 +960,12 @@ export class SimWorld {
       this.rapier.step();
       for (const t of [...this.tanks]) t.postStep(h);
       this.fellTrees();
+      this.time += h;
+      for (const t of this.tanks) {
+        if (t.lookIn-- > 0) continue;
+        t.lookIn = LOOK_TICKS - 1;
+        this.look(t);
+      }
     }
   }
 }

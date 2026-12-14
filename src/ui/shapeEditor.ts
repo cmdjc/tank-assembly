@@ -1,14 +1,25 @@
 // One SVG view of the active shape: side (z, y) or top (z, half width). Front is to the right.
 import { internalBox, deckY } from '../tank/design';
-import { boundsOf, buildSolid, hullSolids } from '../tank/geometry';
+import { boundsOf, buildSolid, cheekSpan, hullSolids } from '../tank/geometry';
 import { gunSpec } from '../tank/parts';
 import { runningLayout } from '../tank/running';
-import type { Design, ShapePoint } from '../tank/types';
-import { edgeInsertCandidates, hullOutline, shapeOf, type BuilderModel, type ShapeTarget } from './builderModel';
+import type { Cheek, Design, ShapePoint } from '../tank/types';
+import { cheekOf, edgeInsertCandidates, hullOutline, shapeOf, type BuilderModel, type ShapeTarget } from './builderModel';
 
 const SNAP = 0.05;
 const GRAB_PX = 12;
 const EDGE_PX = 10;
+/** The cheek handles sit this far outside the outline, clear of the shape points. */
+const CHEEK_OFF_PX = 16;
+
+interface CheekHandle {
+  field: keyof Cheek;
+  /** +1 is the tank's left (up in the top view). */
+  mirror: 1 | -1;
+  /** On the outline, and where the handle is drawn. */
+  on: XY;
+  at: XY;
+}
 
 /** Shared by the two views so they stay in step. */
 export interface EditorLink {
@@ -61,6 +72,27 @@ export function createShapeEditor(
   let halfZ = 3;
   let halfW = 1.8;
   let drag: { index: number; dz: number; dv: number } | null = null;
+  /** A cheek handle being dragged: the sizes and the pointer position (m) when it began. */
+  let cheekDrag: { handle: CheekHandle; start: Cheek; z: number; v: number } | null = null;
+  let cheekHover: CheekHandle | null = null;
+
+  /** Top view only: width handles ahead of the nose, depth handles beside the sides. */
+  function cheekHandles(): CheekHandle[] {
+    const s = shape();
+    if (side || !s.length) return [];
+    const front = Math.max(...s.map((p) => p.z));
+    const half = Math.max(...s.map((p) => p.w));
+    const { depth, width } = cheekSpan(s, cheekOf(model.design, opts.target())) ?? cheekOf(model.design, opts.target());
+    return ([1, -1] as const).flatMap((mirror) => {
+      const w = toPx(front, mirror * (half - Math.min(width, half)));
+      const d = toPx(front - depth, mirror * half);
+      return [
+        { field: 'width' as const, mirror, on: w, at: [w[0] + CHEEK_OFF_PX, w[1]] as XY },
+        { field: 'depth' as const, mirror, on: d, at: [d[0], d[1] - mirror * CHEEK_OFF_PX] as XY },
+      ];
+    });
+  }
+  const sameHandle = (a: CheekHandle | null, b: CheekHandle | null): boolean => a?.field === b?.field && a?.mirror === b?.mirror;
 
   const toPx = (z: number, v: number): XY => [cx + z * scale, cy - v * scale];
   const value = (p: ShapePoint): number => (side ? p.y : p.w);
@@ -150,7 +182,9 @@ export function createShapeEditor(
     const other = opts.target() === 'upper' ? d.hull.shape : opts.target() === 'hull' ? d.hull.upper : null;
     if (other) {
       const pts = other.flatMap((p) => (side ? [[p.z, p.y]] : [[p.z, p.w], [p.z, -p.w]])) as XY[];
-      polygon(hullOutline(pts).map((i) => pts[i]), 'ghost');
+      const solid = side ? null : buildSolid(other, cheekOf(d, opts.target() === 'upper' ? 'hull' : 'upper'));
+      const drawn = solid ? (solid.faces.flatMap((f) => f.verts.map((v) => [v[2], v[0]])) as XY[]) : pts;
+      polygon(hullOutline(drawn).map((i) => drawn[i]), 'ghost');
     }
 
     const errors = model.errors();
@@ -222,10 +256,15 @@ export function createShapeEditor(
     }
 
     const s = shape();
-    polygon(
-      corners().map((c) => c.at),
-      'shape',
-    );
+    const outline = corners().map((c) => c.at);
+    // The top view shows what the cheeks take off; the side profile does not change.
+    const trimmed = !side && cheekSpan(s, cheekOf(model.design, target)) ? buildSolid(s, cheekOf(model.design, target)) : null;
+    if (trimmed) {
+      polygon(outline, 'uncut');
+      outlined(trimmed.faces.flatMap((f) => f.verts.map((v): XY => [v[2], v[0]])), 'shape');
+    } else {
+      polygon(outline, 'shape');
+    }
     s.forEach((p, i) => {
       const [x, y] = toPx(p.z, value(p));
       const hot = link.hover === i;
@@ -239,10 +278,26 @@ export function createShapeEditor(
       draw('text', { class: 'handle-name', x: x + 8, y: y - 7 }, `${i + 1}`);
     });
 
+    const hot = cheekDrag?.handle ?? cheekHover;
+    for (const h of cheekHandles()) {
+      const on = sameHandle(h, hot) && h.mirror === hot?.mirror;
+      const [x, y] = h.at;
+      const r = on ? 7 : 5.5;
+      draw('line', { class: 'leader', x1: h.on[0], y1: h.on[1], x2: x, y2: y });
+      draw('polygon', {
+        class: on ? 'cheek-handle hot' : 'cheek-handle',
+        points: `${x - r},${y} ${x},${y - r} ${x + r},${y} ${x},${y + r}`,
+        'data-testid': `cheek-${view}-${h.field}${h.mirror > 0 ? '' : '-mirror'}`,
+      });
+    }
+
     const p = link.hover === null ? undefined : s[link.hover];
-    readout.textContent = p
-      ? `point ${link.hover! + 1}: length ${p.z.toFixed(2)} m, ${side ? 'height' : 'half width'} ${value(p).toFixed(2)} m`
-      : 'drag a point · double-click edge: add · right-click: remove';
+    const cheek = cheekOf(model.design, target);
+    readout.textContent = hot
+      ? `cheek ${cheek.depth.toFixed(2)} m deep, ${cheek.width.toFixed(2)} m wide · drag ${hot.field === 'width' ? 'across' : 'along'} to change its ${hot.field}`
+      : p
+        ? `point ${link.hover! + 1}: length ${p.z.toFixed(2)} m, ${side ? 'height' : 'half width'} ${value(p).toFixed(2)} m`
+        : `drag a point · double-click edge: add · right-click: remove${side ? '' : ' · diamonds: cheeks'}`;
   }
 
   const local = (e: MouseEvent): XY => {
@@ -264,10 +319,27 @@ export function createShapeEditor(
     return best;
   }
 
+  function nearestCheek([x, y]: XY): CheekHandle | null {
+    const near = cheekHandles()
+      .map((h) => ({ h, d: Math.hypot(h.at[0] - x, h.at[1] - y) }))
+      .filter((c) => c.d <= GRAB_PX)
+      .sort((a, b) => a.d - b.d)[0];
+    return near?.h ?? null;
+  }
+
   svg.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     e.preventDefault();
     const at = local(e);
+    const handle = nearestCheek(at);
+    if (handle) {
+      cheekDrag = { handle, start: cheekOf(model.design, opts.target()), z: (at[0] - cx) / scale, v: (cy - at[1]) / scale };
+      link.dragging = true;
+      model.beginDrag();
+      svg.setPointerCapture(e.pointerId);
+      opts.onChange();
+      return;
+    }
     const index = nearestPoint(at);
     if (index === null) return;
     const p = shape()[index];
@@ -282,10 +354,22 @@ export function createShapeEditor(
 
   svg.addEventListener('pointermove', (e) => {
     const at = local(e);
+    if (cheekDrag) {
+      const { handle, start, z, v } = cheekDrag;
+      svg.style.cursor = 'grabbing';
+      // Back deepens the cheek; toward the centreline widens it.
+      const moved = handle.field === 'depth' ? z - (at[0] - cx) / scale : handle.mirror * (v - (cy - at[1]) / scale);
+      model.setCheek(opts.target(), { [handle.field]: Math.max(0, snap(start[handle.field] + moved)) });
+      opts.onChange();
+      return;
+    }
     if (!drag) {
-      const index = nearestPoint(at);
-      svg.style.cursor = index === null ? 'default' : 'grab';
-      if (index !== link.hover) {
+      const handle = nearestCheek(at);
+      const index = handle ? null : nearestPoint(at);
+      svg.style.cursor = handle || index !== null ? 'grab' : 'default';
+      const changed = !sameHandle(handle, cheekHover);
+      cheekHover = handle;
+      if (changed || index !== link.hover) {
         link.hover = index;
         opts.onChange();
       }
@@ -301,8 +385,8 @@ export function createShapeEditor(
   });
 
   const release = (): void => {
-    if (!drag) return;
-    drag = null;
+    if (!drag && !cheekDrag) return;
+    drag = cheekDrag = null;
     link.dragging = false;
     model.endDrag();
     opts.onChange();
@@ -310,14 +394,15 @@ export function createShapeEditor(
   svg.addEventListener('pointerup', release);
   svg.addEventListener('lostpointercapture', release);
   svg.addEventListener('pointerleave', () => {
-    if (drag || link.hover === null) return;
+    if (drag || cheekDrag || (link.hover === null && !cheekHover)) return;
     link.hover = null;
+    cheekHover = null;
     opts.onChange();
   });
 
   svg.addEventListener('dblclick', (e) => {
     const [x, y] = local(e);
-    if (nearestPoint([x, y]) !== null) return;
+    if (nearestPoint([x, y]) !== null || nearestCheek([x, y])) return;
     const outline = corners();
     let best: { a: number; b: number; t: number; d: number } | null = null;
     outline.forEach((from, i) => {

@@ -1,4 +1,4 @@
-import type { Design, FaceClass, Shape, V3 } from './types';
+import type { Armor, Cheek, Design, FaceClass, Shape, V3 } from './types';
 
 export interface Face {
   /** Counter-clockwise seen from outside. */
@@ -97,11 +97,98 @@ function hullFaces(points: V3[]): Face[] {
   return faces;
 }
 
+/** Smaller cuts than this are no cheek at all (they would only make slivers). */
+const MIN_CHEEK = 1e-3;
+/** A corner this close to a cheek plane counts as lying on it. */
+const ON_PLANE = 1e-6;
+
+export interface CheekSpan {
+  /** z of the nose and of the tail. */
+  front: number;
+  rear: number;
+  /** The widest half width. */
+  half: number;
+  /** The cut actually made: clamped to the length and to the half width. */
+  depth: number;
+  width: number;
+}
+
 /**
- * Convex hull of the mirrored shape points. Null if the shape is not 4..8 finite,
- * distinct points with positive width that are all corners of a solid.
+ * Where the cheek plates go: from (z = front, x = half - width) to (z = front - depth, x = half), and
+ * the mirror image. Null if there is no cheek.
  */
-export function buildSolid(shape: Shape): Solid | null {
+export function cheekSpan(shape: Shape, cheek: Cheek | undefined): CheekSpan | null {
+  if (!cheek || !shape.length || !Number.isFinite(cheek.depth) || !Number.isFinite(cheek.width)) return null;
+  const zs = shape.map((p) => p.z);
+  const [front, rear] = [Math.max(...zs), Math.min(...zs)];
+  const half = Math.max(...shape.map((p) => p.w));
+  const depth = Math.min(cheek.depth, front - rear);
+  const width = Math.min(cheek.width, half);
+  return depth >= MIN_CHEEK && width >= MIN_CHEEK ? { front, rear, half, depth, width } : null;
+}
+
+/** Thickness in mm of a plate of this class. */
+export function plateThickness(armor: Armor, cls: FaceClass): number {
+  if (cls === 'cheek') return armor.cheek ?? armor.front;
+  return armor[cls === 'bottom' ? 'top' : cls];
+}
+
+const distance = (a: V3, b: V3): number => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+const distinct = (points: V3[]): V3[] => points.filter((p, i) => !points.slice(0, i).some((q) => distance(p, q) < 1e-5));
+
+/** The part of the faces with n . p <= limit, closed by a cheek face on that plane. */
+function cut(faces: Face[], n: V3, limit: number): Face[] {
+  const h = (p: V3): number => dot(n, p) - limit;
+  if (!faces.some((f) => f.verts.some((v) => h(v) > ON_PLANE))) return faces;
+  const out: Face[] = [];
+  const onPlane: V3[] = [];
+  for (const f of faces) {
+    const kept: V3[] = [];
+    f.verts.forEach((a, i) => {
+      const b = f.verts[(i + 1) % f.verts.length];
+      const [ha, hb] = [h(a), h(b)];
+      if (ha <= ON_PLANE) kept.push(a);
+      if ((ha > ON_PLANE && hb < -ON_PLANE) || (ha < -ON_PLANE && hb > ON_PLANE)) {
+        const t = ha / (ha - hb);
+        kept.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]);
+      }
+    });
+    const verts = distinct(kept);
+    onPlane.push(...verts.filter((v) => Math.abs(h(v)) <= 1e-5));
+    if (verts.length < 3) continue;
+    const size = area(verts, f.normal);
+    if (size > 1e-8) out.push({ ...f, verts, area: size });
+  }
+  const rim = distinct(onPlane);
+  if (rim.length >= 3) {
+    const verts = polygon(rim, n);
+    out.push({ verts, normal: n, cls: 'cheek', area: area(verts, n) });
+  }
+  return out;
+}
+
+function cutCheeks(faces: Face[], c: CheekSpan): Face[] {
+  const len = Math.hypot(c.depth, c.width);
+  return [1, -1].reduce((rest, side) => {
+    const n: V3 = [(side * c.depth) / len, 0, c.width / len];
+    return cut(rest, n, dot(n, [side * c.half, 0, c.front - c.depth]));
+  }, faces);
+}
+
+function volumeOf(faces: Face[]): number {
+  const verts = faces.flatMap((f) => f.verts);
+  const centre = verts.reduce<V3>(
+    (s, p) => [s[0] + p[0] / verts.length, s[1] + p[1] / verts.length, s[2] + p[2] / verts.length],
+    [0, 0, 0],
+  );
+  return faces.reduce((sum, f) => sum - (f.area * height(f, centre)) / 3, 0);
+}
+
+/**
+ * Convex hull of the mirrored shape points, with the cheeks cut off its front corners. Null if the
+ * shape is not 4..8 finite, distinct points with positive width that are all corners of a solid.
+ */
+export function buildSolid(shape: Shape, cheek?: Cheek): Solid | null {
   if (shape.length < 4 || shape.length > 8) return null;
   if (!shape.every((p) => Number.isFinite(p.z) && Number.isFinite(p.y) && Number.isFinite(p.w) && p.w > EPS)) {
     return null;
@@ -119,12 +206,28 @@ export function buildSolid(shape: Shape): Solid | null {
   const corners = new Set(faces.flatMap((f) => f.verts));
   if (!points.every((p) => corners.has(p))) return null;
 
-  const centre = points.reduce<V3>(
-    (s, p) => [s[0] + p[0] / points.length, s[1] + p[1] / points.length, s[2] + p[2] / points.length],
-    [0, 0, 0],
-  );
-  const volume = faces.reduce((sum, f) => sum - (f.area * height(f, centre)) / 3, 0);
-  return volume >= MIN_VOLUME ? { faces, volume } : null;
+  const volume = volumeOf(faces);
+  if (!(volume >= MIN_VOLUME)) return null;
+  const span = cheekSpan(shape, cheek);
+  if (!span) return { faces, volume };
+  const trimmed = cutCheeks(faces, span);
+  return { faces: trimmed, volume: volumeOf(trimmed) };
+}
+
+/** The part of the segment a-b that is behind every cheek plate of the solid; null if none is. */
+export function clipToCheeks(s: Solid, a: V3, b: V3): [V3, V3] | null {
+  let [t0, t1] = [0, 1];
+  for (const f of s.faces) {
+    if (f.cls !== 'cheek') continue;
+    const [ha, hb] = [height(f, a), height(f, b)];
+    if (ha > EPS && hb > EPS) return null;
+    if (ha > EPS) t0 = Math.max(t0, ha / (ha - hb));
+    else if (hb > EPS) t1 = Math.min(t1, ha / (ha - hb));
+  }
+  if (t1 - t0 < 1e-6) return null;
+  const at = (t: number): V3 =>
+    t === 0 ? a : t === 1 ? b : [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+  return [at(t0), at(t1)];
 }
 
 export function contains(s: Solid, p: V3, eps = EPS): boolean {
@@ -201,11 +304,13 @@ export function bounds(s: Solid): { min: V3; max: V3 } {
   return { min, max };
 }
 
+export const lowerSolid = (d: Design): Solid | null => buildSolid(d.hull.shape, d.hull.cheek);
+export const upperSolid = (d: Design): Solid | null => (d.hull.upper ? buildSolid(d.hull.upper, d.hull.upperCheek) : null);
+export const turretSolidOf = (d: Design): Solid | null => (d.turret ? buildSolid(d.turret.shape, d.turret.cheek) : null);
+
 /** Lower hull block first (if buildable), then the superstructure (if present and buildable). */
 export function hullSolids(d: Design): Solid[] {
-  return [d.hull.shape, d.hull.upper]
-    .map((s) => (s ? buildSolid(s) : null))
-    .filter((s): s is Solid => s !== null);
+  return [lowerSolid(d), upperSolid(d)].filter((s): s is Solid => s !== null);
 }
 
 /** First entry of the segment a→b into the union of solids; null if it misses or starts inside. */

@@ -94,7 +94,7 @@ test.describe('tank assembly', () => {
     await expect(page.getByTestId('errors')).toContainText('Design is ready.');
     await expect(page.getByTestId('fight')).toBeEnabled();
     await expect(page.getByTestId('test-drive')).toBeHidden(); // only the dev page offers a test drive
-    expect(await stat(page, 'Cost')).toBe('2786 / 5000');
+    expect(await stat(page, 'Cost')).toBe('3156 / 5000');
     expect(w.errors).toEqual([]);
   });
 
@@ -127,6 +127,133 @@ test.describe('tank assembly', () => {
     // One drag is one undo step.
     await page.getByTestId('undo').click();
     await expect.poll(() => num(page, 'Weight')).toBe(weight1);
+    expect(w.errors).toEqual([]);
+  });
+
+  test('cheeks are cut with sliders and top-view handles, and undo takes them back', async ({ page }) => {
+    const w = watchErrors(page);
+    await openBuilder(page);
+    const weight0 = await num(page, 'Weight');
+    const armor0 = await stat(page, 'Armor front / side / rear');
+
+    // Sliders on the Hull tab: the first one brings the other with it.
+    await page.getByTestId('slider-cheek-width').fill('0.4');
+    await expect(page.getByTestId('slider-cheek-depth')).toHaveValue('0.4');
+    await expect.poll(() => num(page, 'Weight')).not.toBe(weight0);
+    expect(await stat(page, 'Armor front / side / rear')).not.toBe(armor0);
+    await page.getByTestId('slider-armor-cheek').fill('90');
+    await page.getByTestId('undo').click();
+    await page.getByTestId('undo').click();
+    await expect(page.getByTestId('slider-cheek-width')).toHaveValue('0');
+    await expect.poll(() => num(page, 'Weight')).toBe(weight0);
+
+    // Handle in the turret's top view: drag the width handle toward the centreline.
+    await page.getByTestId('tab-turret').click();
+    const handle = page.getByTestId('cheek-top-width');
+    const box = (await handle.boundingBox())!;
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y + 10, { steps: 3 });
+    await page.mouse.move(x, y + 25, { steps: 3 });
+    await page.mouse.up();
+    const width = Number(await page.getByTestId('slider-turret-cheek-width').inputValue());
+    expect(width).toBeGreaterThan(0.1);
+    expect(Number(await page.getByTestId('slider-turret-cheek-depth').inputValue())).toBeGreaterThan(0.1);
+    await expect(page.getByTestId('errors')).toContainText('Design is ready.');
+    await page.getByTestId('undo').click();
+    await expect(page.getByTestId('slider-turret-cheek-width')).toHaveValue('0');
+    await page.getByTestId('redo').click();
+    await expect(page.getByTestId('slider-turret-cheek-width')).toHaveValue(String(width));
+    expect(w.errors).toEqual([]);
+  });
+
+  test('a plain corner dragged on the 3D tank becomes a cheek', async ({ page }) => {
+    const w = watchErrors(page);
+    await openBuilder(page);
+    await page.getByTestId('tab-turret').click();
+    const view = (await page.locator('.tk-view canvas').boundingBox())!;
+    const readout = page.getByTestId('readout');
+    // Sweep the pointer over the model until it finds a corner handle.
+    let at: [number, number] | null = null;
+    for (let y = view.y + 40; y < view.y + view.height - 40 && !at; y += 8) {
+      for (let x = view.x + 200; x < view.x + view.width - 200 && !at; x += 8) {
+        await page.mouse.move(x, y);
+        if (((await readout.textContent()) ?? '').startsWith('Turret front corner')) at = [x, y];
+      }
+    }
+    expect(at).not.toBeNull();
+    // Which way is "inward and back" depends on the side of the tank: try the four diagonals.
+    const width = page.getByTestId('slider-turret-cheek-width');
+    for (const [dx, dy] of [[30, -15], [30, 15], [-30, 15], [-30, -15]]) {
+      await page.mouse.move(at![0], at![1]);
+      await page.mouse.down();
+      await page.mouse.move(at![0] + dx, at![1] + dy, { steps: 5 });
+      await page.mouse.up();
+      if (Number(await width.inputValue()) > 0) break;
+    }
+    expect(Number(await width.inputValue())).toBeGreaterThan(0.05);
+    expect(Number(await page.getByTestId('slider-turret-cheek-depth').inputValue())).toBeGreaterThan(0.05);
+    await expect(readout).toContainText('Turret cheek');
+    await page.getByTestId('undo').click();
+    await expect(width).toHaveValue('0');
+    expect(w.errors).toEqual([]);
+  });
+
+  test('a cupola is chosen in the Optics tab and dragged over the armor', async ({ page }) => {
+    const w = watchErrors(page);
+    await openBuilder(page);
+    const weight0 = await num(page, 'Weight');
+    await page.getByTestId('tab-optics').click();
+    await page.getByTestId('part-cupola-none').click();
+    await expect.poll(() => num(page, 'Weight')).toBeLessThan(weight0);
+    await page.getByTestId('part-cupola-periscope').click();
+    await expect(page.getByTestId('optics-cupola-info')).toContainText('Closed: 360° around');
+    await page.getByTestId('slider-optics-cupola-scale').fill('1.2');
+    // Only the telescopic sight has a magnification to set.
+    const magnification = page.getByTestId('slider-optics-turret-magnification');
+    await expect(magnification).toBeVisible();
+    await page.getByTestId('part-turret-iron').click();
+    await expect(magnification).toBeHidden();
+    await page.getByTestId('undo').click();
+    await expect(magnification).toBeVisible();
+
+    // Sweep the pointer over the model until it finds the cupola on the turret.
+    const view = (await page.locator('.tk-view canvas').boundingBox())!;
+    const readout = page.getByTestId('readout');
+    let at: [number, number] | null = null;
+    for (let y = view.y + 60; y < view.y + view.height - 60 && !at; y += 10) {
+      for (let x = view.x + 250; x < view.x + view.width - 250 && !at; x += 10) {
+        await page.mouse.move(x, y);
+        if (((await readout.textContent()) ?? '').startsWith('Periscope cupola')) at = [x, y];
+      }
+    }
+    expect(at).not.toBeNull();
+    const place = async (): Promise<string> => /on the .* m ·/.exec((await readout.textContent()) ?? '')?.[0] ?? '';
+    const start = await place();
+    expect(start).toContain('turret roof');
+
+    // Out to the hull deck and back again in one drag: it follows the armor and does not drift.
+    await page.mouse.down();
+    await page.mouse.move(at![0], at![1] + 40, { steps: 4 });
+    await page.mouse.move(at![0] - 60, at![1] + 110, { steps: 6 });
+    await expect.poll(place).not.toBe(start);
+    await page.mouse.move(at![0], at![1], { steps: 6 });
+    await expect.poll(place).toBe(start);
+    // And to a new place, which undo takes back.
+    await page.mouse.move(at![0] - 60, at![1] + 110, { steps: 6 });
+    await page.mouse.up();
+    await expect.poll(place).not.toBe(start);
+    await expect(page.getByTestId('errors')).toContainText('Design is ready.');
+    await page.getByTestId('undo').click();
+    // The model is redrawn on the next frame: point again until it is under the mouse.
+    let nudge = 0;
+    await expect
+      .poll(async () => {
+        await page.mouse.move(at![0] + (nudge = 1 - nudge), at![1]);
+        return place();
+      })
+      .toBe(start);
     expect(w.errors).toEqual([]);
   });
 
@@ -221,16 +348,16 @@ test.describe('tank assembly', () => {
 
   test('an over-budget design cannot enter a level, and the reason is shown', async ({ page }) => {
     const w = watchErrors(page);
-    // Progress 1: the builder shows level 2's budget (8000), the Lee costs 5360, level 1 allows 5000.
+    // Progress 1: the builder shows level 2's budget (8000), the Lee costs 5850, level 1 allows 5000.
     await seedStorage(page, { [PROGRESS_KEY]: '{"levelsCompleted":1}' });
     await openBuilder(page);
     await page.getByTestId('preset-lee').click();
-    expect(await stat(page, 'Cost')).toBe('5360 / 8000');
+    expect(await stat(page, 'Cost')).toBe('5850 / 8000');
     await page.getByTestId('fight').click();
     const l1 = page.getByTestId('level-1');
     await expect(l1).toBeDisabled();
     await expect(page.getByTestId('level-1-reason')).toContainText('Over budget');
-    await expect(page.getByTestId('level-1-reason')).toContainText('5360');
+    await expect(page.getByTestId('level-1-reason')).toContainText('5850');
     await expect(page.getByTestId('level-2')).toBeEnabled();
     expect(await game(page, (g) => g.startLevel(1))).toBe(false);
     expect(await game(page, (g) => g.screen())).toBe('levels');
@@ -244,7 +371,7 @@ test.describe('tank assembly', () => {
     await p2.getByTestId('preset-lee').click();
     await expect(p2.getByTestId('fight')).toBeDisabled();
     await expect(p2.getByTestId('fight')).toHaveAttribute('title', /over budget/i);
-    await expect(p2.locator('[data-testid=stats] dd.over')).toHaveText('5360 / 5000');
+    await expect(p2.locator('[data-testid=stats] dd.over')).toHaveText('5850 / 5000');
     await p2.close();
     expect(w.errors).toEqual([]);
   });
@@ -387,6 +514,123 @@ test.describe('tank assembly', () => {
     await expect(page.getByTestId('pause-menu')).toBeVisible();
     await page.getByTestId('quit').click();
     expect(await game(page, (g) => g.screen())).toBe('builder');
+    expect(w.errors).toEqual([]);
+  });
+});
+
+test.describe('fight views', () => {
+  type ViewHook = HookFight & {
+    view(): { name: string; status: string };
+    sighting(): { shown: boolean; marker: boolean }[];
+    player: HookTank & { damage: { open: boolean; parts: Record<string, number> } };
+    enemies: (HookTank & { setPose(pos: V3, quat: number[]): void })[];
+  };
+  const view = (page: Page): Promise<{ name: string; status: string }> =>
+    page.evaluate(() => ((window as W).__game!.fight as ViewHook).view());
+
+  test('keys 1 to 4 switch the crew views and H opens and closes the hatches', async ({ page }) => {
+    const w = watchErrors(page);
+    await startLevelByUi(page, 1);
+    const overlay = page.getByTestId('view-overlay');
+    const title = page.getByTestId('view-title');
+    const optics = page.getByTestId('hud-optics');
+    await expect(overlay).toBeHidden();
+    await expect(optics).toContainText('View: Chase');
+
+    await page.keyboard.press('Digit2');
+    await expect(overlay).toHaveAttribute('data-mask', 'slit');
+    await expect(title).toHaveText('Driver: Opening visor');
+    await page.keyboard.press('KeyH');
+    await expect(overlay).toHaveAttribute('data-mask', 'visor-open');
+    await expect(optics).toContainText('Hatches OPEN');
+    expect(await page.evaluate(() => ((window as W).__game!.fight as ViewHook).player.damage.open)).toBe(true);
+    await page.keyboard.press('KeyH');
+    await expect(overlay).toHaveAttribute('data-mask', 'slit');
+    await expect(optics).toContainText('Hatches shut');
+
+    await page.keyboard.press('Digit3');
+    await expect(overlay).toHaveAttribute('data-mask', 'cupola-slits');
+    await expect(title).toContainText('Commander');
+    await page.keyboard.press('Digit4');
+    await expect(overlay).toHaveAttribute('data-mask', 'telescopic');
+    await expect(page.getByTestId('reticle')).toBeAttached();
+    await expect(page.getByTestId('range')).toHaveCount(0); // no rangefinder, no distance
+    expect(await view(page)).toEqual({ name: 'gunner', status: 'ok' });
+    // Zoom behind optics only leans in a little.
+    await page.keyboard.down('KeyZ');
+    await expect.poll(() => game(page, (g) => g.fight!.zoom())).toBe(2);
+    await page.keyboard.up('KeyZ');
+
+    // A destroyed part loses its view.
+    await page.evaluate(() => {
+      const parts = ((window as W).__game!.fight as ViewHook).player.damage.parts;
+      for (const id in parts) parts[id] = 0;
+    });
+    await expect(page.getByTestId('view-message')).toContainText('destroyed');
+    await page.keyboard.press('Digit1');
+    await expect(overlay).toBeHidden();
+    expect(w.errors).toEqual([]);
+  });
+
+  test('two guns: 4 moves between the sights, the hull sight fires its gun, H shows enemies the shut optics miss', async ({ page }) => {
+    const w = watchErrors(page);
+    await seedStorage(page, { [PROGRESS_KEY]: '{"levelsCompleted":2}' });
+    await openBuilder(page);
+    await page.getByTestId('preset-lee').click();
+    await page.getByTestId('tab-optics').click();
+    await page.getByTestId('part-turret-rangefinder').click();
+    await page.getByTestId('part-cupola-hatch').click(); // shows nothing while shut
+    await page.getByTestId('fight').click();
+    await page.getByTestId('level-3').click();
+    await page.waitForFunction(() => (window as W).__game?.fight?.world != null);
+    await page.evaluate(() => (window as W).__game!.fight!.ready);
+    await page.evaluate(() => {
+      for (const e of (window as W).__game!.fight!.enemies) e.ammo = 0;
+    });
+    const seen = (): Promise<number> =>
+      page.evaluate(() => ((window as W).__game!.fight as ViewHook).sighting().filter((s) => s.shown).length);
+
+    const title = page.getByTestId('view-title');
+    const overlay = page.getByTestId('view-overlay');
+    await page.keyboard.press('Digit4');
+    await expect(title).toHaveText('Gunner: Rangefinder, turret sight');
+    await expect(page.getByTestId('range')).toContainText('RANGE');
+    await page.keyboard.press('Digit4');
+    await expect(title).toHaveText('Gunner: Periscope sight, hull sight');
+    await expect(overlay).toHaveAttribute('data-mask', 'sight-periscope');
+    await expect(page.getByTestId('range')).toHaveCount(0);
+    const ammo = await game(page, (g) => g.fight!.player!.ammo);
+    await page.keyboard.down('Space');
+    await expect.poll(() => game(page, (g) => g.fight!.player!.ammo)).toBeLessThan(ammo);
+    await page.keyboard.up('Space');
+    await page.keyboard.press('Digit4');
+    await expect(title).toHaveText('Gunner: Rangefinder, turret sight');
+
+    await page.keyboard.press('Digit3');
+    await expect(page.getByTestId('view-message')).toContainText('Press H');
+    const shut = await seen();
+    await page.keyboard.press('KeyH');
+    await expect(overlay).toHaveAttribute('data-mask', 'head-out');
+    await expect.poll(seen).toBe(3);
+    expect(shut).toBeLessThan(3);
+    expect(w.errors).toEqual([]);
+  });
+
+  test('an enemy is drawn only while seen, and leaves a last-seen marker', async ({ page }) => {
+    const w = watchErrors(page);
+    await startLevelByUi(page, 1);
+    const sighting = (): Promise<{ shown: boolean; marker: boolean }> =>
+      page.evaluate(() => ((window as W).__game!.fight as ViewHook).sighting()[0]);
+    await expect.poll(sighting).toEqual({ shown: true, marker: false });
+    // Blind the crew: the enemy vanishes and its last place is marked for a few seconds.
+    await page.evaluate(() => {
+      const f = (window as W).__game!.fight as ViewHook;
+      f.enemies[0].ammo = 0; // a shot would give it away
+      for (const id in f.player.damage.parts) f.player.damage.parts[id] = 0;
+    });
+    await expect.poll(sighting).toEqual({ shown: false, marker: true });
+    await expect.poll(sighting, { timeout: 45_000 }).toEqual({ shown: false, marker: false });
+    await expect(page.getByTestId('hud-enemies')).toHaveText('Enemies left: 1/1');
     expect(w.errors).toEqual([]);
   });
 });

@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { cameraFloor, chasePosition, cursorPoint, impactPoint, pickPoint } from '../../src/ui/fight';
+import { cameraFloor, chasePosition, cursorPoint, impactPoint, pickPoint, rangeText, sightMark } from '../../src/ui/fight';
 import { shellDrop } from '../../src/tank/ballistics';
+import type { HitEvent } from '../../src/sim/combat';
+import { createWorld } from '../../src/sim/world';
+import { gunSpec } from '../../src/tank/parts';
+import { scoutPreset } from '../../src/tank/presets';
+import { mulberry32 } from '../helpers/harness2';
+import { DT, run } from '../helpers/simRun';
 import type { Cover } from '../../src/sim/combat';
 import { Terrain } from '../../src/tank/terrain';
 import type { V3 } from '../../src/tank/types';
@@ -127,5 +133,73 @@ describe('chase camera', () => {
     expect(cameraFloor(cover({ stones }), 5, 0)).toBeCloseTo(1);
     const obstacles = [{ center: [0, 1, 0] as V3, half: [2, 1, 0.5] as V3, yaw: 0, pitch: 0 }];
     expect(cameraFloor(cover({ obstacles }), 1, 0)).toBeGreaterThan(2);
+  });
+});
+
+describe('sightMark', () => {
+  // A sight a little above and beside its barrel, whose tip is 3 m ahead.
+  const eye: V3 = [0.3, 2.4, 0];
+  const muzzle = { pos: [0, 2, 3] as V3, dir: [0, 0, 1] as V3 };
+  const wall = { center: [0, 1, 400] as V3, half: [5, 3, 0.5] as V3, yaw: 0, pitch: 0 };
+
+  it('marks where the shell lands, below the bore line, ranged from the sight', () => {
+    const mark = sightMark(eye, muzzle, 400, [], cover({ obstacles: [wall] }));
+    const y = 2 - shellDrop(396.5, 400);
+    expect(mark.point[0]).toBeCloseTo(0);
+    expect(mark.point[1]).toBeCloseTo(y, 2);
+    expect(mark.point[2]).toBeCloseTo(399.5, 1);
+    expect(mark.range).toBeCloseTo(Math.hypot(0.3, eye[1] - y, 399.5), 1);
+  });
+
+  it('comes down to the ground with a level gun, where the bore line never would', () => {
+    const mark = sightMark(eye, muzzle, 400, [], cover());
+    // 2 m of drop takes 2 s.
+    expect(mark.point[1]).toBeCloseTo(0, 2);
+    expect(Math.abs(mark.point[2] - 803)).toBeLessThan(2);
+    expect(mark.range).not.toBeNull();
+  });
+
+  it('keeps a mark far down the path, without a range, for open sky', () => {
+    const mark = sightMark(eye, { pos: muzzle.pos, dir: unit(0, 1, 20) }, 400, [], cover());
+    expect(mark.range).toBeNull();
+    expect(mark.point[2]).toBeGreaterThan(1000);
+  });
+
+  it('reads in whole metres, or dashes when there is nothing to measure', () => {
+    expect(rangeText(399.6)).toBe('400 m');
+    expect(rangeText(null)).toBe('--- m');
+  });
+});
+
+describe('sightMark against fired shells', () => {
+  /** Lays a scout's gun on `local` of an enemy scout `distance` away, then fires: the aim, the mark and the hit. */
+  async function shoot(distance: number, local: V3): Promise<{ aim: V3; mark: V3; hit: V3 }> {
+    const w = await createWorld();
+    w.rng = mulberry32(5);
+    const a = w.spawnOnGround(scoutPreset(), [0, 0, -distance / 2], 'player');
+    const b = w.spawnOnGround(scoutPreset(), [0, 0, distance / 2], 'enemy', Math.PI);
+    run(w, 2);
+    const eye = a.eyes().find((e) => a.design.parts.some((p) => p.id === e.partId && p.kind === 'sight'))!;
+    const to = b.toWorld(local);
+    // The point the cursor would pick: the surface seen through the sight.
+    const aim = pickPoint(eye.pos, unit(to[0] - eye.pos[0], to[1] - eye.pos[1], to[2] - eye.pos[2]), [b], w);
+    a.aimAt(aim);
+    for (let i = 0; i < 200; i++) w.stepCombat(DT);
+    const speed = gunSpec(a.design.turret!.gun).shellSpeed;
+    const mark = sightMark(eye.pos, a.muzzle('turret')!, speed, [b], w).point;
+    expect(a.fire('turret')).toBe(true);
+    const hits: HitEvent[] = [];
+    for (let i = 0; i < 180; i++) hits.push(...w.stepCombat(DT));
+    w.rapier.free();
+    expect(hits).toHaveLength(1);
+    return { aim, mark, hit: hits[0].point };
+  }
+  const apart = (p: V3, q: V3): number => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+
+  // 0.23 m of drop at 300 m and 0.52 m at 450 m, which the bore line leaves out.
+  it.each([300, 450])('marks the aim point and the hit at %i m with the gun laid', async (distance) => {
+    const { aim, mark, hit } = await shoot(distance, [0, 0.5, 0]);
+    expect(apart(mark, hit)).toBeLessThan(0.1);
+    expect(apart(mark, aim)).toBeLessThan(0.1);
   });
 });

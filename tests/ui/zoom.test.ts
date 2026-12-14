@@ -70,3 +70,36 @@ describe('Zoom', () => {
     expect(z.look(chase).yaw).toBeCloseTo(middle);
   });
 });
+
+describe('Zoom.reset', () => {
+  it('drops back to the unzoomed chase view at once', () => {
+    const zoom = new Zoom();
+    zoom.wheel(-100);
+    for (let i = 0; i < 100; i++) zoom.update(1 / 60, false, 0.5, 0.5, { yaw: 0, pitch: 0 }, ASPECT);
+    expect(zoom.level).toBeGreaterThan(1);
+    zoom.reset();
+    expect(zoom.level).toBe(1);
+    expect(zoom.look({ yaw: 0.2, pitch: 0.1 })).toEqual({ yaw: 0.2, pitch: 0.1 });
+    zoom.update(1 / 60, false, 0, 0, { yaw: 0, pitch: 0 }, ASPECT);
+    expect(zoom.level).toBe(1);
+  });
+});
+
+describe('Zoom.max', () => {
+  it('limits both the zoom key and the wheel', () => {
+    const zoom = new Zoom();
+    zoom.max = 2;
+    const run = (held: boolean): void => {
+      for (let i = 0; i < 100; i++) zoom.update(1 / 60, held, 0, 0, { yaw: 0, pitch: 0 }, ASPECT);
+    };
+    run(true);
+    expect(zoom.level).toBe(2);
+    for (let i = 0; i < 10; i++) zoom.wheel(-100);
+    run(false);
+    expect(zoom.level).toBe(2);
+    // The dial stopped at the limit, so one notch back already shows.
+    zoom.wheel(100);
+    run(false);
+    expect(zoom.level).toBeCloseTo(2 / ZOOM.WHEEL_STEP, 6);
+  });
+});

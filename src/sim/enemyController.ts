@@ -1,4 +1,15 @@
-import { AI, angleDiff, decideAction, hasNoLine, headsOffArena, type AiAction, type AiGunView, type AiView } from '../tank/ai';
+import {
+  AI,
+  angleDiff,
+  decideAction,
+  hasNoLine,
+  headsOffArena,
+  Seeker,
+  type AiAction,
+  type AiGunView,
+  type AiView,
+  type Sighting,
+} from '../tank/ai';
 import { boundsOf } from '../tank/geometry';
 import { gunSpec } from '../tank/parts';
 import type { V3 } from '../tank/types';
@@ -20,7 +31,11 @@ export function hullCentre(t: SimTank): V3 {
   return t.toWorld(local);
 }
 
-/** Drives one tank's input, aim and fire from `decideAction`, refreshing the decision every `reaction` s. */
+/**
+ * Drives one tank's input, aim, fire and hatches, by the spotting rules: a target in sight is engaged
+ * (`decideAction`, refreshed every `reaction` s); otherwise the tank goes looking (`Seeker`). The
+ * positions of targets it does not see are never read.
+ */
 export class EnemyController {
   private reaction: number;
   private inaccuracy: number;
@@ -28,6 +43,11 @@ export class EnemyController {
   private rng: () => number;
   private timer = 0;
   private action: AiAction | null = null;
+  /** The target the held decision was made for. */
+  private engaged: SimTank | null = null;
+  private seeker: Seeker | null = null;
+  /** How long no target has been in sight (s). */
+  private unseenFor = 0;
   /** Aim perturbation relative to the target centre, held between refreshes. */
   private offset: V3 = [0, 0, 0];
   /** At the last decision there was something to shoot at, but no gun could see it. */
@@ -44,9 +64,10 @@ export class EnemyController {
   private detourTime = 0;
   private detour = 0;
 
+  /** `target` gives the enemy tank, or all of them; of those the nearest in sight is engaged. */
   constructor(
     private tank: SimTank,
-    private target: () => SimTank | undefined,
+    private target: () => SimTank | readonly SimTank[] | undefined,
     opts: EnemyControllerOpts = {},
   ) {
     this.reaction = opts.reaction ?? 0.4;
@@ -55,10 +76,31 @@ export class EnemyController {
     this.rng = opts.rng ?? Math.random;
   }
 
-  private liveTarget(): SimTank | null {
-    const t = this.target();
-    if (!t || t === this.tank) return null;
-    return t.status().alive ? t : null;
+  /** Whether any target lives, the nearest one in sight, and the latest sighting of one that is not. */
+  private lookForTarget(): { any: boolean; visible: SimTank | null; last: Sighting | null } {
+    const given = this.target();
+    const at = this.tank.pose().pos;
+    let any = false;
+    let visible: SimTank | null = null;
+    let nearest = Infinity;
+    let last: Sighting | null = null;
+    for (const t of [given ?? []].flat() as SimTank[]) {
+      if (t === this.tank || !t.status().alive) continue;
+      any = true;
+      const contact = this.tank.contactOf(t);
+      if (!contact) continue;
+      if (contact.visible) {
+        const p = t.pose().pos;
+        const d = Math.hypot(p[0] - at[0], p[2] - at[2]);
+        if (d < nearest) {
+          nearest = d;
+          visible = t;
+        }
+      } else if (!last || contact.lastSeen > last.time) {
+        last = { pos: contact.lastPos, time: contact.lastSeen };
+      }
+    }
+    return { any, visible, last };
   }
 
   /**
@@ -109,11 +151,11 @@ export class EnemyController {
     return this.escape;
   }
 
-  private view(target: SimTank | null): AiView {
+  private view(target: SimTank): AiView {
     const tank = this.tank;
     const st = tank.status();
     const guns: AiGunView[] = [];
-    const aim = target ? hullCentre(target) : null;
+    const aim = hullCentre(target);
     for (const g of tank.guns) {
       const m = tank.muzzle(g.slot);
       if (!m) continue;
@@ -124,7 +166,7 @@ export class EnemyController {
         pos: m.pos,
         dir: m.dir,
         ready: st.canFire[g.slot] && g.reload <= 0 && !g.disabled,
-        blocked: aim !== null && tank.lineBlocked(m.pos, aim),
+        blocked: tank.lineBlocked(m.pos, aim),
         disabled: g.disabled,
       });
     }
@@ -141,32 +183,58 @@ export class EnemyController {
       tank.setInput({ throttle: 0, steer: 0 });
       return;
     }
-    const target = this.liveTarget();
+    this.seeker ??= new Seeker(tank.headingYaw(), this.rng, this.preferredRange);
+    const { any, visible, last } = this.lookForTarget();
     this.timer -= dt;
-    // Losing the target is noticed immediately; otherwise decisions are held for `reaction`.
-    if (this.timer <= 0 || !this.action || (!target && this.action.aimAt)) {
+    if (!any) {
+      // Nobody left to look for.
+      this.action = null;
+      tank.setInput({ throttle: 0, steer: 0 });
+    } else if (visible) this.engage(dt, visible);
+    else this.seek(dt, this.seeker, last);
+  }
+
+  private drive(dt: number, a: AiAction): void {
+    const st = this.tank.status();
+    this.tank.setInput(this.unstick(dt, a, st.canDrive && st.leftTrack && st.rightTrack));
+  }
+
+  private engage(dt: number, target: SimTank): void {
+    const tank = this.tank;
+    this.unseenFor = 0;
+    // Close up as soon as the closed optics show the target too.
+    if (tank.damage.open && tank.wouldSee(target, false)) tank.setOpen(false);
+
+    // A new target is taken up at once; otherwise decisions are held for `reaction`.
+    if (this.timer <= 0 || !this.action || this.engaged !== target) {
       this.timer = this.reaction;
+      this.engaged = target;
       const view = this.view(target);
       this.action = decideAction(view, this.rng, this.inaccuracy);
-      this.noLine = view.target !== null && view.self.ammo >= 1 && hasNoLine(view.self.guns);
-      this.offset =
-        view.target && this.action.aimAt
-          ? [
-              this.action.aimAt[0] - view.target[0],
-              this.action.aimAt[1] - view.target[1],
-              this.action.aimAt[2] - view.target[2],
-            ]
-          : [0, 0, 0];
+      this.noLine = view.self.ammo >= 1 && hasNoLine(view.self.guns);
+      const [aim, centre] = [this.action.aimAt!, view.target!];
+      this.offset = [aim[0] - centre[0], aim[1] - centre[1], aim[2] - centre[2]];
     }
 
     const a = this.action;
-    const st = tank.status();
-    tank.setInput(this.unstick(dt, a, st.canDrive && st.leftTrack && st.rightTrack));
-    if (target && a.aimAt) {
-      const c = hullCentre(target);
-      tank.aimAt([c[0] + this.offset[0], c[1] + this.offset[1], c[2] + this.offset[2]]);
-      if (a.fire.turret) tank.fire('turret');
-      if (a.fire.casemate) tank.fire('casemate');
-    }
+    this.drive(dt, a);
+    const c = hullCentre(target);
+    tank.aimAt([c[0] + this.offset[0], c[1] + this.offset[1], c[2] + this.offset[2]]);
+    if (a.fire.turret) tank.fire('turret');
+    if (a.fire.casemate) tank.fire('casemate');
+  }
+
+  private seek(dt: number, seeker: Seeker, last: Sighting | null): void {
+    const tank = this.tank;
+    this.action = null;
+    this.engaged = null;
+    this.noLine = false;
+    this.unseenFor += dt;
+    // Open sees further and wider; worth the weaker plates while there is nobody to shoot back.
+    if (this.unseenFor >= AI.OPEN_AFTER) tank.setOpen(true);
+    const self = { pos: tank.pose().pos, heading: tank.headingYaw(), canDrive: tank.status().canDrive, ammo: tank.ammo };
+    const a = seeker.step(dt, self, last);
+    this.drive(dt, { ...a, fire: { turret: false, casemate: false } });
+    tank.aimAt(a.aimAt);
   }
 }

@@ -2,9 +2,10 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { deckY, internalBox } from '../tank/design';
-import { bounds, boundsOf, buildSolid, hullSolids, raySolids, type Solid } from '../tank/geometry';
+import { boundsOf, hullSolids, lowerSolid, raySolids, turretSolidOf, upperSolid, type Solid } from '../tank/geometry';
 import { gunSpec, size } from '../tank/parts';
 import { runningLayout, trackLoop, TRACK_THICKNESS, type Circle } from '../tank/running';
+import { partGroup, setOpenState } from './partMesh';
 import type { Design, FaceClass, Gun, Internal, Running, Shape, V3 } from '../tank/types';
 
 export interface TankVisual {
@@ -21,6 +22,13 @@ export interface TankVisual {
   wheels: THREE.Mesh[];
   /** By internal id; empty unless x-ray. */
   internals: Map<string, THREE.Mesh>;
+  /** Viewports, cupolas and sights by part id: children of the turret or the root, closed. */
+  parts: Map<string, THREE.Group>;
+}
+
+/** Shows parts opened or closed (those that cannot open do not change): all of them, or one. */
+export function setPartsOpen(v: TankVisual, open: boolean, id?: string): void {
+  for (const [partId, group] of v.parts) if (id === undefined || id === partId) setOpenState(group, open);
 }
 
 const ARMOR_COLOR: Record<FaceClass, number> = {
@@ -29,6 +37,7 @@ const ARMOR_COLOR: Record<FaceClass, number> = {
   rear: 0x4d6640,
   top: 0x7c9a60,
   bottom: 0x34452c,
+  cheek: 0x87a866,
 };
 const INTERNAL_COLOR: Record<Internal['kind'], number> = { engine: 0xb04a3a, fuel: 0xd9a032, ammo: 0xc9b458 };
 const RUBBER = 0x2a2d31;
@@ -81,10 +90,10 @@ function solidMesh(solid: Solid | null, xray: boolean): THREE.Mesh {
   return new THREE.Mesh(geometry, material);
 }
 
-/** z of the front plate on the centreline at height y; falls back to the nose, or 0. */
-function frontZ(solids: Solid[], y: number): number {
+/** z of the front plate at (x, y); falls back to the nose, or 0. */
+function frontZ(solids: Solid[], y: number, x = 0): number {
   if (!solids.length) return 0;
-  return raySolids(solids, [0, y, 100], [0, y, -100])?.point[2] ?? boundsOf(solids)!.max[2];
+  return raySolids(solids, [x, y, 100], [x, y, -100])?.point[2] ?? boundsOf(solids)!.max[2];
 }
 
 /** Barrel and mantlet; the group origin is on the front plate, the barrel runs along +z. */
@@ -118,8 +127,10 @@ function gunGroup(gun: Gun, y: number, solids: Solid[]): THREE.Group {
   }
   g.add(brakeMesh);
 
-  // The mantlet reaches back into the plate so a sloped front leaves no gap.
-  const depth = 0.08 + size(gun.mantlet) / 1000;
+  // The mantlet reaches back into the plate so a sloped front or a pointed nose leaves no gap.
+  const rim = radius * 2.4;
+  const setBack = Math.max(0, frontZ(solids, height) - Math.min(frontZ(solids, height, rim), frontZ(solids, height, -rim)));
+  const depth = Math.max(0.08 + size(gun.mantlet) / 1000, Math.min(setBack, 0.6) + 0.02);
   const mantlet = new THREE.CylinderGeometry(radius * 1.7, radius * 2.4, depth * 2, 10);
   mantlet.rotateX(Math.PI / 2);
   g.add(named(new THREE.Mesh(mantlet, mat(METAL)), 'mantlet'));
@@ -242,6 +253,13 @@ function internalMesh(i: Internal, d: Design): THREE.Mesh {
   return m;
 }
 
+/** Makes everything under `o` see-through. */
+function fade(o: THREE.Object3D): void {
+  o.traverse((n) => {
+    if (n instanceof THREE.Mesh) Object.assign(n.material as THREE.Material, { transparent: true, opacity: 0.18, depthWrite: false });
+  });
+}
+
 /** Highest finite point of a shape, for placing a turret on a design with no usable deck. */
 const topOf = (shape: Shape): number => Math.max(0, ...shape.map((p) => p.y).filter(Number.isFinite));
 
@@ -249,8 +267,8 @@ const topOf = (shape: Shape): number => Math.max(0, ...shape.map((p) => p.y).fil
 export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankVisual {
   const xray = opts.xray ?? false;
   const root = new THREE.Group();
-  const hull = buildSolid(d.hull.shape);
-  const upper = d.hull.upper ? buildSolid(d.hull.upper) : null;
+  const hull = lowerSolid(d);
+  const upper = upperSolid(d);
   const solids = hullSolids(d);
   root.add(named(solidMesh(hull, xray), 'hull'));
   if (upper) root.add(named(solidMesh({ ...upper, faces: upper.faces.filter((f) => f.cls !== 'bottom') }, xray), 'upper'));
@@ -258,18 +276,13 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
   const wheels = addRunningGear(root, d.running, boundsOf(solids));
   if (xray) {
     // Fade the running gear too, so internals can be seen from the side.
-    for (const part of root.children.slice(gearStart)) {
-      part.traverse((o) => {
-        if (!(o instanceof THREE.Mesh)) return;
-        Object.assign(o.material as THREE.Material, { transparent: true, opacity: 0.18, depthWrite: false });
-      });
-    }
+    for (const part of root.children.slice(gearStart)) fade(part);
   }
 
   let turret: THREE.Group | null = null;
   let turretGun: THREE.Group | null = null;
   if (d.turret) {
-    const solid = buildSolid(d.turret.shape);
+    const solid = turretSolidOf(d);
     turret = named(new THREE.Group(), 'turret');
     turret.position.set(0, deckY(d) ?? topOf([...d.hull.shape, ...(d.hull.upper ?? [])]), Number.isFinite(d.turret.ringZ) ? d.turret.ringZ : 0);
     turret.add(named(solidMesh(solid, xray), 'turretHull'));
@@ -294,5 +307,15 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
     }
   }
 
-  return { root, turret, turretGun, casemateGun, wheels, internals };
+  const parts = new Map<string, THREE.Group>();
+  for (const p of d.parts) {
+    const body = p.mount.body === 'turret' ? turret : root;
+    const group = body && partGroup(p);
+    if (!group) continue;
+    if (xray) fade(group);
+    body.add(group);
+    parts.set(p.id, group);
+  }
+
+  return { root, turret, turretGun, casemateGun, wheels, internals, parts };
 }

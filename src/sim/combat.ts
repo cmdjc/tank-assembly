@@ -1,11 +1,13 @@
 import { SHELL_GRAVITY, shellDrop } from '../tank/ballistics';
-import { applyShell, HP, hitGun, hitTrack } from '../tank/damage';
+import { applyShell, enterTank, HP, hitGun, hitPart, hitTrack, penetrate, type Entry } from '../tank/damage';
 import { raySolid, raySolids, type Face, type Solid } from '../tank/geometry';
+import { partArmor } from '../tank/optics';
+import { isOpening, openingAt, openingBelow, partLabel, rayPart } from '../tank/partHit';
 import { gunSpec } from '../tank/parts';
 import type { GunSlot } from '../tank/design';
 import type { Stone } from '../tank/scenery';
 import { GROUND_HALF, type Terrain } from '../tank/terrain';
-import type { V3 } from '../tank/types';
+import type { FaceClass, Part, V3 } from '../tank/types';
 import type { SimTank, SimTree, StaticBoxInfo } from './world';
 
 export type { GunSlot };
@@ -64,6 +66,10 @@ export interface HitEvent {
   killed: boolean;
   /** World coordinates. */
   point: V3;
+  /** Class of the armor plate struck; unset for tracks and barrels. */
+  plate?: FaceClass;
+  /** The viewport, cupola or sight struck, if any (see partLabel). */
+  part?: string;
 }
 
 export interface GunState {
@@ -80,6 +86,8 @@ export interface GunState {
 }
 
 const MANTLET_RADIUS = 0.35;
+/** How far past a part a shell is followed to the armor behind it (m). */
+const PART_REACH = 8;
 
 const sub3 = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const dot3 = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -109,28 +117,38 @@ function segmentBarrel(t: SimTank, g: GunState, a: V3, b: V3): number | null {
 }
 
 /**
- * Resolves shell segment a->b (world coordinates) against `target`. Tracks and barrels take the
- * hit when they are crossed before any armor; otherwise the first plate crossed decides between
- * penetration, bounce and ricochet (see tank/damage.ts).
+ * Resolves shell segment a->b (world coordinates) against `target`. What the shell crosses is taken in
+ * order (see tank/damage.ts for plates, tank/partHit.ts for viewports, cupolas and sights):
+ *
+ * A standing part is met with its own thickness. If the shell bounces, that is the end of it. If it
+ * gets through, the part is damaged; a shell that goes on down through a cupola's opening enters the
+ * tank there without meeting the roof, and otherwise it flies on with what penetration is left, to
+ * the plate the part stands on or whatever else is next. It is spent either way.
+ *
+ * Tracks and barrels take the hit when they are crossed before any armor; otherwise the first plate
+ * crossed decides between penetration, bounce and ricochet.
  */
 export function resolveHit(target: SimTank, a: V3, b: V3, shell: Shell, rng: () => number): HitEvent | null {
+  const length = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+  if (!(length > 0)) return null;
+  // Looked at further than this step, for the plate behind a part struck at the very end of it.
+  const stretch = 1 + PART_REACH / length;
   const la = target.toLocal(a);
-  const lb = target.toLocal(b);
+  const lb = lerp3(la, target.toLocal(b), stretch);
   const d = target.design;
+  const state = target.damage;
   const wasAlive = target.status().alive;
 
   type Pick =
     | { t: number; kind: 'hull'; face: Face; index: number }
     | { t: number; kind: 'turret'; face: Face }
     | { t: number; kind: 'track'; side: 'left' | 'right' }
-    | { t: number; kind: 'gun'; slot: GunSlot };
-  let best: Pick | null = null;
-  const consider = (p: Pick): void => {
-    if (!best || p.t < best.t) best = p;
-  };
+    | { t: number; kind: 'gun'; slot: GunSlot }
+    | { t: number; kind: 'part'; part: Part; normal: V3 };
+  const picks: Pick[] = [];
 
   const hull = raySolids(target.hullSolids, la, lb);
-  if (hull) consider({ t: hull.t, kind: 'hull', face: hull.face, index: hull.index });
+  if (hull) picks.push({ t: hull.t, kind: 'hull', face: hull.face, index: hull.index });
   const pivot = target.turretPivotLocal();
   const yaw = target.turretYaw;
   let ta: V3 | null = null;
@@ -139,47 +157,109 @@ export function resolveHit(target: SimTank, a: V3, b: V3, shell: Shell, rng: () 
     ta = toTurretFrame(la, pivot, yaw);
     tb = toTurretFrame(lb, pivot, yaw);
     const hit = raySolid(target.turretSolid, ta, tb);
-    if (hit) consider({ t: hit.t, kind: 'turret', face: hit.face });
+    if (hit) picks.push({ t: hit.t, kind: 'turret', face: hit.face });
   }
   for (const box of target.trackBoxes) {
     const u = segmentBox(la, lb, box.min, box.max);
-    if (u !== null) consider({ t: u, kind: 'track', side: box.side });
+    if (u !== null) picks.push({ t: u, kind: 'track', side: box.side });
   }
   for (const g of target.guns) {
     const u = segmentBarrel(target, g, la, lb);
-    if (u !== null) consider({ t: u, kind: 'gun', slot: g.slot });
+    if (u !== null) picks.push({ t: u, kind: 'gun', slot: g.slot });
   }
-  const pick = best as Pick | null;
-  if (!pick) return null;
+  for (const part of d.parts) {
+    if (isOpening(part)) continue;
+    const turret = part.mount.body === 'turret';
+    const from = turret ? ta : la;
+    const to = turret ? tb : lb;
+    const hit = from && to && rayPart(part, from, to);
+    if (hit) picks.push({ t: hit.t, kind: 'part', part, normal: hit.normal });
+  }
+  picks.sort((p, q) => p.t - q.t);
+  if (!picks.length || picks[0].t * stretch > 1) return null;
 
-  const local = lerp3(la, lb, pick.t);
-  const event = (result: HitEvent['result'], damaged: string[]): HitEvent => ({
+  const point = target.toWorld(lerp3(la, lb, picks[0].t));
+  const damaged: string[] = [];
+  let struck: string | undefined;
+  const event = (result: HitEvent['result'], plate?: FaceClass): HitEvent => ({
     shooter: shell.owner,
     target: target.uid,
     result,
     damaged,
     killed: wasAlive && !target.status().alive,
-    point: target.toWorld(local),
+    point,
+    ...(plate && { plate }),
+    ...(struck && { part: struck }),
   });
+  /** A part has been got through: from here on the hit is a penetration, whatever follows. */
+  let through = false;
+  let penetration = shell.penetration;
 
-  if (pick.kind === 'track') return event('track', hitTrack(target.damage, pick.side, shell));
-  if (pick.kind === 'gun') return event('gun', hitGun(target.damage, pick.slot, shell));
+  for (const pick of picks) {
+    const local = lerp3(la, lb, pick.t);
+    if (pick.kind === 'track') {
+      damaged.push(...hitTrack(state, pick.side, shell));
+      return event(through ? 'penetrated' : 'track');
+    }
+    if (pick.kind === 'gun') {
+      damaged.push(...hitGun(state, pick.slot, shell));
+      return event(through ? 'penetrated' : 'gun');
+    }
 
-  // Mantlet: a front plate near the gun axis counts as the thicker of plate and mantlet.
-  const gun = pick.kind === 'turret' ? target.guns.find((g) => g.slot === 'turret') : target.guns.find((g) => g.slot === 'casemate');
-  let mantlet: number | undefined;
-  if (gun && pick.face.cls === 'front') {
-    const cfg = pick.kind === 'turret' ? d.turret?.gun : d.casemate?.gun;
-    if (cfg && lineDistance(local, originLocal(target, gun), dirLocal(gun)) <= MANTLET_RADIUS) mantlet = cfg.mantlet;
+    const onTurret = pick.kind === 'turret' || (pick.kind === 'part' && pick.part.mount.body === 'turret');
+    const at = onTurret ? lerp3(ta!, tb!, pick.t) : local;
+    const dir = onTurret ? sub3(tb!, ta!) : sub3(lb, la);
+    const entry: Entry = { solid: onTurret ? 'turret' : 'hull', point: at, dir, turretYaw: yaw };
+
+    if (pick.kind === 'part') {
+      const name = partLabel(d, pick.part);
+      struck ??= name;
+      const thickness = partArmor(pick.part, state.open);
+      const cos = Math.abs(dot3(pick.normal, dir)) / Math.hypot(...dir);
+      const result = penetrate(thickness, cos, penetration);
+      if (result !== 'penetrated') return event(through ? 'penetrated' : result);
+      through = true;
+      penetration -= thickness / cos;
+      hitPart(state, pick.part.id, shell);
+      damaged.push(name);
+      const hole = openingBelow(pick.part, at, dir);
+      if (hole) {
+        damaged.push(...enterTank(d, state, { ...entry, point: hole }, penetration, shell, rng));
+        return event('penetrated');
+      }
+      continue;
+    }
+
+    // Mantlet: a front plate near the gun axis counts as the thicker of plate and mantlet.
+    const gun = target.guns.find((g) => g.slot === (onTurret ? 'turret' : 'casemate'));
+    let mantlet: number | undefined;
+    if (gun && (pick.face.cls === 'front' || pick.face.cls === 'cheek')) {
+      const cfg = onTurret ? d.turret?.gun : d.casemate?.gun;
+      if (cfg && lineDistance(local, originLocal(target, gun), dirLocal(gun)) <= MANTLET_RADIUS) mantlet = cfg.mantlet;
+    }
+    const opening = openingAt(d.parts.filter((p) => (p.mount.body === 'turret') === onTurret), at, pick.face.normal);
+    const res = applyShell(
+      d,
+      state,
+      { ...entry, face: pick.face, mantlet, opening: opening && partArmor(opening, state.open) },
+      { ...shell, penetration },
+      rng,
+    );
+    if (opening) {
+      const name = partLabel(d, opening);
+      struck ??= name;
+      if (res.result === 'penetrated') {
+        hitPart(state, opening.id, shell);
+        damaged.push(name);
+      }
+    }
+    damaged.push(...res.damaged);
+    // Through a part but not the plate behind it: that plate was not penetrated, so it is not named.
+    if (through && res.result !== 'penetrated') return event('penetrated');
+    return event(res.result, pick.face.cls);
   }
-  let res: { result: 'penetrated' | 'bounced' | 'ricochet'; damaged: string[] };
-  if (pick.kind === 'turret' && ta && tb) {
-    const p = lerp3(ta, tb, pick.t);
-    res = applyShell(d, target.damage, { solid: 'turret', face: pick.face, point: p, dir: sub3(tb, ta), mantlet, turretYaw: yaw }, shell, rng);
-  } else {
-    res = applyShell(d, target.damage, { solid: 'hull', face: pick.face, point: local, dir: sub3(lb, la), mantlet }, shell, rng);
-  }
-  return event(res.result, res.damaged);
+  // Through a part and past everything else.
+  return event('penetrated');
 }
 
 /** Shortest signed angle difference a - b in (-pi, pi]. */

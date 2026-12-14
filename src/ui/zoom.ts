@@ -58,6 +58,8 @@ const radians = (deg: number): number => (deg * Math.PI) / 180;
 export class Zoom {
   /** Current magnification, 1 when off. */
   level = 1;
+  /** The most the wheel and the zoom key give. */
+  max: number = ZOOM.MAX;
   /** What the wheel is set to. */
   private dial = 1;
   private offset: Look = { yaw: 0, pitch: 0 };
@@ -67,14 +69,21 @@ export class Zoom {
     return 2 * Math.atan(Math.tan(radians(ZOOM.FOV) / 2) / this.level);
   }
 
+  /** Back to the unzoomed view at once. */
+  reset(): void {
+    this.level = 1;
+    this.dial = 1;
+    this.offset = { yaw: 0, pitch: 0 };
+  }
+
   /** Scroll events: negative (away from the user) zooms in. */
   wheel(delta: number): void {
-    if (delta) this.dial = Math.max(1, Math.min(ZOOM.MAX, this.dial * ZOOM.WHEEL_STEP ** -Math.sign(delta)));
+    if (delta) this.dial = Math.max(1, Math.min(this.max, this.dial * ZOOM.WHEEL_STEP ** -Math.sign(delta)));
   }
 
   /** Advances by dt; `held` is the zoom key, (x, y) the cursor on the screen and `chase` the unzoomed look. */
   update(dt: number, held: boolean, x: number, y: number, chase: Look, aspect: number): void {
-    const want = held ? Math.max(this.dial, ZOOM.HELD) : this.dial;
+    const want = Math.min(this.max, held ? Math.max(this.dial, ZOOM.HELD) : this.dial);
     const before = this.level;
     let level = before * (want / before) ** (1 - Math.exp(-ZOOM.EASE * dt));
     if (Math.abs(level / want - 1) < 0.005) level = want;

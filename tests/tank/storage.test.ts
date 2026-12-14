@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { listDesigns, loadDesign, loadProgress, saveDesign, saveProgress } from '../../src/tank/storage';
 import { casematePreset, leePreset, scoutPreset } from '../../src/tank/presets';
+import { validate } from '../../src/tank/design';
+import { defaultParts } from '../../src/tank/mounting';
 import type { Design } from '../../src/tank/types';
 
 class MemoryStorage implements Storage {
@@ -152,5 +154,108 @@ describe('design storage', () => {
     expect(loadProgress(s)).toEqual({ levelsCompleted: 0 });
     s.setItem('tank-assembly:v2:progress', 'junk');
     expect(loadProgress(s)).toEqual({ levelsCompleted: 0 });
+  });
+});
+
+describe('cheek storage', () => {
+  const withCheeks = (): Design => {
+    const d = leePreset();
+    d.hull.cheek = { depth: 0.6, width: 0.4 };
+    d.hull.upperCheek = { depth: 0.3, width: 0.2 };
+    d.hull.armor.cheek = 80;
+    d.turret!.cheek = { depth: 0.4, width: 0.3 };
+    d.turret!.armor.cheek = 45;
+    return d;
+  };
+
+  it('round-trips cheeks', () => {
+    const s = new MemoryStorage();
+    const d = withCheeks();
+    saveDesign(1, d, s);
+    expect(loadDesign(1, s)).toEqual(d);
+  });
+
+  it('loads a save without cheek fields as a tank without cheeks', () => {
+    const old = damaged((j) => {
+      delete j.hull.cheek;
+      delete j.hull.upperCheek;
+      delete j.hull.armor.cheek;
+      delete j.turret.cheek;
+      delete j.turret.armor.cheek;
+    }, withCheeks())!;
+    expect(old.hull.cheek).toBeUndefined();
+    expect(old.hull.upperCheek).toBeUndefined();
+    expect(old.hull.armor.cheek).toBeUndefined();
+    expect(old.turret!.cheek).toBeUndefined();
+  });
+
+  it('rejects bad cheek values', () => {
+    const bad: unknown[] = [null, 5, [], {}, { depth: 1 }, { depth: -0.1, width: 0.2 }, { depth: 1, width: 'x' }, { depth: 1e9, width: 0.2 }, { depth: 1, width: null }];
+    for (const value of bad) {
+      expect(damaged((j) => (j.hull.cheek = value), withCheeks())).toBeNull();
+      expect(damaged((j) => (j.hull.upperCheek = value), withCheeks())).toBeNull();
+      expect(damaged((j) => (j.turret.cheek = value), withCheeks())).toBeNull();
+    }
+    for (const value of [null, 0, 500, '40']) {
+      expect(damaged((j) => (j.hull.armor.cheek = value), withCheeks())).toBeNull();
+      expect(damaged((j) => (j.turret.armor.cheek = value), withCheeks())).toBeNull();
+    }
+  });
+});
+
+describe('fitted part storage', () => {
+  it('gives a save from before parts the default ones', () => {
+    for (const make of [scoutPreset, casematePreset, leePreset]) {
+      const old = damaged((j) => delete j.parts, make())!;
+      expect(old.parts).toEqual(defaultParts(make()));
+      expect(validate(old)).toEqual([]);
+    }
+  });
+
+  it('keeps a design with no parts fitted as it is', () => {
+    expect(damaged((j) => (j.parts = []))!.parts).toEqual([]);
+  });
+
+  it('round-trips every setting', () => {
+    const s = new MemoryStorage();
+    const d = leePreset();
+    d.parts[0] = { ...d.parts[0], scale: 1.3 };
+    const sight = d.parts.find((p) => p.kind === 'sight')!;
+    if (sight.kind === 'sight') sight.magnification = 6.5;
+    saveDesign(3, d, s);
+    expect(loadDesign(3, s)).toEqual(d);
+  });
+
+  it('drops unknown part fields', () => {
+    const d = damaged((j) => {
+      j.parts[0].cheat = 1;
+      j.parts[0].mount.extra = 2;
+      j.parts[0].gun = 'turret'; // not a sight
+    });
+    expect(d).toEqual(leePreset());
+  });
+
+  it('rejects bad part values', () => {
+    const at = (kind: string, mutate: (p: any) => void): Design | null => damaged((j) => mutate(j.parts.find((p: any) => p.kind === kind)));
+    expect(damaged((j) => (j.parts = null))).toBeNull();
+    expect(damaged((j) => (j.parts = {}))).toBeNull();
+    expect(damaged((j) => (j.parts = [null]))).toBeNull();
+    expect(damaged((j) => (j.parts = Array.from({ length: 9 }, (_, i) => ({ ...j.parts[0], id: `p${i}` }))))).toBeNull();
+    expect(at('driver', (p) => (p.kind = 'radio'))).toBeNull();
+    expect(at('driver', (p) => (p.type = 'hatch'))).toBeNull();
+    expect(at('cupola', (p) => (p.type = 'iron'))).toBeNull();
+    expect(at('sight', (p) => (p.type = 'slit'))).toBeNull();
+    expect(at('sight', (p) => (p.gun = 'aa'))).toBeNull();
+    expect(at('sight', (p) => (p.magnification = 40))).toBeNull();
+    expect(at('sight', (p) => delete p.magnification)).toBeNull();
+    expect(at('driver', (p) => (p.scale = 0))).toBeNull();
+    expect(at('driver', (p) => (p.id = ''))).toBeNull();
+    expect(at('driver', (p) => (p.id = 'engine'))).toBeNull();
+    expect(at('driver', (p) => (p.mount.body = 'wheel'))).toBeNull();
+    expect(at('driver', (p) => (p.mount.pos = [0, 0]))).toBeNull();
+    expect(at('driver', (p) => (p.mount.pos[0] = 99))).toBeNull();
+    expect(at('driver', (p) => (p.mount.normal = [0, 0, 0]))).toBeNull();
+    expect(at('driver', (p) => (p.mount.normal = [0, null, 1]))).toBeNull();
+    expect(at('driver', (p) => delete p.mount)).toBeNull();
   });
 });

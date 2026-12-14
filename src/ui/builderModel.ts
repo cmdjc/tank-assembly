@@ -1,15 +1,67 @@
 // The builder's state and edit rules; no DOM.
 import { cloneDesign, computeStats, internalFits, ringFits, validate, type Stats } from '../tank/design';
-import { boundsOf, buildSolid, hullSolids, raySolids } from '../tank/geometry';
+import { defaultParts, hasGun, resnapParts, snapToSurface, type PartChoices } from '../tank/mounting';
+import { boundsOf, buildSolid, hullSolids, raySolids, turretSolidOf } from '../tank/geometry';
 import { endsFit } from '../tank/running';
-import { LIMITS, type Design, type Internal, type Shape, type ShapePoint, type V3 } from '../tank/types';
+import {
+  LIMITS,
+  type Cheek,
+  type CupolaType,
+  type Design,
+  type GunSlot,
+  type Internal,
+  type Mount,
+  type Part,
+  type Shape,
+  type ShapePoint,
+  type SightType,
+  type V3,
+  type ViewportType,
+} from '../tank/types';
 
 export type ShapeTarget = 'hull' | 'upper' | 'turret';
+
+/** A tank holds at most one part in each: the viewport, the cupola and a sight per gun. */
+export type PartSlot = 'driver' | 'cupola' | GunSlot;
+
+export const partIn = (d: Design, slot: PartSlot): Part | undefined =>
+  d.parts.find((p) => (slot === 'driver' || slot === 'cupola' ? p.kind === slot : p.kind === 'sight' && p.gun === slot));
+
+/** A part for an empty slot, on this design's armor; `type` defaults to the usual one. */
+function newPart(d: Design, slot: PartSlot, type?: Part['type']): Part | undefined {
+  const choices: PartChoices = {
+    driver: slot === 'driver' ? (type as ViewportType | undefined) : undefined,
+    cupola: slot === 'cupola' ? (type as CupolaType | undefined) : undefined,
+    turretSight: slot === 'turret' ? (type as SightType | undefined) : undefined,
+    casemateSight: slot === 'casemate' ? (type as SightType | undefined) : undefined,
+  };
+  return partIn({ ...d, parts: defaultParts(d, choices) }, slot);
+}
+
+/** The part with an id no other part or internal has. */
+function withFreeId(d: Design, part: Part): Part {
+  const used = new Set([...d.parts, ...d.internals].map((x) => x.id));
+  let id = part.id;
+  for (let n = 2; used.has(id); n++) id = `${part.id}-${n}`;
+  return { ...structuredClone(part), id };
+}
 
 export const clampTo = (v: number, key: string): number => Math.min(Math.max(v, LIMITS[key][0]), LIMITS[key][1]);
 
 export const shapeOf = (d: Design, target: ShapeTarget): Shape | null =>
   target === 'hull' ? d.hull.shape : target === 'upper' ? d.hull.upper : (d.turret?.shape ?? null);
+
+/** The stored cheek of a body; zero by zero when it has none. */
+export const cheekOf = (d: Design, target: ShapeTarget): Cheek =>
+  (target === 'hull' ? d.hull.cheek : target === 'upper' ? d.hull.upperCheek : d.turret?.cheek) ?? { depth: 0, width: 0 };
+
+function putCheek(d: Design, target: ShapeTarget, cheek: Cheek | undefined): void {
+  const [owner, key] =
+    target === 'turret' ? [d.turret!, 'cheek' as const] : [d.hull, target === 'hull' ? ('cheek' as const) : ('upperCheek' as const)];
+  const o = owner as Partial<Record<typeof key, Cheek>>;
+  if (cheek) o[key] = cheek;
+  else delete o[key];
+}
 
 function clampPoint(p: ShapePoint, target: ShapeTarget): ShapePoint {
   const key = target === 'turret' ? 'turret' : 'hull';
@@ -23,6 +75,10 @@ export class BuilderModel {
   private past: Design[] = [];
   private future: Design[] = [];
   private dragStart: Design | null = null;
+  /** Parts last taken off, to be put back as they were; null: that slot was left empty. */
+  private stash: Partial<Record<PartSlot, Part | null>> = {};
+  /** Where the cupola was on a removed turret, and where on the hull it went. */
+  private cupolaMoved: { from: Mount; to: Mount } | null = null;
 
   constructor(initial: Design) {
     this.current = cloneDesign(initial);
@@ -76,10 +132,43 @@ export class BuilderModel {
     return this.reshape(target, (shape) => shape.filter((_, i) => i !== index));
   }
 
+  cheek(target: ShapeTarget): Cheek {
+    return cheekOf(this.current, target);
+  }
+
+  /**
+   * Sets a cheek's depth, width or both, clamped so the plates stop at the centreline and the rear.
+   * The first value given to a body without a cheek sets the other to match (a 45 degree plate), for
+   * as long as that gesture lasts. False if there is no such body or a value is not finite.
+   */
+  setCheek(target: ShapeTarget, patch: Partial<Cheek>): boolean {
+    const shape = shapeOf(this.current, target);
+    if (!shape || !Object.values(patch).every((v) => Number.isFinite(v))) return false;
+    const before = cheekOf(this.dragStart ?? this.current, target);
+    const next = { ...cheekOf(this.current, target), ...patch };
+    if (patch.depth === undefined && before.depth === 0 && patch.width !== undefined) next.depth = patch.width;
+    if (patch.width === undefined && before.width === 0 && patch.depth !== undefined) next.width = patch.depth;
+    const zs = shape.map((p) => p.z);
+    const limit = (v: number, max: number): number => Math.round(Math.min(Math.max(v, 0), max) * 1000) / 1000;
+    const cheek = {
+      depth: limit(next.depth, Math.max(...zs) - Math.min(...zs)),
+      width: limit(next.width, Math.max(...shape.map((p) => p.w))),
+    };
+    const draft = cloneDesign(this.current);
+    putCheek(draft, target, cheek.depth > 0 || cheek.width > 0 ? cheek : undefined);
+    this.commit(draft);
+    return true;
+  }
+
   /** Adds or removes the superstructure block. A new one sits on the lower hull's flat top. */
   setUpper(on: boolean): void {
     if (!on) {
-      if (this.current.hull.upper) this.update((d) => void (d.hull.upper = null));
+      if (this.current.hull.upper) {
+        this.update((d) => {
+          d.hull.upper = null;
+          delete d.hull.upperCheek;
+        });
+      }
       return;
     }
     if (this.current.hull.upper) return;
@@ -121,7 +210,7 @@ export class BuilderModel {
   addInternal(kind: Internal['kind'], mount: 'hull' | 'turret' = 'hull'): string | null {
     const d = this.current;
     if (mount === 'turret' && (!d.turret || kind !== 'ammo')) return null;
-    const solids = mount === 'turret' ? [buildSolid(d.turret!.shape)].filter((x) => x !== null) : hullSolids(d);
+    const solids = mount === 'turret' ? [turretSolidOf(d)].filter((x) => x !== null) : hullSolids(d);
     const box = boundsOf(solids);
     if (!box) return null;
     let n = 1;
@@ -177,9 +266,14 @@ export class BuilderModel {
     if (on === (d.turret !== null)) return;
     const draft = cloneDesign(d);
     if (!on) {
+      const cupola = partIn(d, 'cupola');
+      this.stash.turret = partIn(d, 'turret') ?? null;
       draft.turret = null;
       draft.internals = draft.internals.filter((i) => i.mount !== 'turret');
-      return this.commit(draft);
+      this.commit(draft);
+      const moved = partIn(this.current, 'cupola');
+      this.cupolaMoved = cupola?.mount.body === 'turret' && moved ? { from: cupola.mount, to: moved.mount } : null;
+      return;
     }
     const solids = hullSolids(d);
     const ringRadius = 0.6;
@@ -198,6 +292,12 @@ export class BuilderModel {
       gun: { caliber: 50, length: 45, mantlet: 45 },
       gunY: 0.28,
     };
+    this.addSight(draft, 'turret');
+    // Back onto the turret, unless it has been moved since.
+    const cupola = partIn(draft, 'cupola');
+    if (cupola && this.cupolaMoved && JSON.stringify(cupola.mount) === JSON.stringify(this.cupolaMoved.to)) {
+      cupola.mount = structuredClone(this.cupolaMoved.from);
+    }
     this.commit(draft);
   }
 
@@ -207,6 +307,7 @@ export class BuilderModel {
     if (on === (d.casemate !== null)) return;
     const draft = cloneDesign(d);
     if (!on) {
+      this.stash.casemate = partIn(d, 'casemate') ?? null;
       draft.casemate = null;
       return this.commit(draft);
     }
@@ -215,10 +316,91 @@ export class BuilderModel {
     const ys: number[] = [];
     for (let k = 0; k * 0.05 <= top; k++) {
       const y = Math.round(k * 5) / 100;
-      if (raySolids(solids, [0, y, 100], [0, y, -100])?.face.cls === 'front') ys.push(y);
+      const plate = raySolids(solids, [0, y, 100], [0, y, -100])?.face.cls;
+      if (plate === 'front' || plate === 'cheek') ys.push(y);
     }
     draft.casemate = { gun: { caliber: 75, length: 32, mantlet: 60 }, y: ys.length ? ys[Math.floor(ys.length / 2)] : 0.5 };
+    this.addSight(draft, 'casemate');
     this.commit(draft);
+  }
+
+  /** A new gun gets the sight it had before, none if it had none, else the usual one. */
+  private addSight(draft: Design, slot: GunSlot): void {
+    const before = this.stash[slot];
+    if (before === null || partIn(draft, slot)) return;
+    const sight = before ?? newPart(draft, slot);
+    if (sight) draft.parts.push(withFreeId(draft, sight));
+  }
+
+  /**
+   * Chooses the type in a slot, or null to leave it empty (not the driver's). A part keeps its place
+   * and settings when its type changes, and gets them back if it is taken off and fitted again.
+   */
+  setPart(slot: PartSlot, type: Part['type'] | null): boolean {
+    const d = this.current;
+    const old = partIn(d, slot);
+    if (type === null) {
+      if (slot === 'driver' || !old) return false;
+      this.stash[slot] = old;
+      const draft = cloneDesign(d);
+      draft.parts = draft.parts.filter((p) => p.id !== old.id);
+      this.commit(draft);
+      return true;
+    }
+    if ((slot === 'turret' || slot === 'casemate') && !hasGun(d, slot)) return false;
+    const draft = cloneDesign(d);
+    const fitted = partIn(draft, slot);
+    if (fitted) {
+      // A sight nobody has moved goes where its new type usually sits.
+      const home = fitted.kind === 'sight' ? newPart(d, slot, fitted.type) : undefined;
+      const untouched = home && JSON.stringify(home.mount) === JSON.stringify(fitted.mount);
+      fitted.type = type;
+      if (untouched) fitted.mount = newPart(d, slot, type)?.mount ?? fitted.mount;
+    } else {
+      const before = this.stash[slot];
+      const part = before ? { ...before, type } as Part : newPart(d, slot, type);
+      if (!part) return false;
+      draft.parts.push(withFreeId(draft, part));
+    }
+    this.commit(draft);
+    return true;
+  }
+
+  setPartScale(slot: PartSlot, scale: number): boolean {
+    if (!Number.isFinite(scale)) return false;
+    return this.editPart(partIn(this.current, slot)?.id, (p) => void (p.scale = clampTo(scale, 'partScale')));
+  }
+
+  setMagnification(slot: GunSlot, magnification: number): boolean {
+    if (!Number.isFinite(magnification)) return false;
+    return this.editPart(partIn(this.current, slot)?.id, (p) => {
+      if (p.kind === 'sight') p.magnification = clampTo(magnification, 'magnification');
+    });
+  }
+
+  /**
+   * Drags a part to the armor nearest `point` (hull coordinates, turret facing forward), preferring
+   * plates facing like `normal`. False if there is no such part or nowhere for it to go.
+   */
+  movePart(id: string, point: V3, normal?: V3): boolean {
+    const part = this.current.parts.find((p) => p.id === id);
+    if (!part || ![...point, ...(normal ?? [])].every(Number.isFinite)) return false;
+    const mount = snapToSurface(this.current, part, point, normal);
+    return mount ? this.setPartMount(id, mount) : false;
+  }
+
+  /** Puts a part at a mount; one that is not on the armor is snapped back to it. */
+  setPartMount(id: string, mount: Mount): boolean {
+    return this.editPart(id, (p) => void (p.mount = structuredClone(mount)));
+  }
+
+  private editPart(id: string | undefined, change: (p: Part) => void): boolean {
+    const draft = cloneDesign(this.current);
+    const part = draft.parts.find((p) => p.id === id);
+    if (!part) return false;
+    change(part);
+    this.commit(draft);
+    return true;
   }
 
   private editInternal(id: string, change: (i: Internal) => void): void {
@@ -242,6 +424,8 @@ export class BuilderModel {
 
   load(d: Design): void {
     this.endDrag();
+    this.stash = {};
+    this.cupolaMoved = null;
     this.commit(cloneDesign(d));
   }
 
@@ -285,7 +469,9 @@ export class BuilderModel {
     return true;
   }
 
-  private commit(next: Design): void {
+  private commit(edited: Design): void {
+    // Viewports, cupolas and sights follow the armor, whatever changed it.
+    const next = resnapParts(edited);
     if (JSON.stringify(next) === JSON.stringify(this.current)) return;
     if (!this.dragStart) this.remember(this.current);
     this.current = next;
