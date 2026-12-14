@@ -30,8 +30,9 @@
 
 ## Hits on parts
 - A slit or visor is flush: within its outline the plate is only as thick as the part.
-- Every other part stands on its plate, takes up its size from optics.ts and is met at the angle of the
-  surface struck. Hatches and armoured optics use their open thickness while open.
+- Every other part stands on its plate and is met at the angle of the surface struck. A cupola or vision
+  block takes up its size from optics.ts; periscopes and sights, which are drawn level, are hit where they
+  are drawn (partShape.ts). Hatches and armoured optics use their open thickness while open.
 - A shell that bounces off a part does no damage. One that gets through does the same damage to it as to
   a barrel (hp 100), and is spent on this tank.
 - A cupola sits over a hole: a shell going on down through its base gets inside without meeting the roof.

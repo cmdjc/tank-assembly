@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { buildDesignMesh, disposeObject, setPartsOpen, type TankVisual } from '../../src/render/tankMesh';
+import { rayPart } from '../../src/tank/partHit';
 import { canOpen, CUPOLA_SPECS, DRIVER_SPECS, SIGHT_SPECS } from '../../src/tank/optics';
 import { casematePreset, leePreset, scoutPreset, withParts } from '../../src/tank/presets';
 import type { CupolaType, Design, Part, PartKind, SightType, V3, ViewportType } from '../../src/tank/types';
@@ -152,4 +153,74 @@ describe('viewport, cupola and sight models', () => {
     disposeObject(full.root);
     expect(disposed).toBe(all.length);
   });
+});
+
+/**
+ * Rays shot at a part from every side that can see it: how many strike the drawn model but not the
+ * hit shape, and the other way round. Only what stands clear of the plate counts.
+ */
+function disagreement(part: Part, group: THREE.Object3D): { unhittable: number; unseen: number } {
+  group.updateWorldMatrix(true, true);
+  const pos = new THREE.Vector3(...part.mount.pos);
+  const n = new THREE.Vector3(...part.mount.normal).normalize();
+  const clear = (p: THREE.Vector3): boolean => p.clone().sub(pos).dot(n) > 0.015;
+  const ray = new THREE.Raycaster();
+  const counts = { drawn: 0, unhittable: 0, hittable: 0, unseen: 0 };
+  const STEP = 0.0173;
+  const SPAN = 0.75;
+  const centre = pos.clone().addScaledVector(n, 0.3);
+  for (const axis of [0, 1, 2]) {
+    for (const sign of [-1, 1]) {
+      const dir = new THREE.Vector3().setComponent(axis, sign);
+      // Not from inside the tank.
+      if (dir.dot(n) > 0.1) continue;
+      const [a, b] = [new THREE.Vector3().setComponent((axis + 1) % 3, 1), new THREE.Vector3().setComponent((axis + 2) % 3, 1)];
+      for (let u = -SPAN; u <= SPAN; u += STEP) {
+        for (let v = -SPAN; v <= SPAN; v += STEP) {
+          const from = centre.clone().addScaledVector(a, u).addScaledVector(b, v).addScaledVector(dir, -2);
+          ray.set(from, dir);
+          const seen = ray.intersectObject(group, true).find((h) => clear(h.point));
+          const to = from.clone().addScaledVector(dir, 4);
+          const hit = rayPart(part, from.toArray() as V3, to.toArray() as V3);
+          const struck = hit !== null && clear(from.clone().lerp(to, hit.t));
+          if (seen) {
+            counts.drawn++;
+            if (!hit) counts.unhittable++;
+          }
+          if (struck) {
+            counts.hittable++;
+            if (!seen) counts.unseen++;
+          }
+        }
+      }
+    }
+  }
+  return { unhittable: counts.unhittable / counts.drawn, unseen: counts.unseen / counts.hittable };
+}
+
+describe('periscopes and sights are hit where they are drawn', () => {
+  const PLATES: Record<string, [V3, V3]> = {
+    roof: [[0.2, 1.5, -0.3], [0, 1, 0]],
+    front: [[0.2, 0.9, 1.8], [0, 0, 1]],
+    glacis: [[0, 1, 1.8], [0, 0.868, 0.496]],
+    side: [[1.05, 0.9, 0], [1, 0, 0]],
+    cheek: [[-0.8, 0.9, 1.6], [-0.707, 0, 0.707]],
+  };
+  const level: Part[] = [
+    ...TYPES.sight.map((type): Part => ({ id: type, kind: 'sight', type, gun: 'casemate', magnification: 4, scale: 1, mount: { body: 'hull', pos: [0, 0, 0], normal: [0, 1, 0] } })),
+    { id: 'driver periscope', kind: 'driver', type: 'periscope', scale: 1, mount: { body: 'hull', pos: [0, 0, 0], normal: [0, 1, 0] } },
+  ];
+  for (const base of level) {
+    it(`${base.id}, on every plate and at any size`, () => {
+      for (const [plate, [pos, normal]] of Object.entries(PLATES)) {
+        for (const scale of [1, 1.5]) {
+          const part: Part = { ...base, scale, mount: { body: 'hull', pos, normal } };
+          const v = buildDesignMesh({ ...casematePreset(), parts: [part] });
+          const d = disagreement(part, v.parts.get(part.id)!);
+          expect(d.unhittable, `${plate} x${scale}: drawn but cannot be hit`).toBeLessThan(0.1);
+          expect(d.unseen, `${plate} x${scale}: hit where nothing is drawn`).toBeLessThan(0.2);
+        }
+      }
+    });
+  }
 });
