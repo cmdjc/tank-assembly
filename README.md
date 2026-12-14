@@ -2,6 +2,8 @@
 
 A browser game in the spirit of Aviassembly: you shape a tank yourself, then fight AI tanks with it. There are no fixed parts to snap together. You drag the hull outline, size the engine, fuel tanks and ammo racks with sliders, choose the armor thickness of every plate and the length of the gun, and the result decides weight, speed, range, what a shell can get through and what it hurts when it does. Three levels give you a money budget each.
 
+**[▶ Play in your browser](https://cmdjc.github.io/tank-assembly/)**
+
 Stack: TypeScript, Vite, Three.js (low-poly visuals generated from code), Rapier (WASM physics), Vitest, Playwright.
 
 ## Run
