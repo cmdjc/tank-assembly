@@ -1,14 +1,16 @@
 import * as THREE from 'three';
-import { buildDesignMesh, disposeObject, type TankVisual } from '../render/tankMesh';
+import { buildDesignMesh, disposeObject, setPartsOpen, type TankVisual } from '../render/tankMesh';
 import { maxCaliber } from '../tank/design';
 import { boundsOf, hullSolids, plateThickness } from '../tank/geometry';
+import { CUPOLA_SPECS, DRIVER_SPECS, SIGHT_SPECS, type PartSpec } from '../tank/optics';
 import { ammoSpec, engineSpec, fuelSpec, gunSpec } from '../tank/parts';
 import { casematePreset, leePreset, scoutPreset } from '../tank/presets';
 import { runningLayout } from '../tank/running';
 import { listDesigns, loadDesign, saveDesign, SLOT_COUNT } from '../tank/storage';
-import { LIMITS, type Armor, type Design, type Internal, type Running } from '../tank/types';
-import { BuilderModel, cheekOf, clampTo, shapeOf, type ShapeTarget } from './builderModel';
+import { LIMITS, type Armor, type Design, type Internal, type Part, type Running } from '../tank/types';
+import { BuilderModel, cheekOf, clampTo, partIn, shapeOf, type PartSlot, type ShapeTarget } from './builderModel';
 import { createInternalsView, KIND_NAME, type InternalsLink } from './internalsView';
+import { describePart } from './partText';
 import { createShapeEditor, type EditorLink } from './shapeEditor';
 import { createViewEdit } from './viewEdit';
 
@@ -69,6 +71,7 @@ const CSS = `
 .tk-scroll { flex:1; min-height:0; overflow-y:auto; padding:8px 10px; }
 .tk-scroll h3 { margin:12px 0 5px; font-size:11px; text-transform:uppercase; letter-spacing:.08em; color:#9fb0c0; }
 .tk-slider { display:block; margin-bottom:5px; }
+.tk-slider[hidden] { display:none; }
 .tk-slider span { display:flex; justify-content:space-between; }
 .tk-slider output { color:#ffd35c; font-variant-numeric:tabular-nums; }
 .tk-slider input { width:100%; margin:2px 0 0; accent-color:#8fd16a; }
@@ -80,6 +83,8 @@ const CSS = `
 .tk-list button.bad { border-color:#ff6b5a; color:#ffb0a4; }
 .tk-list button.on { background:#3d4f33; border-color:#8fd16a; color:#e8e8e8; }
 .tk-list button.bad.on { background:#5a2f2a; border-color:#ff6b5a; }
+.tk-choices { display:flex; flex-wrap:wrap; gap:4px; margin-bottom:6px; }
+.tk-choices button { flex:1 0 30%; padding:4px 6px !important; font-size:12px; }
 .tk-slot { flex:none !important; width:34px; padding:5px 0 !important; text-align:center; }
 .tk-slot.full { border-color:#8fd16a; }
 .tk-check { display:flex; gap:8px; align-items:center; margin:2px 0 6px; }
@@ -98,6 +103,14 @@ const PRESETS = [
   { id: 'scout', label: 'Scout', make: scoutPreset },
   { id: 'casemate', label: 'Assault gun', make: casematePreset },
   { id: 'lee', label: 'Lee', make: leePreset },
+];
+
+/** The places a part can be fitted, with the types that go in each. */
+const PART_SLOTS: { slot: PartSlot; label: string; specs: Record<string, PartSpec> }[] = [
+  { slot: 'driver', label: "Driver's viewport", specs: DRIVER_SPECS },
+  { slot: 'cupola', label: "Commander's cupola", specs: CUPOLA_SPECS },
+  { slot: 'turret', label: 'Turret gun sight', specs: SIGHT_SPECS },
+  { slot: 'casemate', label: 'Hull gun sight', specs: SIGHT_SPECS },
 ];
 
 /** One panel tab. `target` is the shape the bottom editors work on while it is open. */
@@ -176,7 +189,7 @@ export function mountBuilder(
   renderer.setPixelRatio(window.devicePixelRatio);
   const canvas = renderer.domElement;
   view.appendChild(canvas);
-  make('div', view, 'tk-tip', 'Drag empty space to orbit · wheel to zoom · drag a highlighted edge, cheek diamond, barrel, end wheel or (in x-ray) internal part · Ctrl+Z / Ctrl+Y undo, redo');
+  make('div', view, 'tk-tip', 'Drag empty space to orbit · wheel to zoom · drag a highlighted edge, cheek diamond, barrel, end wheel, viewport, cupola, sight or (in x-ray) internal part · Ctrl+Z / Ctrl+Y undo, redo');
   const readout = make('div', view, 'tk-readout');
   readout.dataset.testid = 'readout';
   const toast = make('div', view, 'tk-toast');
@@ -224,6 +237,12 @@ export function mountBuilder(
   const ilink: InternalsLink = { selected: null, dragging: false };
   /** X-ray shows the internals; it is on while the Internals tab is open. */
   const xrayNow = (): boolean => active.internals === true && xrayOn;
+  /** The Optics tab: the part last picked, and whether to show everything open. */
+  let selectedPart: string | null = null;
+  let previewOpen = false;
+  const showOpen = (): void => {
+    if (visual) setPartsOpen(visual, previewOpen && active.id === 'optics');
+  };
   function rebuildTank(): void {
     const d = model.design;
     if (d === drawn && drawnXray === xrayNow()) return;
@@ -245,6 +264,7 @@ export function mountBuilder(
       target.y = liftY + (min[1] + max[1]) / 2;
     }
     scene.add(tank);
+    showOpen();
     tank.updateMatrixWorld(true);
     updateCamera();
     edit.refresh();
@@ -266,6 +286,11 @@ export function mountBuilder(
     selected: () => (xrayNow() ? ilink.selected : null),
     onSelect: (id) => {
       ilink.selected = id;
+      refresh();
+    },
+    selectedPart: () => (active.id === 'optics' ? selectedPart : null),
+    onSelectPart: (id) => {
+      selectedPart = id;
       refresh();
     },
   });
@@ -390,8 +415,11 @@ export function mountBuilder(
     input.dataset.testid = `slider-${spec.id}`;
     [input.min, input.max] = spec.range.map(String);
     input.step = String(spec.step);
-    // A whole slider gesture is one undo step.
+    // A whole slider gesture is one undo step. A focused slider also blurs when a drag starts
+    // elsewhere, so it only ends a gesture it began.
+    let sliding = false;
     input.addEventListener('input', () => {
+      sliding = true;
       model.beginDrag();
       const value = Number(input.value);
       if (spec.apply) spec.apply(value);
@@ -399,6 +427,8 @@ export function mountBuilder(
       refresh();
     });
     const end = (): void => {
+      if (!sliding) return;
+      sliding = false;
       model.endDrag();
       refresh();
     };
@@ -666,6 +696,86 @@ export function mountBuilder(
     };
   }
 
+  /** Optics tab: a type for each viewport, cupola and sight, with its size and trade-offs. */
+  function buildOpticsTab(body: HTMLElement): () => void {
+    make('p', body, 'tk-note', 'What the crew sees through. Enemies are only spotted through these, and they can be shot off. Drag them on the 3D tank to move them over the armor.');
+    const check = make('label', body, 'tk-check');
+    const preview = make('input', check);
+    preview.type = 'checkbox';
+    preview.dataset.testid = 'optics-open';
+    make('span', check, '', 'Show hatches, visors and shutters open');
+    preview.addEventListener('change', () => {
+      previewOpen = preview.checked;
+      showOpen();
+      edit.refresh();
+      dirty = true;
+    });
+
+    return all(
+      PART_SLOTS.map(({ slot, label, specs }) => {
+        const section = make('div', body);
+        section.dataset.testid = `optics-${slot}`;
+        make('h3', section, '', label);
+        const row = make('div', section, 'tk-choices');
+        const options: [Part['type'] | null, string][] = [
+          ...(slot === 'driver' ? [] : [[null, 'None'] as [null, string]]),
+          ...Object.entries(specs).map(([type, spec]): [Part['type'], string] => [type as Part['type'], spec.name]),
+        ];
+        const buttons = options.map(([type, name]) => ({
+          type,
+          b: button(row, `part-${slot}-${type ?? 'none'}`, name, () => {
+            model.setPart(slot, type);
+            selectedPart = partIn(model.design, slot)?.id ?? null;
+            refresh();
+          }),
+        }));
+        const fitted = make('div', section);
+        const size = slider(fitted, {
+          id: `optics-${slot}-scale`,
+          label: 'Size (bigger sees further, weighs more)',
+          range: LIMITS.partScale,
+          step: 0.05,
+          get: (d) => partIn(d, slot)!.scale,
+          set: () => {},
+          apply: (v) => void model.setPartScale(slot, v),
+          format: (v) => `${Math.round(v * 100)} %`,
+        });
+        const zoom =
+          slot === 'turret' || slot === 'casemate'
+            ? slider(fitted, {
+                id: `optics-${slot}-magnification`,
+                label: 'Magnification (further, but narrower)',
+                range: LIMITS.magnification,
+                step: 0.5,
+                get: (d) => (partIn(d, slot) as Extract<Part, { kind: 'sight' }>).magnification,
+                set: () => {},
+                apply: (v) => void model.setMagnification(slot, v),
+                format: (v) => `${v}x`,
+              })
+            : null;
+        const zoomRow = zoom ? (fitted.lastElementChild as HTMLElement) : null;
+        const info = make('div', fitted);
+        info.dataset.testid = `optics-${slot}-info`;
+        return () => {
+          const d = model.design;
+          preview.checked = previewOpen;
+          section.hidden = (slot === 'turret' && !d.turret) || (slot === 'casemate' && !d.casemate);
+          if (section.hidden) return;
+          const part = partIn(d, slot);
+          for (const { type, b } of buttons) b.classList.toggle('on', (part?.type ?? null) === type);
+          fitted.hidden = !part;
+          if (!part) return;
+          size();
+          const magnifies = part.kind === 'sight' && part.type === 'telescopic';
+          if (zoomRow) zoomRow.hidden = !magnifies;
+          if (magnifies) zoom!();
+          info.replaceChildren();
+          for (const line of describePart(part)) make('p', info, 'tk-note', line);
+        };
+      }),
+    );
+  }
+
   const tabs: Tab[] = [
     {
       id: 'hull',
@@ -851,6 +961,7 @@ export function mountBuilder(
         };
       },
     },
+    { id: 'optics', label: 'Optics', target: 'hull', build: buildOpticsTab },
     {
       id: 'internals',
       label: 'Internals',
@@ -868,6 +979,8 @@ export function mountBuilder(
       active = tab;
       scroll.scrollTop = 0;
       refresh();
+      showOpen();
+      edit.refresh();
     });
     return { tab, body, update, button: tabButton };
   });

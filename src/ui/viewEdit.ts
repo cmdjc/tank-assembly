@@ -4,11 +4,14 @@ import * as THREE from 'three';
 import type { TankVisual } from '../render/tankMesh';
 import { internalBox } from '../tank/design';
 import { boundsOf, buildSolid, clipToCheeks, hullSolids, type Solid } from '../tank/geometry';
+import { allowedBodies, mountPoint } from '../tank/mounting';
+import { partSpec } from '../tank/optics';
 import { ammoSpec, engineSpec, fuelSpec, gunSpec } from '../tank/parts';
 import { runningLayout, trackLength } from '../tank/running';
-import { LIMITS, type Design, type Gun, type V3 } from '../tank/types';
+import { LIMITS, type Design, type Gun, type Mount, type Part, type V3 } from '../tank/types';
 import { cheekOf, shapeOf, type BuilderModel, type ShapeTarget } from './builderModel';
 import { cheekHandle, cheekInfo, dragCheek, edgeSegment, edgesOf, plateInfo, type Edge } from './edgeDrag';
+import { armorHit, plateName } from './partDrag';
 
 type Slot = 'turret' | 'casemate';
 
@@ -17,7 +20,8 @@ type Hover =
   | { kind: 'cheek'; body: ShapeTarget; side: 1 | -1 }
   | { kind: 'barrel'; slot: Slot }
   | { kind: 'end'; which: 'front' | 'rear' }
-  | { kind: 'internal'; id: string };
+  | { kind: 'internal'; id: string }
+  | { kind: 'part'; id: string };
 
 interface DragState {
   hover: Hover;
@@ -32,11 +36,17 @@ interface DragState {
   p0: V3;
   /** Cheek sizes when a cheek drag began. */
   cheek0: { depth: number; width: number };
+  /** Where a dragged viewport, cupola or sight was mounted. */
+  mount0: Mount | null;
+  /** The pointer when the drag began, and from it to the part's mount point on screen. */
+  from: [number, number];
 }
 
 const EDGE_PX = 9;
 const HANDLE_PX = 11;
 const SNAP = 0.01;
+/** A pointer back this close to where a part was picked up puts the part back exactly. */
+const HOME_PX = 3;
 const YELLOW = 0xffd23c;
 const ORANGE = 0xff8a1f;
 const snap = (v: number): number => Math.round(v / SNAP) * SNAP;
@@ -79,6 +89,9 @@ export function createViewEdit(opts: {
   /** Id of the internal selected in the panel. */
   selected(): string | null;
   onSelect(id: string): void;
+  /** Id of the viewport, cupola or sight selected in the panel. */
+  selectedPart(): string | null;
+  onSelectPart(id: string): void;
 }): ViewEdit {
   const { canvas, camera, scene, model } = opts;
   const raycaster = new THREE.Raycaster();
@@ -87,13 +100,14 @@ export function createViewEdit(opts: {
   let hover: Hover | null = null;
   let drag: DragState | null = null;
 
-  const rayAt = (e: PointerEvent): THREE.Ray => {
+  type Pointer = { clientX: number; clientY: number };
+  const rayAt = (e: Pointer): THREE.Ray => {
     const r = canvas.getBoundingClientRect();
     raycaster.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
     return raycaster.ray.clone();
   };
   /** The pointer ray in the design frame (without the lift). */
-  const designRay = (e: PointerEvent): THREE.Ray => {
+  const designRay = (e: Pointer): THREE.Ray => {
     const ray = rayAt(e);
     ray.origin.y -= opts.tankY();
     return ray;
@@ -208,7 +222,14 @@ export function createViewEdit(opts: {
       const front = layout ? (w.name === 'sprocket' ? model.design.running.sprocket === 'front' : model.design.running.sprocket === 'rear') : w.position.z > 0;
       owners.set(w, { kind: 'end', which: front ? 'front' : 'rear' });
     }
-    const hit = raycaster.intersectObjects(targets, true)[0];
+    // Parts are see-through and not for dragging in x-ray.
+    if (!opts.xray()) {
+      for (const [id, group] of v.parts) {
+        targets.push(group);
+        owners.set(group, { kind: 'part', id });
+      }
+    }
+    const hit = raycaster.intersectObjects(targets, true).find((x) => x.object.visible);
     if (!hit) return null;
     for (let o: THREE.Object3D | null = hit.object; o; o = o.parent) {
       const h = owners.get(o);
@@ -243,6 +264,30 @@ export function createViewEdit(opts: {
     candidates.sort((p, q) => p.dist - q.dist);
     return candidates.find((c) => visible(c.at))?.hover ?? null;
   }
+
+  const partOf = (d: Design, id: string): Part | undefined => d.parts.find((p) => p.id === id);
+  /** The mount point of a part on screen, relative to the canvas. */
+  const mountOnScreen = (part: Part): [number, number] =>
+    toScreen(world(new THREE.Vector3(...mountPoint(model.design, part.mount))));
+
+  /** Small parts are thin targets: being near the point they are bolted to is enough. */
+  function pickNearPart(e: PointerEvent): Hover | null {
+    if (opts.xray()) return null;
+    const r = canvas.getBoundingClientRect();
+    const near = model.design.parts
+      .map((part) => {
+        const [x, y] = mountOnScreen(part);
+        return { part, dist: Math.hypot(x - (e.clientX - r.left), y - (e.clientY - r.top)) };
+      })
+      .filter(({ part, dist }) => {
+        const at = new THREE.Vector3(...mountPoint(model.design, part.mount)).addScaledVector(new THREE.Vector3(...part.mount.normal), 0.05);
+        return dist <= HANDLE_PX && visible(at);
+      })
+      .sort((a, b) => a.dist - b.dist)[0];
+    return near ? { kind: 'part', id: near.part.id } : null;
+  }
+
+  const pick = (e: PointerEvent): Hover | null => pickCheek(e) ?? pickObject(e) ?? pickNearPart(e) ?? pickEdge(e);
 
   // ---- overlay ----
   function clearOverlay(): void {
@@ -317,6 +362,8 @@ export function createViewEdit(opts: {
         }
       } else if (h.kind === 'internal') {
         highlightInternal(h.id, YELLOW, 0.55);
+      } else if (h.kind === 'part') {
+        highlightPart(h.id, YELLOW, 0.6);
       } else if (h.kind === 'barrel') {
         const g = gunOf(d, h.slot);
         const group = gunGroup(h.slot);
@@ -346,6 +393,8 @@ export function createViewEdit(opts: {
         }
       }
     }
+    const selectedPart = opts.selectedPart();
+    if (selectedPart && !(h?.kind === 'part' && h.id === selectedPart)) highlightPart(selectedPart, 0xffffff, 0.12);
     if (opts.xray()) {
       const errors = model.errors();
       for (const i of d.internals) {
@@ -355,6 +404,20 @@ export function createViewEdit(opts: {
       if (sel && !(h?.kind === 'internal' && h.id === sel)) highlightInternal(sel, 0xffffff, 0.18);
     }
     opts.redraw();
+  }
+
+  /** A glowing copy of a part's model, seen through whatever is in front. */
+  function highlightPart(id: string, color: number, opacity: number): void {
+    const group = opts.visual()?.parts.get(id);
+    if (!group) return;
+    group.updateWorldMatrix(true, true);
+    group.traverseVisible((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      const m = new THREE.Mesh((o.geometry as THREE.BufferGeometry).clone(), glow(color, opacity));
+      o.matrixWorld.decompose(m.position, m.quaternion, m.scale);
+      m.renderOrder = 20;
+      overlay.add(m);
+    });
   }
 
   /** A translucent box around an internal, in the design frame. */
@@ -381,6 +444,14 @@ export function createViewEdit(opts: {
     const h = drag?.hover ?? hover;
     const d = model.design;
     if (!h) return '';
+    if (h.kind === 'part') {
+      const part = partOf(d, h.id);
+      if (!part) return '';
+      const spec = partSpec(part);
+      const [x, y, z] = mountPoint(d, part.mount);
+      const at = `x ${x.toFixed(2)} y ${y.toFixed(2)} z ${z.toFixed(2)} m`;
+      return `${spec.name} · on the ${plateName(part.mount)} · ${at} · ${spec.armor} mm${drag ? '' : ' · drag over the armor'}`;
+    }
     if (h.kind === 'cheek') {
       const shape = shapeOf(d, h.body);
       if (!shape) return '';
@@ -463,7 +534,14 @@ export function createViewEdit(opts: {
   function begin(h: Hover, e: PointerEvent): DragState | null {
     const d = model.design;
     const ray = designRay(e);
-    const base = { hover: h, hit0: new THREE.Vector3(), s0: 0, d0: [0, 0] as [number, number], widths0: [] as number[], barrel0: 0, p0: [0, 0, 0] as V3, cheek0: { depth: 0, width: 0 } };
+    const base = { hover: h, hit0: new THREE.Vector3(), s0: 0, d0: [0, 0] as [number, number], widths0: [] as number[], barrel0: 0, p0: [0, 0, 0] as V3, cheek0: { depth: 0, width: 0 }, mount0: null as Mount | null, from: [e.clientX, e.clientY] as [number, number] };
+    if (h.kind === 'part') {
+      const part = partOf(d, h.id);
+      if (!part) return null;
+      const r = canvas.getBoundingClientRect();
+      const [x, y] = mountOnScreen(part);
+      return { ...base, mount0: part.mount, d0: [x - (e.clientX - r.left), y - (e.clientY - r.top)] };
+    }
     if (h.kind === 'cheek') {
       const at = cheekHandles().find((c) => c.side === h.side)?.at;
       // Drag in the level plane through the handle.
@@ -532,7 +610,18 @@ export function createViewEdit(opts: {
     const h = drag.hover;
     const d = model.design;
     const ray = designRay(e);
-    if (h.kind === 'internal') {
+    if (h.kind === 'part') {
+      const part = partOf(d, h.id);
+      if (!part || !drag.mount0) return;
+      if (Math.hypot(e.clientX - drag.from[0], e.clientY - drag.from[1]) <= HOME_PX) {
+        model.setPartMount(part.id, drag.mount0);
+      } else {
+        // The pointer carries the point the part stands on; off the armor, the part stays put.
+        const on = designRay({ clientX: e.clientX + drag.d0[0], clientY: e.clientY + drag.d0[1] });
+        const hit = armorHit(d, allowedBodies(d, part), on.origin.toArray(), on.direction.toArray());
+        if (hit) model.movePart(part.id, hit.point.map(snap) as V3, hit.normal);
+      }
+    } else if (h.kind === 'internal') {
       const part = d.internals.find((i) => i.id === h.id);
       if (!part) return;
       const off = offsetOf(part.mount === 'turret' ? 'turret' : 'hull');
@@ -610,11 +699,12 @@ export function createViewEdit(opts: {
     },
     pointerDown(e) {
       if (e.button !== 0) return false;
-      const h = pickCheek(e) ?? pickObject(e) ?? pickEdge(e);
+      const h = pick(e);
       if (!h) return false;
       const state = begin(h, e);
       if (!state) return false;
       if (h.kind === 'internal') opts.onSelect(h.id);
+      if (h.kind === 'part') opts.onSelectPart(h.id);
       drag = state;
       hover = h;
       model.beginDrag();
@@ -625,7 +715,7 @@ export function createViewEdit(opts: {
     },
     pointerMove(e) {
       if (drag) return move(e);
-      setHover(pickCheek(e) ?? pickObject(e) ?? pickEdge(e));
+      setHover(pick(e));
     },
     pointerUp() {
       if (!drag) return;
@@ -642,6 +732,7 @@ export function createViewEdit(opts: {
         const still = shape && edgesCached(shape).some((x) => x.kind === (hover as { edge: Edge }).edge.kind && x.points.join() === (hover as { edge: Edge }).edge.points.join());
         if (!still) hover = null;
       }
+      if (!drag && hover?.kind === 'part' && !partOf(model.design, hover.id)) hover = null;
       drawOverlay();
       showText();
     },
