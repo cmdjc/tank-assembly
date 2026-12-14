@@ -11,7 +11,7 @@ export interface Look {
 export const ZOOM = {
   /** Vertical field of view (degrees) of the unzoomed view. */
   FOV: 60,
-  /** Magnification while the zoom key is held. */
+  /** Where the zoom key jumps to. */
   HELD: 6,
   MAX: 8,
   /** One wheel notch multiplies the magnification by this. */
@@ -23,6 +23,16 @@ export const ZOOM = {
   /** How fast the magnification follows what is asked for (1/s). */
   EASE: 10,
 } as const;
+
+const HALF_TAN = Math.tan((ZOOM.FOV * Math.PI) / 360);
+
+/** How much larger a view of vertical field of view `fov` (radians) shows things than the unzoomed view. */
+export const magnification = (fov: number): number => HALF_TAN / Math.tan(fov / 2);
+
+/** How much bigger than life a hit or a fire `distance` metres off is drawn, or it could not be seen. */
+export function particleBoost(distance: number, fov: number): number {
+  return Math.max(1, Math.min(3.5, distance / (90 * Math.max(1, magnification(fov)))));
+}
 
 /** Unit direction of the ray through screen point (x, y), both -1..1, of a camera with vertical `fov`. */
 export function rayThrough(look: Look, fov: number, aspect: number, x: number, y: number): V3 {
@@ -49,7 +59,6 @@ export function lookKeeping(dir: V3, fov: number, aspect: number, x: number, y: 
 }
 
 const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
-const radians = (deg: number): number => (deg * Math.PI) / 180;
 
 /**
  * The zoom state. The view is the chase camera's look plus an offset that is zero when not zoomed;
@@ -60,13 +69,15 @@ export class Zoom {
   level = 1;
   /** The most the wheel and the zoom key give. */
   max: number = ZOOM.MAX;
+  /** Where the zoom key jumps to, unless the wheel is set higher. */
+  held: number = ZOOM.HELD;
   /** What the wheel is set to. */
   private dial = 1;
   private offset: Look = { yaw: 0, pitch: 0 };
 
   /** Vertical field of view in radians. */
   get fov(): number {
-    return 2 * Math.atan(Math.tan(radians(ZOOM.FOV) / 2) / this.level);
+    return 2 * Math.atan(HALF_TAN / this.level);
   }
 
   /** Back to the unzoomed view at once. */
@@ -83,7 +94,7 @@ export class Zoom {
 
   /** Advances by dt; `held` is the zoom key, (x, y) the cursor on the screen and `chase` the unzoomed look. */
   update(dt: number, held: boolean, x: number, y: number, chase: Look, aspect: number): void {
-    const want = Math.min(this.max, held ? Math.max(this.dial, ZOOM.HELD) : this.dial);
+    const want = Math.min(this.max, held ? Math.max(this.dial, this.held) : this.dial);
     const before = this.level;
     let level = before * (want / before) ** (1 - Math.exp(-ZOOM.EASE * dt));
     if (Math.abs(level / want - 1) < 0.005) level = want;
