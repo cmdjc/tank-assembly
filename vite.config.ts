@@ -7,5 +7,7 @@ export default defineConfig({
   test: {
     include: ['tests/**/*.test.ts'],
     environment: 'node',
+    // The headless fights and mesh sweeps take several times longer on CI than locally.
+    testTimeout: 30000,
   },
 });
