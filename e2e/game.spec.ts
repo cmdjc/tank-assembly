@@ -200,6 +200,63 @@ test.describe('tank assembly', () => {
     expect(w.errors).toEqual([]);
   });
 
+  test('a cupola is chosen in the Optics tab and dragged over the armor', async ({ page }) => {
+    const w = watchErrors(page);
+    await openBuilder(page);
+    const weight0 = await num(page, 'Weight');
+    await page.getByTestId('tab-optics').click();
+    await page.getByTestId('part-cupola-none').click();
+    await expect.poll(() => num(page, 'Weight')).toBeLessThan(weight0);
+    await page.getByTestId('part-cupola-periscope').click();
+    await expect(page.getByTestId('optics-cupola-info')).toContainText('Closed: 360° around');
+    await page.getByTestId('slider-optics-cupola-scale').fill('1.2');
+    // Only the telescopic sight has a magnification to set.
+    const magnification = page.getByTestId('slider-optics-turret-magnification');
+    await expect(magnification).toBeVisible();
+    await page.getByTestId('part-turret-iron').click();
+    await expect(magnification).toBeHidden();
+    await page.getByTestId('undo').click();
+    await expect(magnification).toBeVisible();
+
+    // Sweep the pointer over the model until it finds the cupola on the turret.
+    const view = (await page.locator('.tk-view canvas').boundingBox())!;
+    const readout = page.getByTestId('readout');
+    let at: [number, number] | null = null;
+    for (let y = view.y + 60; y < view.y + view.height - 60 && !at; y += 10) {
+      for (let x = view.x + 250; x < view.x + view.width - 250 && !at; x += 10) {
+        await page.mouse.move(x, y);
+        if (((await readout.textContent()) ?? '').startsWith('Periscope cupola')) at = [x, y];
+      }
+    }
+    expect(at).not.toBeNull();
+    const place = async (): Promise<string> => /on the .* m ·/.exec((await readout.textContent()) ?? '')?.[0] ?? '';
+    const start = await place();
+    expect(start).toContain('turret roof');
+
+    // Out to the hull deck and back again in one drag: it follows the armor and does not drift.
+    await page.mouse.down();
+    await page.mouse.move(at![0], at![1] + 40, { steps: 4 });
+    await page.mouse.move(at![0] - 60, at![1] + 110, { steps: 6 });
+    await expect.poll(place).not.toBe(start);
+    await page.mouse.move(at![0], at![1], { steps: 6 });
+    await expect.poll(place).toBe(start);
+    // And to a new place, which undo takes back.
+    await page.mouse.move(at![0] - 60, at![1] + 110, { steps: 6 });
+    await page.mouse.up();
+    await expect.poll(place).not.toBe(start);
+    await expect(page.getByTestId('errors')).toContainText('Design is ready.');
+    await page.getByTestId('undo').click();
+    // The model is redrawn on the next frame: point again until it is under the mouse.
+    let nudge = 0;
+    await expect
+      .poll(async () => {
+        await page.mouse.move(at![0] + (nudge = 1 - nudge), at![1]);
+        return place();
+      })
+      .toBe(start);
+    expect(w.errors).toEqual([]);
+  });
+
   test('adding a fuel tank in the Internals tab raises the cost and fuel', async ({ page }) => {
     const w = watchErrors(page);
     await openBuilder(page);
