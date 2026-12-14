@@ -12,6 +12,10 @@ export interface AiGunView {
   dir: V3;
   /** Gun intact, loaded and still able to move (aim) toward the target. */
   ready: boolean;
+  /** Ground, a stone or an obstacle cuts the line from this muzzle to the target. */
+  blocked?: boolean;
+  /** Destroyed: its line of fire does not matter. */
+  disabled?: boolean;
 }
 
 export interface AiView {
@@ -51,6 +55,21 @@ export const AI = {
   NEAR_FACTOR: 0.9,
   BACKOFF_FACTOR: 0.5,
   BACKOFF_THROTTLE: -0.3,
+  /** Without a line of fire the tank closes in down to this many preferred ranges (above BACKOFF_FACTOR). */
+  BLOCKED_FACTOR: 0.6,
+  /** No retreating further out than this in |x| or |z|; the ground ends at 100. */
+  EDGE_LIMIT: 85,
+  /** Stuck: trying to drive, yet within this distance and heading change for STUCK_SECONDS. */
+  STUCK_DISTANCE: 0.5,
+  STUCK_TURN: 15 * RAD,
+  STUCK_SECONDS: 2,
+  ESCAPE_SECONDS: 1.5,
+  /** Gentle, because at full throttle both tracks are at their force limit and the tank cannot turn. */
+  ESCAPE_THROTTLE: 0.35,
+  /** After the turn: drive on straight for this long, to get past whatever it was. */
+  DETOUR_SECONDS: 1.5,
+  /** Steering at least this hard counts as trying to drive (pivoting against a stone). */
+  STUCK_STEER: 0.5,
   /** An out-of-ammo tank backs away until this many preferred ranges from the target, then idles. */
   RETREAT_FACTOR: 2,
   /** Effective max firing range (m). */
@@ -71,11 +90,25 @@ export function angleDiff(a: number, b: number): number {
   return d;
 }
 
+/** True if the tank has working guns and none of them has a clear line to the target. */
+export function hasNoLine(guns: AiGunView[]): boolean {
+  const working = guns.filter((g) => !g.disabled);
+  return working.length > 0 && working.every((g) => g.blocked);
+}
+
+/** True if driving with this throttle takes a tank past the edge limit, or further past it. */
+export function headsOffArena(pos: V3, heading: number, throttle: number): boolean {
+  const dx = Math.sign(throttle) * Math.sin(heading);
+  const dz = Math.sign(throttle) * Math.cos(heading);
+  return (Math.abs(pos[0]) > AI.EDGE_LIMIT && dx * pos[0] > 0) || (Math.abs(pos[2]) > AI.EDGE_LIMIT && dz * pos[2] > 0);
+}
+
 const NO_FIRE = { turret: false, casemate: false };
 
 /**
  * One decision. `rng` perturbs the aim point (horizontal disc of `inaccuracy` metres plus a smaller
- * vertical error around the target's hull centre). Guns fire when they point at that aim point.
+ * vertical error around the target's hull centre). Guns fire when they point at that aim point and have a
+ * clear line; with no clear line at all the tank closes in.
  */
 export function decideAction(v: AiView, rng: () => number, inaccuracy = 0): AiAction {
   if (!v.target) return { throttle: 0, steer: 0, aimAt: null, fire: { ...NO_FIRE } };
@@ -96,12 +129,13 @@ export function decideAction(v: AiView, rng: () => number, inaccuracy = 0): AiAc
   if (!hasAmmo) {
     // Nothing left to shoot: back away (front armor toward the enemy), then idle.
     if (dist < v.preferredRange * AI.RETREAT_FACTOR) throttle = AI.BACKOFF_THROTTLE;
-  } else if (dist > v.preferredRange * AI.FAR_FACTOR) {
+  } else if (dist > v.preferredRange * (hasNoLine(self.guns) ? AI.BLOCKED_FACTOR : AI.FAR_FACTOR)) {
     const limit = casemateOnly ? AI.CASEMATE_ONLY_STOP_ERROR : AI.PIVOT_ERROR;
     throttle = Math.abs(err) > limit ? 0 : 1;
   } else if (dist < v.preferredRange * AI.BACKOFF_FACTOR) {
     throttle = AI.BACKOFF_THROTTLE;
   }
+  if (throttle < 0 && headsOffArena(self.pos, self.heading, throttle)) throttle = 0;
   if (!self.canDrive) {
     throttle = 0;
     steer = 0;
@@ -118,7 +152,7 @@ export function decideAction(v: AiView, rng: () => number, inaccuracy = 0): AiAc
   const fire = { ...NO_FIRE };
   if (hasAmmo && dist <= AI.MAX_FIRE_RANGE) {
     for (const g of self.guns) {
-      if (!g.ready) continue;
+      if (!g.ready || g.blocked) continue;
       const gx = aimAt[0] - g.pos[0];
       const gz = aimAt[2] - g.pos[2];
       const hd = Math.hypot(gx, gz);

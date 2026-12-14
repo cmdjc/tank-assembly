@@ -17,6 +17,15 @@ async function setup(d: Design, yaw = 0): Promise<{ w: SimWorld; enemy: SimTank;
   return { w, enemy, player, ctl };
 }
 
+/** Counts the hits on `target`: a shell only lands once the shooter has a clear line. */
+function hitsOn(w: SimWorld, target: SimTank): () => number {
+  let n = 0;
+  w.onHit = (e) => {
+    if (e.target === target.uid) n++;
+  };
+  return () => n;
+}
+
 function run(w: SimWorld, ctl: EnemyController, secs: number, each?: () => void): void {
   for (let i = 0; i < secs / DT; i++) {
     ctl.update(DT);
@@ -76,6 +85,87 @@ describe('EnemyController', () => {
     enemy.fuel = 0;
     run(w, ctl, 5);
     expect(Math.abs(enemy.pose().pos[2])).toBeLessThan(1);
+  });
+
+  it('holds fire while a stone hides the target', async () => {
+    const { w, enemy, ctl } = await setup(scoutPreset());
+    w.addStone({ x: 0, z: 12, r: 1.5, h: 4 });
+    const rounds = enemy.ammo;
+    run(w, ctl, 1);
+    expect(enemy.ammo).toBe(rounds);
+  });
+
+  it('turret tank stuck behind a stone gets free and lands a shot', async () => {
+    const { w, player, ctl } = await setup(scoutPreset());
+    w.addStone({ x: 0, z: 6, r: 1.8, h: 4 });
+    const hits = hitsOn(w, player);
+    run(w, ctl, 30);
+    expect(hits()).toBeGreaterThan(0);
+  });
+
+  it('hull-gun tank stuck behind a stone gets free and lands a shot', async () => {
+    const { w, player, ctl } = await setup(casematePreset());
+    w.addStone({ x: 0.5, z: 6, r: 1.8, h: 4 });
+    const hits = hitsOn(w, player);
+    run(w, ctl, 40);
+    expect(hits()).toBeGreaterThan(0);
+  });
+
+  it('a tank stuck on a stone near the target gets past it', async () => {
+    const { w, player, ctl } = await setup(leePreset());
+    w.addStone({ x: 0, z: 18, r: 1.8, h: 4 });
+    const hits = hitsOn(w, player);
+    run(w, ctl, 14);
+    expect(hits()).toBeGreaterThan(0);
+  });
+
+  it('a tank backing into a stone gets round it and finishes its retreat', async () => {
+    const { w, enemy, ctl } = await setup(scoutPreset());
+    // Out of ammo with the player 25 m ahead: it retreats, straight into the stone behind it.
+    enemy.ammo = 0;
+    w.addStone({ x: 0, z: -5, r: 1.8, h: 4 });
+    run(w, ctl, 20);
+    expect(enemy.pose().pos[2]).toBeLessThan(-12);
+  });
+
+  it('a tank that cannot drive makes no escape manoeuvre', async () => {
+    const { w, enemy, ctl } = await setup(scoutPreset());
+    w.addStone({ x: 0, z: 12, r: 1.5, h: 4 });
+    enemy.fuel = 0;
+    const inputs: number[] = [];
+    const set = enemy.setInput.bind(enemy);
+    enemy.setInput = (i) => {
+      inputs.push(Math.abs(i.throttle) + Math.abs(i.steer));
+      set(i);
+    };
+    run(w, ctl, 6);
+    expect(Math.max(...inputs)).toBe(0);
+  });
+
+  it('a tank on one track makes no escape manoeuvre', async () => {
+    const { w, enemy, ctl } = await setup(scoutPreset());
+    w.addStone({ x: 0, z: 6, r: 1.8, h: 4 });
+    enemy.mobility.rightTrack = false;
+    let lowest = 0;
+    const set = enemy.setInput.bind(enemy);
+    enemy.setInput = (i) => {
+      lowest = Math.min(lowest, i.throttle);
+      set(i);
+    };
+    run(w, ctl, 10);
+    expect(lowest).toBe(0);
+  });
+
+  it('stops retreating at the edge of the arena', async () => {
+    const w = await createWorld();
+    const enemy = w.spawnTank(scoutPreset(), [0, 0.6, -80], 'enemy');
+    const player = w.spawnTank(scoutPreset(), [0, 0.6, -55], 'player');
+    for (let i = 0; i < 120; i++) w.step(DT);
+    enemy.ammo = 0;
+    const ctl = new EnemyController(enemy, () => player, { reaction: 0.2, preferredRange: 20 });
+    run(w, ctl, 15);
+    expect(enemy.pose().pos[2]).toBeGreaterThan(-88);
+    expect(enemy.pose().pos[2]).toBeLessThan(-83);
   });
 
   it('a dead target is ignored', async () => {

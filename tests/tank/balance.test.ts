@@ -37,11 +37,7 @@ describe('level balance (headless fights, timeouts count as losses)', () => {
   }
 
   for (const seed of SEEDS) {
-    // TODO(Task 5): seed 3 times out since stones block shells. The AI cannot see cover yet (Task 4), so
-    // both sides empty their ammo (100 s, 2 enemies left, player alive). Over seeds 1..20: 18/20 wins,
-    // against 19/20 both before stones and with the stones taken out. Re-enable after Tasks 4 and 5.
-    const test = seed === 3 ? it.skip : it;
-    test(`recommended design beats level 3, seed ${seed}`, async () => {
+    it(`recommended design beats level 3, seed ${seed}`, async () => {
       const r = await playLevel(LEVELS[2], recommendedLevel3(), seed, LIMIT);
       expect(r.won).toBe(true);
     }, 90000);
