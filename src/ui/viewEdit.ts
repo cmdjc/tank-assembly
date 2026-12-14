@@ -1,0 +1,564 @@
+// Direct editing in the 3D preview: hover highlights, then drag a hull edge, a gun barrel or a
+// track end wheel. All design changes go through BuilderModel.
+import * as THREE from 'three';
+import type { TankVisual } from '../render/tankMesh';
+import { internalBox } from '../tank/design';
+import { boundsOf, hullSolids } from '../tank/geometry';
+import { ammoSpec, engineSpec, fuelSpec, gunSpec } from '../tank/parts';
+import { runningLayout, trackLength } from '../tank/running';
+import { LIMITS, type Design, type Gun, type V3 } from '../tank/types';
+import { shapeOf, type BuilderModel, type ShapeTarget } from './builderModel';
+import { edgeSegment, edgesOf, plateInfo, type Edge } from './edgeDrag';
+
+type Slot = 'turret' | 'casemate';
+
+type Hover =
+  | { kind: 'edge'; body: ShapeTarget; edge: Edge; side: 1 | -1; vertex: number | null }
+  | { kind: 'barrel'; slot: Slot }
+  | { kind: 'end'; which: 'front' | 'rear' }
+  | { kind: 'internal'; id: string };
+
+interface DragState {
+  hover: Hover;
+  /** Hit point on the drag plane (or the axis parameter) when the drag began, design frame. */
+  hit0: THREE.Vector3;
+  s0: number;
+  /** Grab offsets so nothing jumps under the pointer. */
+  d0: [number, number];
+  widths0: number[];
+  barrel0: number;
+  /** Start position of a dragged internal. */
+  p0: V3;
+}
+
+const EDGE_PX = 9;
+const SNAP = 0.01;
+const YELLOW = 0xffd23c;
+const ORANGE = 0xff8a1f;
+const snap = (v: number): number => Math.round(v / SNAP) * SNAP;
+const edgeCache = new WeakMap<object, Edge[]>();
+const edgesCached = (shape: NonNullable<Design['hull']['upper']>): Edge[] => {
+  let e = edgeCache.get(shape);
+  if (!e) edgeCache.set(shape, (e = edgesOf(shape)));
+  return e;
+};
+
+export interface ViewEdit {
+  readonly active: boolean;
+  pointerDown(e: PointerEvent): boolean;
+  pointerMove(e: PointerEvent): void;
+  pointerUp(): void;
+  /** The tank was rebuilt or the design changed. */
+  refresh(): void;
+  leave(): void;
+  dispose(): void;
+}
+
+export function createViewEdit(opts: {
+  canvas: HTMLCanvasElement;
+  camera: THREE.PerspectiveCamera;
+  scene: THREE.Scene;
+  model: BuilderModel;
+  visual(): TankVisual | null;
+  /** Height the tank group is lifted by, so the tracks stand on the grid. */
+  tankY(): number;
+  readout: HTMLElement;
+  notify(message: string): void;
+  /** The design changed. */
+  onChange(): void;
+  /** Redraw the 3D view. */
+  redraw(): void;
+  /** X-ray on: internals can be picked, and the armor does not hide edges. */
+  xray(): boolean;
+  /** Id of the internal selected in the panel. */
+  selected(): string | null;
+  onSelect(id: string): void;
+}): ViewEdit {
+  const { canvas, camera, scene, model } = opts;
+  const raycaster = new THREE.Raycaster();
+  const overlay = new THREE.Group();
+  scene.add(overlay);
+  let hover: Hover | null = null;
+  let drag: DragState | null = null;
+
+  const rayAt = (e: PointerEvent): THREE.Ray => {
+    const r = canvas.getBoundingClientRect();
+    raycaster.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+    return raycaster.ray.clone();
+  };
+  /** The pointer ray in the design frame (without the lift). */
+  const designRay = (e: PointerEvent): THREE.Ray => {
+    const ray = rayAt(e);
+    ray.origin.y -= opts.tankY();
+    return ray;
+  };
+
+  const offsetOf = (body: ShapeTarget): V3 => {
+    const t = opts.visual()?.turret;
+    return body === 'turret' && t ? [t.position.x, t.position.y, t.position.z] : [0, 0, 0];
+  };
+  /** Shape coordinates of a body to the design frame. */
+  const design = (body: ShapeTarget, v: V3): THREE.Vector3 => {
+    const o = offsetOf(body);
+    return new THREE.Vector3(v[0] + o[0], v[1] + o[1], v[2] + o[2]);
+  };
+  const world = (v: THREE.Vector3): THREE.Vector3 => v.clone().add(new THREE.Vector3(0, opts.tankY(), 0));
+
+  const toScreen = (w: THREE.Vector3): [number, number] => {
+    const r = canvas.getBoundingClientRect();
+    const p = w.clone().project(camera);
+    return [((p.x + 1) / 2) * r.width, ((1 - p.y) / 2) * r.height];
+  };
+
+  // ---- picking ----
+  const occluders = (): THREE.Object3D[] => {
+    const v = opts.visual();
+    if (!v || opts.xray()) return [];
+    return ['hull', 'upper', 'turretHull'].flatMap((n) => {
+      const o = v.root.getObjectByName(n);
+      return o ? [o] : [];
+    });
+  };
+
+  const gunOf = (d: Design, slot: Slot): Gun | null => (slot === 'turret' ? d.turret?.gun : d.casemate?.gun) ?? null;
+  const gunGroup = (slot: Slot): THREE.Group | null => {
+    const v = opts.visual();
+    return (slot === 'turret' ? v?.turretGun : v?.casemateGun) ?? null;
+  };
+
+  function pickObject(e: PointerEvent): Hover | null {
+    const v = opts.visual();
+    if (!v) return null;
+    rayAt(e);
+    const owners = new Map<THREE.Object3D, Hover>();
+    const targets: THREE.Object3D[] = [...occluders()];
+    for (const slot of ['turret', 'casemate'] as const) {
+      const g = gunGroup(slot);
+      for (const n of ['barrel', 'muzzleBrake']) {
+        const o = g?.getObjectByName(n);
+        if (o) {
+          targets.push(o);
+          owners.set(o, { kind: 'barrel', slot });
+        }
+      }
+    }
+    for (const [id, mesh] of v.internals) {
+      targets.push(mesh);
+      owners.set(mesh, { kind: 'internal', id });
+    }
+    const layout = layoutOf(model.design);
+    for (const w of v.wheels) {
+      if (w.name !== 'sprocket' && w.name !== 'idler') continue;
+      targets.push(w);
+      const front = layout ? (w.name === 'sprocket' ? model.design.running.sprocket === 'front' : model.design.running.sprocket === 'rear') : w.position.z > 0;
+      owners.set(w, { kind: 'end', which: front ? 'front' : 'rear' });
+    }
+    const hit = raycaster.intersectObjects(targets, true)[0];
+    if (!hit) return null;
+    for (let o: THREE.Object3D | null = hit.object; o; o = o.parent) {
+      const h = owners.get(o);
+      if (h) return h;
+    }
+    return null; // the hull is in front
+  }
+
+  function pickEdge(e: PointerEvent): Hover | null {
+    const d = model.design;
+    const r = canvas.getBoundingClientRect();
+    const mouse: [number, number] = [e.clientX - r.left, e.clientY - r.top];
+    const candidates: { dist: number; t: number; hover: Hover; at: THREE.Vector3 }[] = [];
+    for (const body of ['hull', 'upper', 'turret'] as const) {
+      const shape = shapeOf(d, body);
+      if (!shape || (body === 'turret' && !opts.visual()?.turret)) continue;
+      for (const edge of edgesCached(shape)) {
+        for (const side of edge.kind === 'cross' ? ([1] as const) : ([1, -1] as const)) {
+          const [a, b] = edgeSegment(shape, edge, side).map((p) => design(body, p));
+          const [pa, pb] = [toScreen(world(a)), toScreen(world(b))];
+          const len2 = (pb[0] - pa[0]) ** 2 + (pb[1] - pa[1]) ** 2;
+          const t = len2 > 0 ? Math.min(Math.max(((mouse[0] - pa[0]) * (pb[0] - pa[0]) + (mouse[1] - pa[1]) * (pb[1] - pa[1])) / len2, 0), 1) : 0;
+          const dist = Math.hypot(pa[0] + (pb[0] - pa[0]) * t - mouse[0], pa[1] + (pb[1] - pa[1]) * t - mouse[1]);
+          if (dist > EDGE_PX) continue;
+          const vertex = edge.kind === 'side' ? (t < 0.18 ? edge.points[0] : t > 0.82 ? edge.points[1] : null) : null;
+          candidates.push({ dist, t, hover: { kind: 'edge', body, edge, side, vertex }, at: a.clone().lerp(b, t) });
+        }
+      }
+    }
+    candidates.sort((p, q) => p.dist - q.dist);
+    const blockers = occluders();
+    for (const c of candidates) {
+      // Hidden if something solid is clearly nearer than the edge point.
+      const target = world(c.at);
+      const origin = camera.position.clone();
+      const dir = target.clone().sub(origin);
+      const distance = dir.length();
+      raycaster.set(origin, dir.normalize());
+      const first = raycaster.intersectObjects(blockers, true)[0];
+      if (!first || first.distance > distance - 0.05) return c.hover;
+    }
+    return null;
+  }
+
+  // ---- overlay ----
+  function clearOverlay(): void {
+    for (const c of [...overlay.children]) {
+      overlay.remove(c);
+      if (c instanceof THREE.Mesh) {
+        c.geometry.dispose();
+        (c.material as THREE.Material).dispose();
+      }
+    }
+  }
+  const glow = (color: number, opacity: number): THREE.MeshBasicMaterial =>
+    new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthTest: false, depthWrite: false });
+  function tube(a: THREE.Vector3, b: THREE.Vector3, radius: number, color: number): void {
+    const len = a.distanceTo(b);
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, len, 8), glow(color, 0.95));
+    m.position.copy(a).add(b).multiplyScalar(0.5);
+    m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+    m.renderOrder = 20;
+    overlay.add(m);
+    for (const p of [a, b]) {
+      const s = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.2, 10, 8), glow(color, 0.95));
+      s.position.copy(p);
+      s.renderOrder = 20;
+      overlay.add(s);
+    }
+  }
+  function drawOverlay(): void {
+    clearOverlay();
+    const h = drag?.hover ?? hover;
+    const d = model.design;
+    const v = opts.visual();
+    if (h && v) {
+      if (h.kind === 'edge') {
+        const shape = shapeOf(d, h.body);
+        if (shape && edgesCached(shape).some((x) => x.kind === h.edge.kind && x.points.join() === h.edge.points.join())) {
+          const [a, b] = edgeSegment(shape, h.edge, h.side).map((p) => world(design(h.body, p)));
+          tube(a, b, 0.035, YELLOW);
+          if (h.vertex !== null) {
+            const p = shape[h.vertex];
+            const s = new THREE.Mesh(new THREE.SphereGeometry(0.09, 12, 10), glow(0xffffff, 0.95));
+            s.position.copy(world(design(h.body, [h.side * p.w, p.y, p.z])));
+            s.renderOrder = 21;
+            overlay.add(s);
+          }
+        }
+      } else if (h.kind === 'internal') {
+        highlightInternal(h.id, YELLOW, 0.55);
+      } else if (h.kind === 'barrel') {
+        const g = gunOf(d, h.slot);
+        const group = gunGroup(h.slot);
+        if (g && group) {
+          group.updateWorldMatrix(true, false);
+          const barrel = gunSpec(g).barrel;
+          const radius = (g.caliber / 1000) * 0.8 + 0.01;
+          const geo = new THREE.CylinderGeometry(radius * 1.5, radius * 1.5, barrel, 12);
+          geo.rotateX(Math.PI / 2).translate(0, 0, barrel / 2);
+          const m = new THREE.Mesh(geo, glow(YELLOW, 0.5));
+          group.getWorldPosition(m.position);
+          m.renderOrder = 20;
+          overlay.add(m);
+        }
+      } else {
+        const layout = layoutOf(d);
+        if (layout) {
+          const wheel = (h.which === 'front') === (d.running.sprocket === 'front') ? layout.sprocket : layout.idler;
+          for (const side of [1, -1]) {
+            const geo = new THREE.CylinderGeometry(wheel.r * 1.12, wheel.r * 1.12, layout.trackWidth * 0.8, 28);
+            geo.rotateZ(Math.PI / 2);
+            const m = new THREE.Mesh(geo, glow(ORANGE, 0.55));
+            m.position.copy(world(new THREE.Vector3(side * layout.x, wheel.y, wheel.z)));
+            m.renderOrder = 20;
+            overlay.add(m);
+          }
+        }
+      }
+    }
+    if (opts.xray()) {
+      const errors = model.errors();
+      for (const i of d.internals) {
+        if (errors.some((e) => e.includes(`"${i.id}"`))) highlightInternal(i.id, 0xff3b2a, 0.45);
+      }
+      const sel = opts.selected();
+      if (sel && !(h?.kind === 'internal' && h.id === sel)) highlightInternal(sel, 0xffffff, 0.18);
+    }
+    opts.redraw();
+  }
+
+  /** A translucent box around an internal, in the design frame. */
+  function highlightInternal(id: string, color: number, opacity: number): void {
+    const d = model.design;
+    const part = d.internals.find((i) => i.id === id);
+    if (!part) return;
+    const b = internalBox(part, d);
+    if (![...b.min, ...b.max].every(Number.isFinite)) return;
+    const size = new THREE.Vector3(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]).addScalar(0.06);
+    const m = new THREE.Mesh(new THREE.BoxGeometry(size.x, size.y, size.z), glow(color, opacity));
+    m.position.copy(world(design(part.mount === 'turret' ? 'turret' : 'hull', [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2])));
+    m.renderOrder = 19;
+    overlay.add(m);
+  }
+
+  function layoutOf(d: Design) {
+    const box = boundsOf(hullSolids(d));
+    return box ? runningLayout(d.running, box.min, box.max) : null;
+  }
+
+  // ---- text ----
+  function describe(): string {
+    const h = drag?.hover ?? hover;
+    const d = model.design;
+    if (!h) return '';
+    if (h.kind === 'edge') {
+      const shape = shapeOf(d, h.body);
+      if (!shape) return '';
+      if (!drag) {
+        return h.edge.kind === 'cross'
+          ? 'Drag to angle the plate · Shift: raise or lower the edge'
+          : h.vertex !== null
+            ? 'Drag sideways to move this corner in or out'
+            : 'Drag sideways to widen or narrow';
+      }
+      const armor = d.hull.armor;
+      const parts = plateInfo(shape, h.edge, h.body === 'turret' ? d.turret!.armor : armor).map(
+        (p) => `${p.cls} plate ${p.angle.toFixed(0)}° from vertical, ${(p.cls === 'front' ? armor.front : p.cls === 'rear' ? armor.rear : armor.side)} mm`,
+      );
+      const eff = plateInfo(shape, h.edge, h.body === 'turret' ? d.turret!.armor : armor).map((p) => `${p.effective.toFixed(0)} mm effective`);
+      if (h.edge.kind === 'side') {
+        const w = shape[h.edge.points[0]].w;
+        return `Width ${(2 * w).toFixed(2)} m`;
+      }
+      return parts.map((p, i) => `${p} → ${eff[i]}`).join(' · ') || 'Nearly flat: counts as top armor';
+    }
+    if (h.kind === 'internal') {
+      const i = d.internals.find((x) => x.id === h.id);
+      if (!i) return '';
+      const what =
+        i.kind === 'engine'
+          ? `${engineSpec(i).power.toFixed(0)} kW, ${engineSpec(i).litres.toFixed(1)} L`
+          : i.kind === 'fuel'
+            ? `${fuelSpec(i).litres.toFixed(0)} L`
+            : `${i.rounds} rounds, ${ammoSpec(i, 75).mass.toFixed(0)} kg at 75 mm`;
+      const problem = model.errors().find((e) => e.includes(`"${i.id}"`));
+      const pos = `x ${i.pos[0].toFixed(2)} y ${i.pos[1].toFixed(2)} z ${i.pos[2].toFixed(2)} m`;
+      return `${i.kind} "${i.id}" · ${what} · ${pos}${problem ? ` · ${problem}` : ''}${drag ? '' : ' · drag to move, Shift: raise or lower'}`;
+    }
+    if (h.kind === 'barrel') {
+      const g = gunOf(d, h.slot);
+      if (!g) return '';
+      const spec = gunSpec(g);
+      const s = model.stats();
+      return `${h.slot === 'turret' ? 'Turret' : 'Hull'} gun: ${g.length.toFixed(0)} calibers, ${spec.barrel.toFixed(2)} m · ${spec.penetration.toFixed(0)} mm penetration · ${spec.mass.toFixed(0)} kg · tank cost ${s.cost}${drag ? '' : ' · drag the muzzle to resize'}`;
+    }
+    const layout = layoutOf(d);
+    const e = d.running.ends[h.which];
+    const s = model.stats();
+    return `Track ${h.which} end: ${e.z >= 0 ? '+' : ''}${e.z.toFixed(2)} m out, ${e.y >= 0 ? '+' : ''}${e.y.toFixed(2)} m up${layout ? ` · track ${trackLength(layout).toFixed(1)} m` : ''} · tank cost ${s.cost}${drag ? '' : ' · drag to move'}`;
+  }
+  function showText(): void {
+    const t = describe();
+    opts.readout.textContent = t;
+    opts.readout.style.opacity = t ? '1' : '0';
+  }
+
+  const setHover = (h: Hover | null): void => {
+    const key = (x: Hover | null): string => (x ? JSON.stringify(x) : '');
+    if (key(h) === key(hover)) return;
+    hover = h;
+    canvas.style.cursor = h ? 'grab' : 'default';
+    drawOverlay();
+    showText();
+  };
+
+  // ---- dragging ----
+  const planeHit = (ray: THREE.Ray, plane: THREE.Plane): THREE.Vector3 | null => ray.intersectPlane(plane, new THREE.Vector3());
+
+  /** Tries the target, then halfway to it and so on, so the pointer can slide along a limit. */
+  function approach(apply: (t: number) => boolean): void {
+    for (const t of [1, 0.5, 0.25, 0.125, 0.06]) if (apply(t)) return;
+  }
+
+  function begin(h: Hover, e: PointerEvent): DragState | null {
+    const d = model.design;
+    const ray = designRay(e);
+    const base = { hover: h, hit0: new THREE.Vector3(), s0: 0, d0: [0, 0] as [number, number], widths0: [] as number[], barrel0: 0, p0: [0, 0, 0] as V3 };
+    if (h.kind === 'internal') {
+      const part = d.internals.find((i) => i.id === h.id);
+      if (!part) return null;
+      const off = offsetOf(part.mount === 'turret' ? 'turret' : 'hull');
+      const hit = planeHit(ray, new THREE.Plane(new THREE.Vector3(0, 1, 0), -(part.pos[1] + off[1])));
+      const y0 = lineParam(ray, new THREE.Vector3(part.pos[0] + off[0], 0, part.pos[2] + off[2]), new THREE.Vector3(0, 1, 0));
+      if (!hit) return null;
+      return { ...base, hit0: hit, p0: part.pos, d0: [part.pos[0] - (hit.x - off[0]), part.pos[2] - (hit.z - off[2])], s0: y0 ?? part.pos[1] + off[1] };
+    }
+    if (h.kind === 'edge') {
+      const shape = shapeOf(d, h.body)!;
+      const off = offsetOf(h.body);
+      if (h.edge.kind === 'cross') {
+        // Drag in the plane through the point of the edge under the pointer, so the edge stays under it.
+        const p = shape[h.edge.points[0]];
+        const x = lineParam(ray, new THREE.Vector3(0, p.y + off[1], p.z + off[2]), new THREE.Vector3(1, 0, 0)) ?? 0;
+        const hit = planeHit(ray, new THREE.Plane(new THREE.Vector3(1, 0, 0), -x));
+        if (!hit) return null;
+        return { ...base, hit0: hit, d0: [p.z - (hit.z - off[2]), p.y - (hit.y - off[1])], s0: x };
+      }
+      const [a, b] = edgeSegment(shape, h.edge, h.side);
+      const hit = planeHit(ray, new THREE.Plane(new THREE.Vector3(0, 1, 0), -(a[1] + b[1]) / 2 - off[1]));
+      if (!hit) return null;
+      const idx = h.vertex !== null ? [h.vertex] : h.edge.points;
+      return { ...base, hit0: hit, widths0: idx.map((i) => shape[i].w) };
+    }
+    if (h.kind === 'barrel') {
+      const g = gunOf(d, h.slot);
+      const group = gunGroup(h.slot);
+      if (!g || !group) return null;
+      const s = axisParam(ray, group);
+      return s === null ? null : { ...base, s0: s, barrel0: gunSpec(g).barrel };
+    }
+    const layout = layoutOf(d);
+    if (!layout) return null;
+    const wheel = (h.which === 'front') === (d.running.sprocket === 'front') ? layout.sprocket : layout.idler;
+    const hit = planeHit(ray, new THREE.Plane(new THREE.Vector3(1, 0, 0), -layout.x));
+    return hit ? { ...base, hit0: hit, d0: [wheel.z - hit.z, wheel.y - hit.y] } : null;
+  }
+
+  /** Parameter along the barrel axis (design z) of the point nearest the pointer ray. */
+  function axisParam(ray: THREE.Ray, group: THREE.Group): number | null {
+    group.updateWorldMatrix(true, false);
+    const o = group.getWorldPosition(new THREE.Vector3());
+    o.y -= opts.tankY();
+    return lineParam(ray, o, new THREE.Vector3(0, 0, 1));
+  }
+
+  /** Parameter s of the point o + s * u on the line that is nearest the pointer ray; null if parallel. */
+  function lineParam(ray: THREE.Ray, o: THREE.Vector3, u: THREE.Vector3): number | null {
+    const w0 = o.clone().sub(ray.origin);
+    const b = u.dot(ray.direction);
+    const denom = 1 - b * b;
+    if (denom < 0.03) return null; // looking straight along the line
+    return (b * w0.dot(ray.direction) - u.dot(w0)) / denom;
+  }
+
+  function move(e: PointerEvent): void {
+    if (!drag) return;
+    const h = drag.hover;
+    const d = model.design;
+    const ray = designRay(e);
+    if (h.kind === 'internal') {
+      const part = d.internals.find((i) => i.id === h.id);
+      if (!part) return;
+      const off = offsetOf(part.mount === 'turret' ? 'turret' : 'hull');
+      const snap5 = (v: number): number => Math.round(v * 20) / 20;
+      if (e.shiftKey) {
+        const yNow = lineParam(ray, new THREE.Vector3(part.pos[0] + off[0], 0, part.pos[2] + off[2]), new THREE.Vector3(0, 1, 0));
+        if (yNow !== null) model.moveInternal(part.id, [part.pos[0], snap5(drag.p0[1] + (yNow - drag.s0)), part.pos[2]]);
+      } else {
+        const hit = planeHit(ray, new THREE.Plane(new THREE.Vector3(0, 1, 0), -(part.pos[1] + off[1])));
+        if (hit) model.moveInternal(part.id, [snap5(hit.x - off[0] + drag.d0[0]), part.pos[1], snap5(hit.z - off[2] + drag.d0[1])]);
+      }
+    } else if (h.kind === 'edge') {
+      const shape = shapeOf(d, h.body);
+      if (!shape) return;
+      const off = offsetOf(h.body);
+      if (h.edge.kind === 'cross') {
+        const hit = planeHit(ray, new THREE.Plane(new THREE.Vector3(1, 0, 0), -drag.s0));
+        if (!hit) return;
+        const i = h.edge.points[0];
+        const cur = shape[i];
+        const z = snap(hit.z - off[2] + drag.d0[0]);
+        const y = snap(hit.y - off[1] + drag.d0[1]);
+        approach((t) =>
+          model.movePoint(h.body, i, e.shiftKey ? { y: cur.y + (y - cur.y) * t } : { z: cur.z + (z - cur.z) * t }),
+        );
+      } else {
+        const [a, b] = edgeSegment(shape, h.edge, h.side);
+        const hit = planeHit(ray, new THREE.Plane(new THREE.Vector3(0, 1, 0), -(a[1] + b[1]) / 2 - off[1]));
+        if (!hit) return;
+        const idx = h.vertex !== null ? [h.vertex] : h.edge.points;
+        const delta = h.side * (hit.x - drag.hit0.x);
+        const now = idx.map((i) => shape[i].w);
+        const target = drag.widths0.map((w) => snap(w + delta));
+        approach((t) => model.setWidths(h.body, idx, target.map((w, k) => now[k] + (w - now[k]) * t)));
+      }
+    } else if (h.kind === 'barrel') {
+      const g = gunOf(d, h.slot);
+      const group = gunGroup(h.slot);
+      if (!g || !group) return;
+      const s = axisParam(ray, group);
+      if (s === null) return;
+      model.setGunLength(h.slot, ((drag.barrel0 + (s - drag.s0)) * 1000) / g.caliber);
+    } else {
+      const layout = layoutOf(d);
+      if (!layout) return;
+      const hit = planeHit(ray, new THREE.Plane(new THREE.Vector3(1, 0, 0), -layout.x));
+      if (!hit) return;
+      // Automatic place of this end wheel, from a layout with no offsets.
+      const zero = { z: 0, y: 0 };
+      const auto = runningLayout({ ...d.running, ends: { front: zero, rear: zero } }, ...(() => {
+        const b = boundsOf(hullSolids(d))!;
+        return [b.min, b.max] as const;
+      })());
+      const isSprocket = (h.which === 'front') === (d.running.sprocket === 'front');
+      const home = isSprocket ? auto.sprocket : auto.idler;
+      const dir = h.which === 'front' ? 1 : -1;
+      const cur = d.running.ends[h.which];
+      const tz = snap(dir * (hit.z + drag.d0[0] - home.z));
+      const ty = snap(hit.y + drag.d0[1] - home.y);
+      const [lz, ly] = [LIMITS.endZ, LIMITS.endY];
+      const [cz, cy] = [Math.min(Math.max(tz, lz[0]), lz[1]), Math.min(Math.max(ty, ly[0]), ly[1])];
+      approach((t) => model.setTrackEnd(h.which, cur.z + (cz - cur.z) * t, cur.y + (cy - cur.y) * t));
+    }
+    opts.onChange();
+    showText();
+  }
+
+  return {
+    get active() {
+      return drag !== null;
+    },
+    pointerDown(e) {
+      if (e.button !== 0) return false;
+      const h = pickObject(e) ?? pickEdge(e);
+      if (!h) return false;
+      const state = begin(h, e);
+      if (!state) return false;
+      if (h.kind === 'internal') opts.onSelect(h.id);
+      drag = state;
+      hover = h;
+      model.beginDrag();
+      canvas.style.cursor = 'grabbing';
+      drawOverlay();
+      showText();
+      return true;
+    },
+    pointerMove(e) {
+      if (drag) return move(e);
+      setHover(pickObject(e) ?? pickEdge(e));
+    },
+    pointerUp() {
+      if (!drag) return;
+      drag = null;
+      model.endDrag();
+      canvas.style.cursor = hover ? 'grab' : 'default';
+      opts.onChange();
+      drawOverlay();
+      showText();
+    },
+    refresh() {
+      if (!drag && hover?.kind === 'edge') {
+        const shape = shapeOf(model.design, hover.body);
+        const still = shape && edgesCached(shape).some((x) => x.kind === (hover as { edge: Edge }).edge.kind && x.points.join() === (hover as { edge: Edge }).edge.points.join());
+        if (!still) hover = null;
+      }
+      drawOverlay();
+      showText();
+    },
+    leave() {
+      if (!drag) setHover(null);
+    },
+    dispose() {
+      clearOverlay();
+      scene.remove(overlay);
+    },
+  };
+}
