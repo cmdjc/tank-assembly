@@ -572,6 +572,50 @@ test.describe('fight views', () => {
     expect(w.errors).toEqual([]);
   });
 
+  test('two guns: 4 moves between the sights, the hull sight fires its gun, H shows enemies the shut optics miss', async ({ page }) => {
+    const w = watchErrors(page);
+    await seedStorage(page, { [PROGRESS_KEY]: '{"levelsCompleted":2}' });
+    await openBuilder(page);
+    await page.getByTestId('preset-lee').click();
+    await page.getByTestId('tab-optics').click();
+    await page.getByTestId('part-turret-rangefinder').click();
+    await page.getByTestId('part-cupola-hatch').click(); // shows nothing while shut
+    await page.getByTestId('fight').click();
+    await page.getByTestId('level-3').click();
+    await page.waitForFunction(() => (window as W).__game?.fight?.world != null);
+    await page.evaluate(() => (window as W).__game!.fight!.ready);
+    await page.evaluate(() => {
+      for (const e of (window as W).__game!.fight!.enemies) e.ammo = 0;
+    });
+    const seen = (): Promise<number> =>
+      page.evaluate(() => ((window as W).__game!.fight as ViewHook).sighting().filter((s) => s.shown).length);
+
+    const title = page.getByTestId('view-title');
+    const overlay = page.getByTestId('view-overlay');
+    await page.keyboard.press('Digit4');
+    await expect(title).toHaveText('Gunner: Rangefinder, turret sight');
+    await expect(page.getByTestId('range')).toContainText('RANGE');
+    await page.keyboard.press('Digit4');
+    await expect(title).toHaveText('Gunner: Periscope sight, hull sight');
+    await expect(overlay).toHaveAttribute('data-mask', 'sight-periscope');
+    await expect(page.getByTestId('range')).toHaveCount(0);
+    const ammo = await game(page, (g) => g.fight!.player!.ammo);
+    await page.keyboard.down('Space');
+    await expect.poll(() => game(page, (g) => g.fight!.player!.ammo)).toBeLessThan(ammo);
+    await page.keyboard.up('Space');
+    await page.keyboard.press('Digit4');
+    await expect(title).toHaveText('Gunner: Rangefinder, turret sight');
+
+    await page.keyboard.press('Digit3');
+    await expect(page.getByTestId('view-message')).toContainText('Press H');
+    const shut = await seen();
+    await page.keyboard.press('KeyH');
+    await expect(overlay).toHaveAttribute('data-mask', 'head-out');
+    await expect.poll(seen).toBe(3);
+    expect(shut).toBeLessThan(3);
+    expect(w.errors).toEqual([]);
+  });
+
   test('an enemy is drawn only while seen, and leaves a last-seen marker', async ({ page }) => {
     const w = watchErrors(page);
     await startLevelByUi(page, 1);

@@ -127,7 +127,6 @@ describe('EnemyController and spotting', () => {
 
   const BLIND: [string, number, number][] = [
     ['level 2 Grunt', 1, 1],
-    ['level 3 Raider', 2, 2],
   ];
   for (const [name, level, index] of BLIND) {
     it(`blind at spawn, the ${name} still makes contact with a player who sits still`, async () => {
@@ -143,4 +142,14 @@ describe('EnemyController and spotting', () => {
       expect(run(w, [ctl], 60, () => w.sees(enemy, player))).not.toBeNull();
     }, 60000);
   }
+
+  it('the level 3 Raider, 402 m off with its slit cupola shut, sees the player from the start', async () => {
+    const def = LEVELS[2];
+    const w = await createWorld();
+    w.loadLevel(def);
+    const player = w.spawnOnGround(scoutPreset(), def.playerStart, 'player');
+    const enemy = w.spawnOnGround(def.enemies[2].design, def.enemies[2].pos, 'enemy', def.enemies[2].yaw);
+    w.look(enemy);
+    expect(w.sees(enemy, player)).toBe(true);
+  });
 });
