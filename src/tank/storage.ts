@@ -1,13 +1,15 @@
 // Save slots and campaign progress in localStorage. Loading never throws: anything that is not a
 // complete, in-range version 2 design comes back as null.
 import { buildSolid } from './geometry';
-import { LIMITS, type Armor, type Cheek, type Design, type Gun, type Internal, type Running, type Shape, type V3 } from './types';
+import { defaultParts } from './mounting';
+import { CUPOLA_SPECS, DRIVER_SPECS, SIGHT_SPECS } from './optics';
+import { LIMITS, type Armor, type Cheek, type Design, type Gun, type Internal, type Mount, type Part, type Running, type Shape, type V3 } from './types';
 
 const SLOTS = 5;
 const MAX_LEVELS = 3;
 const DESIGN_KEY = (slot: number): string => `tank-assembly:v2:design:${slot}`;
 const PROGRESS_KEY = 'tank-assembly:v2:progress';
-/** Internals may sit anywhere reasonable; the validator judges whether they fit. */
+/** Internals and parts may sit anywhere reasonable; the validator judges whether they fit. */
 const POS_LIMIT = 6;
 
 export interface Progress {
@@ -98,13 +100,49 @@ function running(v: unknown): Running {
   };
 }
 
+/** An id shared by no other internal or part. */
+function id(v: unknown, seen: Set<string>): string {
+  if (typeof v !== 'string' || v === '' || v.length > 40 || seen.has(v)) return bad();
+  seen.add(v);
+  return v;
+}
+
+function vec(v: unknown, limit: number): V3 {
+  if (!Array.isArray(v) || v.length !== 3) return bad();
+  return v.map((n) => (typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= limit ? n : bad())) as V3;
+}
+
+function mount(v: unknown): Mount {
+  const r = rec(v);
+  const normal = vec(r.normal, 1.001);
+  if (Math.abs(Math.hypot(...normal) - 1) > 0.01) return bad();
+  return { body: oneOf(r.body, ['hull', 'upper', 'turret'] as const), pos: vec(r.pos, POS_LIMIT), normal };
+}
+
+const typesOf = <K extends string>(specs: Record<K, unknown>): K[] => Object.keys(specs) as K[];
+
+function part(v: unknown, seen: Set<string>): Part {
+  const r = rec(v);
+  const base = { id: id(r.id, seen), scale: num(r.scale, 'partScale'), mount: mount(r.mount) };
+  switch (oneOf(r.kind, ['driver', 'cupola', 'sight'] as const)) {
+    case 'driver':
+      return { ...base, kind: 'driver', type: oneOf(r.type, typesOf(DRIVER_SPECS)) };
+    case 'cupola':
+      return { ...base, kind: 'cupola', type: oneOf(r.type, typesOf(CUPOLA_SPECS)) };
+    default:
+      return {
+        ...base,
+        kind: 'sight',
+        type: oneOf(r.type, typesOf(SIGHT_SPECS)),
+        gun: oneOf(r.gun, ['turret', 'casemate'] as const),
+        magnification: num(r.magnification, 'magnification'),
+      };
+  }
+}
+
 function internal(v: unknown, seen: Set<string>): Internal {
   const r = rec(v);
-  if (typeof r.id !== 'string' || r.id === '' || r.id.length > 40 || seen.has(r.id)) return bad();
-  seen.add(r.id);
-  if (!Array.isArray(r.pos) || r.pos.length !== 3) return bad();
-  const pos = r.pos.map((n) => (typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= POS_LIMIT ? n : bad())) as V3;
-  const base = { id: r.id, pos, axis: oneOf(r.axis, ['x', 'z'] as const), mount: oneOf(r.mount, ['hull', 'turret'] as const) };
+  const base = { id: id(r.id, seen), pos: vec(r.pos, POS_LIMIT), axis: oneOf(r.axis, ['x', 'z'] as const), mount: oneOf(r.mount, ['hull', 'turret'] as const) };
   switch (oneOf(r.kind, ['engine', 'fuel', 'ammo'] as const)) {
     case 'engine':
       return { ...base, kind: 'engine', cylinders: num(r.cylinders, 'cylinders', true), bore: num(r.bore, 'bore'), stroke: num(r.stroke, 'stroke') };
@@ -124,8 +162,10 @@ export function parseDesign(data: unknown): Design | null {
     const turret = r.turret === null ? null : rec(r.turret);
     const casemate = r.casemate === null ? null : rec(r.casemate);
     if (!Array.isArray(r.internals) || r.internals.length > 40) return null;
+    // Saves from before fitted parts have no list at all: they get the default ones.
+    const listed = r.parts === undefined ? null : Array.isArray(r.parts) && r.parts.length <= 8 ? r.parts : bad();
     const seen = new Set<string>();
-    return {
+    const design: Design = {
       version: 2,
       name: r.name.slice(0, 60),
       hull: {
@@ -147,7 +187,10 @@ export function parseDesign(data: unknown): Design | null {
       },
       casemate: casemate && { gun: gun(casemate.gun), y: num(casemate.y, 'hullY') },
       internals: r.internals.map((i) => internal(i, seen)),
+      parts: [],
     };
+    design.parts = listed ? listed.map((p) => part(p, seen)) : defaultParts(design);
+    return design;
   } catch {
     return null;
   }
