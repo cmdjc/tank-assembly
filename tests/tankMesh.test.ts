@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { buildDesignMesh, disposeObject, type TankVisual } from '../src/render/tankMesh';
 import { internalBox, turretPivot } from '../src/tank/design';
-import { bounds, buildSolid, contains, raySolid } from '../src/tank/geometry';
+import { bounds, buildSolid, contains, lowerSolid, raySolid, turretSolidOf, type Solid } from '../src/tank/geometry';
 import { gunSpec } from '../src/tank/parts';
 import { casematePreset, leePreset, scoutPreset } from '../src/tank/presets';
 import type { Design, Shape } from '../src/tank/types';
@@ -15,8 +15,7 @@ function mesh(o: THREE.Object3D, name: string): THREE.Mesh {
   return m;
 }
 
-function expectVertsInSolid(m: THREE.Mesh, shape: Shape): void {
-  const solid = buildSolid(shape)!;
+function expectVertsInSolid(m: THREE.Mesh, solid: Solid): void {
   const pos = m.geometry.getAttribute('position');
   const triangles = solid.faces.reduce((n, f) => n + f.verts.length - 2, 0);
   expect(pos.count).toBe(triangles * 3); // every face of every class is drawn
@@ -38,11 +37,17 @@ function localBox(m: THREE.Mesh): THREE.Box3 {
 
 describe('buildDesignMesh', () => {
   it('draws hull and turret as exactly the solids that are hit', () => {
-    for (const preset of PRESETS) {
+    const cheeked = (): Design => {
+      const d = leePreset();
+      d.hull.cheek = { depth: 0.6, width: 0.4 };
+      d.turret!.cheek = { depth: 0.4, width: 0.3 };
+      return d;
+    };
+    for (const preset of [...PRESETS, cheeked]) {
       const d = preset();
       const v = buildDesignMesh(d);
-      expectVertsInSolid(mesh(v.root, 'hull'), d.hull.shape);
-      if (d.turret) expectVertsInSolid(mesh(v.turret!, 'turretHull'), d.turret.shape);
+      expectVertsInSolid(mesh(v.root, 'hull'), lowerSolid(d)!);
+      if (d.turret) expectVertsInSolid(mesh(v.turret!, 'turretHull'), turretSolidOf(d)!);
     }
   });
 

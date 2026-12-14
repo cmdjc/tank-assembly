@@ -17,7 +17,8 @@ export type Screen = 'menu' | 'builder' | 'levels' | 'fight' | 'result';
  *  - design(): the tank design that will be used for the next fight (copy)
  *  - startLevel(id): jump straight into a fight with the current design; false if `canEnter` refuses
  *  - fight: the current FightHandle or null. Once `fight.ready` resolves it exposes `world`, `player`,
- *    `enemies` (SimTanks), `state()` -> { won, playerAlive, playerHpFraction, enemiesAlive }, `paused()` and `simTime()`.
+ *    `enemies` (SimTanks), `state()` -> { won, playerAlive, playerHpFraction, enemiesAlive }, `paused()`, `simTime()`,
+ *    `view()` -> { name, status } (the current crew view) and `sighting()` -> per enemy { shown, marker }.
  */
 export interface GameHook {
   screen(): Screen;

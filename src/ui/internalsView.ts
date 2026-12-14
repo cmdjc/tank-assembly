@@ -1,9 +1,9 @@
 // SVG side or top view for the Internals tab: the hull outline with every engine, fuel tank and ammo
 // rack as a draggable box. Front is to the right; in the top view up is the tank's left (+x).
 import { internalBox, turretPivot } from '../tank/design';
-import { boundsOf, buildSolid, hullSolids } from '../tank/geometry';
+import { boundsOf, hullSolids, lowerSolid, turretSolidOf, upperSolid, type Solid } from '../tank/geometry';
 import { runningLayout } from '../tank/running';
-import type { Design, Internal, Shape, V3 } from '../tank/types';
+import type { Design, Internal, V3 } from '../tank/types';
 import { hullOutline, type BuilderModel } from './builderModel';
 
 const SNAP = 0.05;
@@ -69,10 +69,9 @@ export function createInternalsView(
   };
   const polygon = (points: XY[], cls: string): void =>
     void draw('polygon', { class: cls, points: points.map((p) => toPx(...p).join(',')).join(' ') });
-  const outline = (shape: Shape, offset: V3 = [0, 0, 0]): XY[] => {
-    const pts = shape.flatMap((p): XY[] =>
-      side ? [[p.z + offset[2], p.y + offset[1]]] : [[p.z + offset[2], p.w], [p.z + offset[2], -p.w]],
-    );
+  const outline = (solid: Solid, offset: V3 = [0, 0, 0]): XY[] => {
+    const a = side ? 1 : 0;
+    const pts = solid.faces.flatMap((f) => f.verts.map((v): XY => [v[2] + offset[2], v[a] + offset[a]]));
     return hullOutline(pts).map((i) => pts[i]);
   };
 
@@ -135,9 +134,12 @@ export function createInternalsView(
         }
       }
     }
-    for (const s of [d.hull.shape, d.hull.upper]) if (s && buildSolid(s)) polygon(outline(s), s === d.hull.shape ? 'shape' : 'shape upper');
+    const [lower, upper] = [lowerSolid(d), upperSolid(d)];
+    if (lower) polygon(outline(lower), 'shape');
+    if (upper) polygon(outline(upper), 'shape upper');
     const pivot = turretPivot(d);
-    if (d.turret && pivot && buildSolid(d.turret.shape)) polygon(outline(d.turret.shape, pivot), 'ghost');
+    const turret = turretSolidOf(d);
+    if (pivot && turret) polygon(outline(turret, pivot), 'ghost');
 
     const errors = model.errors();
     for (const i of d.internals) {

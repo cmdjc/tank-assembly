@@ -1,11 +1,14 @@
-import { HP, type DamageState } from '../tank/damage';
+import { HP, PART_HP, type DamageState } from '../tank/damage';
+import { partLabel } from '../tank/partHit';
 import { fuelSpec } from '../tank/parts';
-import type { Design } from '../tank/types';
+import type { Design, Part } from '../tank/types';
 
 export type CompState = 'ok' | 'damaged' | 'destroyed';
 
+export type PartRowId = 'viewport' | 'cupola' | 'turretSight' | 'casemateSight';
+
 export interface CompRow {
-  id: 'engine' | 'fuel' | 'ammo' | 'leftTrack' | 'rightTrack' | 'turretGun' | 'casemateGun';
+  id: 'engine' | 'fuel' | 'ammo' | 'leftTrack' | 'rightTrack' | 'turretGun' | 'casemateGun' | PartRowId;
   label: string;
   state: CompState;
   /** Remaining hp over full hp, 0..1. */
@@ -21,6 +24,9 @@ function worst(d: Design, s: DamageState, kind: 'engine' | 'fuel' | 'ammo'): num
   const hps = d.internals.filter((i) => i.kind === kind).map((i) => Math.max(0, s.internals[i.id] ?? 0) / HP[kind]);
   return hps.length ? Math.min(...hps) : 1;
 }
+
+const partRowId = (p: Part): PartRowId => (p.kind === 'driver' ? 'viewport' : p.kind === 'cupola' ? 'cupola' : `${p.gun}Sight`);
+const PART_ROWS: PartRowId[] = ['viewport', 'cupola', 'turretSight', 'casemateSight'];
 
 /** Per-component status of one tank, in HUD order. Pure. */
 export function componentRows(d: Design, s: DamageState): CompRow[] {
@@ -44,12 +50,16 @@ export function componentRows(d: Design, s: DamageState): CompRow[] {
   row('rightTrack', 'Right track', s.tracks.right / HP.track);
   if (d.turret) row('turretGun', 'Turret gun', s.guns.turret / HP.gun);
   if (d.casemate) row('casemateGun', 'Hull gun', s.guns.casemate / HP.gun);
+  for (const id of PART_ROWS) {
+    const part = d.parts.find((p) => partRowId(p) === id);
+    if (part) row(id, partLabel(d, part), (s.parts[part.id] ?? 0) / PART_HP);
+  }
   return rows;
 }
 
-/** Mean component fraction, 0..1 (what is left of the tank's working parts). */
+/** Mean component fraction, 0..1 (what is left of the tank's driving and fighting parts; optics aside). */
 export function healthFraction(d: Design, s: DamageState): number {
-  const rows = componentRows(d, s);
+  const rows = componentRows(d, s).filter((r) => !(PART_ROWS as string[]).includes(r.id));
   return rows.reduce((sum, r) => sum + r.fraction, 0) / rows.length;
 }
 

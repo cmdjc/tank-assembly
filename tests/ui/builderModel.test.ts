@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BuilderModel, edgeInsertCandidates, hullOutline } from '../../src/ui/builderModel';
+import { onSurface } from '../../src/tank/mounting';
 import { buildSolid } from '../../src/tank/geometry';
 import { casematePreset, leePreset, scoutPreset } from '../../src/tank/presets';
 import type { Design, Shape } from '../../src/tank/types';
@@ -220,5 +221,95 @@ describe('superstructure, barrel and track end editing', () => {
     m.endDrag();
     m.undo();
     expect(m.design.running.ends.rear).toEqual({ z: 0, y: 0 });
+  });
+});
+
+describe('BuilderModel cheeks', () => {
+  it('starts without a cheek and gets one as deep as it is wide from the first value', () => {
+    const m = box();
+    expect(m.cheek('hull')).toEqual({ depth: 0, width: 0 });
+    expect(m.setCheek('hull', { width: 0.4 })).toBe(true);
+    expect(m.design.hull.cheek).toEqual({ width: 0.4, depth: 0.4 });
+    m.setCheek('hull', { depth: 1.5 });
+    expect(m.design.hull.cheek).toEqual({ width: 0.4, depth: 1.5 });
+  });
+
+  it('keeps following the first value through one gesture', () => {
+    const m = box();
+    m.beginDrag();
+    m.setCheek('hull', { depth: 0.1 });
+    m.setCheek('hull', { depth: 0.7 });
+    m.endDrag();
+    expect(m.cheek('hull')).toEqual({ depth: 0.7, width: 0.7 });
+    m.undo();
+    expect(m.design.hull.cheek).toBeUndefined();
+    m.redo();
+    expect(m.cheek('hull')).toEqual({ depth: 0.7, width: 0.7 });
+  });
+
+  it('clamps width to the centreline and depth to the rear', () => {
+    const m = box();
+    m.setCheek('hull', { depth: 99, width: 99 });
+    expect(m.cheek('hull')).toEqual({ depth: 4, width: 1 });
+    m.setCheek('hull', { depth: -3 });
+    expect(m.cheek('hull')).toEqual({ depth: 0, width: 1 });
+    m.setCheek('hull', { depth: 0, width: 0 });
+    expect(m.design.hull.cheek).toBeUndefined();
+  });
+
+  it('refuses a missing body and values that are not numbers', () => {
+    const m = box();
+    expect(m.setCheek('upper', { depth: 1 })).toBe(false);
+    expect(m.setCheek('hull', { depth: NaN })).toBe(false);
+    expect(m.design).toEqual(boxDesign());
+  });
+
+  it('edits superstructure and turret cheeks separately', () => {
+    const m = new BuilderModel(leePreset());
+    m.setCheek('upper', { depth: 0.5, width: 0.3 });
+    m.setCheek('turret', { depth: 0.2, width: 0.2 });
+    expect(m.design.hull.upperCheek).toEqual({ depth: 0.5, width: 0.3 });
+    expect(m.design.turret!.cheek).toEqual({ depth: 0.2, width: 0.2 });
+    expect(m.design.hull.cheek).toBeUndefined();
+  });
+
+  it('drops the superstructure cheek with the superstructure', () => {
+    const m = new BuilderModel(leePreset());
+    m.setCheek('upper', { depth: 0.5, width: 0.3 });
+    m.setUpper(false);
+    expect(m.design.hull.upperCheek).toBeUndefined();
+  });
+
+  it('mounts a new hull gun on a pointed nose', () => {
+    const d = boxDesign();
+    d.hull.cheek = { depth: 2, width: 1 };
+    const m = new BuilderModel(d);
+    m.setCasemate(true);
+    expect(m.errors().filter((e) => e.includes('hull gun'))).toEqual([]);
+  });
+});
+
+describe('BuilderModel fitted parts', () => {
+  const stillFitted = (m: BuilderModel) => m.design.parts.every((p) => onSurface(m.design, p));
+
+  it('keeps parts on the armor through every shape edit', () => {
+    const m = new BuilderModel(scoutPreset());
+    m.setWidths('hull', [0, 1, 2, 3, 4, 5], [1.4, 1.4, 1.4, 1.4, 1.4, 1.4]);
+    m.movePoint('hull', 1, { z: 2.9 });
+    m.movePoint('turret', 1, { y: 0.9 });
+    m.movePoint('turret', 2, { y: 0.9 });
+    m.setCheek('turret', { depth: 0.6, width: 0.4 });
+    m.setCheek('hull', { depth: 1, width: 0.8 });
+    expect(stillFitted(m)).toBe(true);
+    expect(m.errors()).toEqual([]);
+  });
+
+  it('drops the turret sight with the turret, and undo brings it back', () => {
+    const m = new BuilderModel(leePreset());
+    m.setTurret(false);
+    expect(m.design.parts.filter((p) => p.kind === 'sight')).toHaveLength(1);
+    expect(stillFitted(m)).toBe(true);
+    m.undo();
+    expect(m.design).toEqual(leePreset());
   });
 });

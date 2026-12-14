@@ -74,8 +74,8 @@ describe('long range shells', () => {
 
   it('gun elevation makes up the drop: the shell passes within 0.1 m of a point 450 m away', async () => {
     const { w, a } = await duel(20);
-    // Well above the ground, so that the shell gets there.
-    expect(Math.abs(missHeight(w, a, [0, 12, 450]))).toBeLessThan(0.1);
+    // Well above the ground, so that the shell gets there, and wide of the other tank's cupola.
+    expect(Math.abs(missHeight(w, a, [30, 12, 450]))).toBeLessThan(0.1);
   });
 
   it('does not tunnel: a shell crossing many metres per step still hits', async () => {

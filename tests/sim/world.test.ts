@@ -2,7 +2,8 @@ import { describe, it, expect } from 'vitest';
 import { buildDesignMesh } from '../../src/render/tankMesh';
 import { createWorld, SimTank, SimWorld } from '../../src/sim/world';
 import { computeStats, validate } from '../../src/tank/design';
-import { casematePreset, leePreset, scoutPreset } from '../../src/tank/presets';
+import { resnapParts } from '../../src/tank/mounting';
+import { casematePreset, leePreset, scoutPreset, withParts } from '../../src/tank/presets';
 import type { Design, V3 } from '../../src/tank/types';
 
 const DT = 1 / 60;
@@ -42,7 +43,7 @@ function boxDesign(halfLength: number, height: number): Design {
     { z: -halfLength, y: height, w: 0.5 },
     { z: -halfLength, y: 0, w: 0.5 },
   ];
-  return {
+  return withParts({
     version: 2,
     name: 'Box',
     hull: { shape, upper: null, armor: { front: 20, side: 15, rear: 15, top: 10 } },
@@ -54,7 +55,7 @@ function boxDesign(halfLength: number, height: number): Design {
       { id: 'fuel', kind: 'fuel', pos: [0, 0.65, -halfLength + 0.25], axis: 'z', mount: 'hull', length: 0.3, radius: 0.15 },
       { id: 'ammo', kind: 'ammo', pos: [0, 0.25, halfLength - 0.2], axis: 'z', mount: 'hull', rounds: 4 },
     ],
-  };
+  });
 }
 
 describe('SimWorld', () => {
@@ -92,7 +93,7 @@ describe('SimWorld', () => {
     const d = scoutPreset();
     for (const q of d.hull.shape) q.y += 0.5;
     for (const i of d.internals) i.pos[1] += 0.5;
-    return d;
+    return resnapParts(d);
   };
 
   it.each([...PRESETS, ['interleaved', interleaved], ['raised hull', raised], ['box', () => boxDesign(2, 1)]] as const)(

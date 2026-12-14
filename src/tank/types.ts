@@ -16,9 +16,21 @@ export interface Armor {
   side: number;
   rear: number;
   top: number;
+  /** The cheek plates; the front thickness while unset. */
+  cheek?: number;
 }
 
-export type FaceClass = 'front' | 'side' | 'rear' | 'top' | 'bottom';
+export type FaceClass = 'front' | 'side' | 'rear' | 'top' | 'bottom' | 'cheek';
+
+/**
+ * Angled front corners, mirrored left and right: a vertical plate cut across each. `depth` is how far
+ * back from the nose it reaches, `width` how far in from the side, both in metres. Zero in either
+ * means no cheek.
+ */
+export interface Cheek {
+  depth: number;
+  width: number;
+}
 
 export interface Running {
   wheelCount: number;
@@ -58,6 +70,7 @@ export interface Turret {
   armor: Armor;
   gun: Gun;
   gunY: number;
+  cheek?: Cheek;
 }
 
 export interface Casemate {
@@ -65,15 +78,48 @@ export interface Casemate {
   y: number;
 }
 
+export type GunSlot = 'turret' | 'casemate';
+
+export type ViewportType = 'slit' | 'visor' | 'periscope' | 'block';
+export type CupolaType = 'hatch' | 'slit' | 'periscope' | 'ring' | 'armored';
+export type SightType = 'telescopic' | 'iron' | 'periscope' | 'rangefinder' | 'armored';
+
+/** The body a part is bolted to: lower hull, superstructure or turret. */
+export type PartBody = 'hull' | 'upper' | 'turret';
+
+export interface Mount {
+  body: PartBody;
+  /** A point on the armor: hull coordinates for hull and upper, turret coordinates for the turret. */
+  pos: V3;
+  /** Outward unit normal of the plate there, in the same frame. */
+  normal: V3;
+}
+
+interface PartBase {
+  id: string;
+  mount: Mount;
+  /** Size setting; 1 is the standard part. */
+  scale: number;
+}
+
+/** A fitted viewport, cupola or gun sight. Its figures are in optics.ts. */
+export type Part =
+  | (PartBase & { kind: 'driver'; type: ViewportType })
+  | (PartBase & { kind: 'cupola'; type: CupolaType })
+  | (PartBase & { kind: 'sight'; type: SightType; gun: GunSlot; /** Telescopic sights only. */ magnification: number });
+
+export type PartKind = Part['kind'];
+
 export interface Design {
   version: 2;
   name: string;
   /** `upper` is an optional superstructure block, in hull coordinates, with the hull's armor. */
-  hull: { shape: Shape; upper: Shape | null; armor: Armor };
+  hull: { shape: Shape; upper: Shape | null; armor: Armor; cheek?: Cheek; upperCheek?: Cheek };
   running: Running;
   turret: Turret | null;
   casemate: Casemate | null;
   internals: Internal[];
+  parts: Part[];
 }
 
 /** Inclusive [min, max] for every adjustable design value. */
@@ -85,6 +131,8 @@ export const LIMITS: Record<string, [number, number]> = {
   gunLength: [20, 70],
   armor: [10, 200],
   mantlet: [10, 200],
+  cheekDepth: [0, 8],
+  cheekWidth: [0, 2],
   cylinders: [2, 12],
   bore: [60, 170],
   stroke: [60, 200],
@@ -100,4 +148,6 @@ export const LIMITS: Record<string, [number, number]> = {
   turretW: [0.3, 1.6],
   endZ: [-0.4, 1.2],
   endY: [-0.2, 0.8],
+  partScale: [0.75, 1.5],
+  magnification: [2, 8],
 };

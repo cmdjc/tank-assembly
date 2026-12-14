@@ -1,5 +1,13 @@
 // Starting tanks. Each call returns a fresh object.
+import { defaultParts, type PartChoices } from './mounting';
 import type { Design, Running, Shape } from './types';
+
+/** The design with viewports, a cupola and sights placed on its armor. */
+export function withParts(d: Omit<Design, 'parts'>, choices?: PartChoices): Design {
+  const design: Design = { ...d, parts: [] };
+  design.parts = defaultParts(design, choices);
+  return design;
+}
 
 const NO_ENDS = (): Running['ends'] => ({ front: { z: 0, y: 0 }, rear: { z: 0, y: 0 } });
 
@@ -8,7 +16,7 @@ const profile = (w: number, points: [number, number][]): Shape => points.map(([z
 
 /** Fast light tank with a small turret. */
 export function scoutPreset(): Design {
-  return {
+  return withParts({
     version: 2,
     name: 'Scout',
     hull: {
@@ -39,12 +47,12 @@ export function scoutPreset(): Design {
       { id: 'fuel-right', kind: 'fuel', pos: [-0.65, 0.45, 0], axis: 'z', mount: 'hull', length: 1, radius: 0.2 },
       { id: 'ammo', kind: 'ammo', pos: [0, 0.35, 0.5], axis: 'z', mount: 'hull', rounds: 30 },
     ],
-  };
+  });
 }
 
 /** Low turretless assault gun with a thick sloped front. */
 export function casematePreset(): Design {
-  return {
+  return withParts({
     version: 2,
     name: 'Assault Gun',
     hull: {
@@ -52,7 +60,9 @@ export function casematePreset(): Design {
         [2, 0], [2.6, 0.55], [1.2, 1.35], [-1.3, 1.35], [-2.4, 0.9], [-2.1, 0],
       ]),
       upper: null,
-      armor: { front: 60, side: 30, rear: 20, top: 15 },
+      // Thick enough that the cut corners weigh what the plain ones did.
+      armor: { front: 60, side: 30, rear: 20, top: 15, cheek: 75 },
+      cheek: { depth: 0.8, width: 0.45 },
     },
     running: { wheelCount: 6, wheelRadius: 0.3, wheelStyle: 'bogie', sprocket: 'front', trackWidth: 0.4, ends: NO_ENDS() },
     turret: null,
@@ -63,12 +73,12 @@ export function casematePreset(): Design {
       { id: 'fuel-right', kind: 'fuel', pos: [-0.75, 0.45, -0.2], axis: 'z', mount: 'hull', length: 1, radius: 0.22 },
       { id: 'ammo', kind: 'ammo', pos: [0, 0.4, -0.4], axis: 'z', mount: 'hull', rounds: 30 },
     ],
-  };
+  }, { cupola: 'periscope', casemateSight: 'periscope' });
 }
 
 /** Medium tank in the M3 Lee mould: a 75 mm hull gun and a small turret on top. */
 export function leePreset(): Design {
-  return {
+  return withParts({
     version: 2,
     name: 'Lee',
     hull: {
@@ -102,5 +112,5 @@ export function leePreset(): Design {
       { id: 'fuel-right', kind: 'fuel', pos: [-0.82, 0.5, -0.2], axis: 'z', mount: 'hull', length: 1.2, radius: 0.25 },
       { id: 'ammo', kind: 'ammo', pos: [0, 0.45, 0], axis: 'z', mount: 'hull', rounds: 36 },
     ],
-  };
+  }, { casemateSight: 'periscope' });
 }

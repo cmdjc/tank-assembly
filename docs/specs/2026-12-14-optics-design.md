@@ -28,5 +28,16 @@
 - A destroyed part loses its view; driving and firing still work.
 - The last-seen marker lasts 6 s.
 
+## Hits on parts
+- A slit or visor is flush: within its outline the plate is only as thick as the part.
+- Every other part stands on its plate and is met at the angle of the surface struck. A cupola or vision
+  block takes up its size from optics.ts; periscopes and sights, which are drawn level, are hit where they
+  are drawn (partShape.ts). Hatches and armoured optics use their open thickness while open.
+- A shell that bounces off a part does no damage. One that gets through does the same damage to it as to
+  a barrel (hp 100), and is spent on this tank.
+- A cupola sits over a hole: a shell going on down through its base gets inside without meeting the roof.
+  Otherwise the shell flies on with the penetration left, to the plate the part stands on or past it.
+- A destroyed part stays where it is, still as thick.
+
 ## Out of scope
 Individual crew members and injuries, night and weather, radios, camouflage.
