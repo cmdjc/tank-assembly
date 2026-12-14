@@ -1,7 +1,8 @@
 // What a crew can see: each working viewport, cupola and sight is an eye with a view cone. Pure.
 import { boundsOf, hullSolids, turretSolidOf } from './geometry';
+import { obscured, obstruction } from './obstruction';
 import { partSpec, partView, type View } from './optics';
-import type { Design, GunSlot, Part, V3 } from './types';
+import type { Cover, Design, GunSlot, Part, V3 } from './types';
 
 export const SPOTTING = {
   /** A tank this close (between design origins, m) is always noticed: no parts or clear line needed. */
@@ -41,6 +42,8 @@ export interface Looker {
   guns: readonly { slot: GunSlot; yaw: number; pitch: number }[];
   /** Hull-local point to world point. */
   toWorld: (p: V3) => V3;
+  /** Foliage and nets still on the tank, which narrow the views they cover (obstruction.ts). */
+  cover?: Cover;
 }
 
 const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
@@ -80,7 +83,8 @@ export function eyesOf(l: Looker): Eye[] {
   const eyes: Eye[] = [];
   for (const p of l.design.parts) {
     if (!(l.parts[p.id] > 0)) continue;
-    const view = partView(p, l.open);
+    const fitted = partView(p, l.open);
+    const view = l.cover ? obscured(fitted, obstruction(p, l.cover)) : fitted;
     if (!(view.range > 0)) continue;
     const forward = facing(p, l);
     if (!forward) continue;
@@ -94,11 +98,14 @@ export function eyesOf(l: Looker): Eye[] {
   return eyes;
 }
 
-/** Whether the point is inside the eye's arc and range (cover is not considered). */
-export function inView(eye: Eye, point: V3): boolean {
+/**
+ * Whether the point is inside the eye's arc and range (cover is not considered). `factor` is the share
+ * of the range left by the target's concealment (concealment.ts).
+ */
+export function inView(eye: Eye, point: V3, factor = 1): boolean {
   const { azimuth, elevation, range } = eye.view;
   const d = sub(point, eye.pos);
-  if (length(d) > range) return false;
+  if (length(d) > range * factor) return false;
   // Split both directions into their height and their part level with the carrier.
   const up = dot(d, eye.up);
   const level = sub(d, scale(eye.up, up));
@@ -114,8 +121,8 @@ export function inView(eye: Eye, point: V3): boolean {
 export type Blocked = (from: V3, to: V3) => boolean;
 
 /** True if any eye has any of the points in view with a clear line to it. */
-export function canSee(eyes: readonly Eye[], points: readonly V3[], blocked: Blocked): boolean {
-  return eyes.some((e) => points.some((p) => inView(e, p) && !blocked(e.pos, p)));
+export function canSee(eyes: readonly Eye[], points: readonly V3[], blocked: Blocked, factor = 1): boolean {
+  return eyes.some((e) => points.some((p) => inView(e, p, factor) && !blocked(e.pos, p)));
 }
 
 /** True if a muzzle flash at the points would be noticed: any direction, see SPOTTING.FLASH_RANGE. */

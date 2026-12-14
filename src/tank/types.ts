@@ -110,6 +110,40 @@ export type Part =
 
 export type PartKind = Part['kind'];
 
+export type PaintPattern = 'solid' | 'stripes' | 'blotches' | 'splinter';
+
+/** Covers the whole tank. */
+export interface Paint {
+  pattern: PaintPattern;
+  /** One to three 0xrrggbb colours, the base first; a solid paint shows only that one. */
+  colors: number[];
+  /** Size of the pattern's figures; 1 is the standard size. */
+  scale: number;
+}
+
+/** A bunch of branches tied to the armor. Its figures are in camo.ts. */
+export interface Foliage {
+  id: string;
+  kind: 'foliage';
+  mount: Mount;
+  scale: number;
+}
+
+/** Anything placed on the armor by the helpers in mounting.ts. */
+export type Mountable = Part | Foliage;
+
+/** Which bodies a camo net covers; 'hull' includes the superstructure. */
+export type NetCover = 'none' | 'hull' | 'turret' | 'both';
+
+/** Smoke launchers: none, or a set with two or three salvos (camo.ts). */
+export type SmokeType = 'none' | 'light' | 'heavy';
+
+/** What is fitted to hide a tank; once hits have knocked pieces off, what is left of it (camo.ts). */
+export interface Cover {
+  foliage: readonly Foliage[];
+  nets: NetCover;
+}
+
 export interface Design {
   version: 2;
   name: string;
@@ -120,6 +154,10 @@ export interface Design {
   casemate: Casemate | null;
   internals: Internal[];
   parts: Part[];
+  paint: Paint;
+  foliage: Foliage[];
+  nets: NetCover;
+  smoke: SmokeType;
 }
 
 /** Inclusive [min, max] for every adjustable design value. */
@@ -150,4 +188,6 @@ export const LIMITS: Record<string, [number, number]> = {
   endY: [-0.2, 0.8],
   partScale: [0.75, 1.5],
   magnification: [2, 8],
+  paintScale: [0.5, 2],
+  foliageScale: [0.6, 1.6],
 };

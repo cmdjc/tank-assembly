@@ -12,6 +12,7 @@ const CSS = `
 .hud-enemies { font-size:18px; font-weight:bold; }
 .hud-speed { font-size:15px; margin-top:4px; }
 .hud-optics { font-size:13px; margin-top:4px; white-space:pre; }
+.hud-smoke { font-size:13px; margin-top:4px; }
 .hud-comps { position:absolute; left:10px; bottom:10px; width:250px; background:rgba(0,0,0,.5); padding:6px 8px; border-radius:4px; }
 .hud-comp { display:flex; align-items:center; gap:6px; margin:2px 0; font-size:12px; }
 .hud-comp .n { flex:1; white-space:nowrap; }
@@ -70,6 +71,8 @@ export interface HudView {
   view: string;
   /** Hatches, visors and armoured optics. */
   open: boolean;
+  /** The smoke launchers' state (smokeStatus); '' without any. */
+  smoke: string;
 }
 
 export interface Hud {
@@ -111,14 +114,16 @@ export function createHud(root: HTMLElement, opts: { onResume(): void; onQuit():
   speed.dataset.testid = 'hud-speed';
   const optics = el('div', 'hud-optics');
   optics.dataset.testid = 'hud-optics';
-  right.append(enemies, speed, optics);
+  const smoke = el('div', 'hud-smoke');
+  smoke.dataset.testid = 'hud-smoke';
+  right.append(enemies, speed, optics, smoke);
   const comps = el('div', 'hud-comps');
   comps.dataset.testid = 'hud-components';
   const feed = el('div', 'hud-feed');
   feed.dataset.testid = 'hud-feed';
   const status = el('div', 'hud-status');
   status.dataset.testid = 'hud-status';
-  const help = el('div', 'hud-help', 'W/S drive  A/D steer  Mouse aim  Left click turret gun  Right click / Space hull gun  1-4 views  H hatches  Z / wheel zoom  Esc pause');
+  const help = el('div', 'hud-help', 'W/S drive  A/D steer  Mouse aim  Left click turret gun  Right click / Space hull gun  1-4 views  H hatches  G smoke  Z / wheel zoom  Esc pause');
   wrap.append(top, right, status, comps, feed, help);
 
   let pauseOverlay: HTMLElement | null = null;
@@ -154,6 +159,7 @@ export function createHud(root: HTMLElement, opts: { onResume(): void; onQuit():
       status.textContent = v.status;
       optics.textContent = `View: ${v.view}  |  Hatches ${v.open ? 'OPEN' : 'shut'} (H)`;
       optics.dataset.open = String(v.open);
+      smoke.textContent = v.smoke;
 
       if (compRows.length !== v.rows.length) {
         comps.replaceChildren();

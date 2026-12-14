@@ -4,6 +4,10 @@ import { firstCover, toTurretFrame, type Cover, type HitEvent } from '../sim/com
 import { EnemyController } from '../sim/enemyController';
 import { buildDesignMesh, disposeObject, setPartsOpen, type TankVisual } from '../render/tankMesh';
 import { buildScenery, VIEW_DISTANCE } from '../render/scenery';
+import { hideCamo, smokeMuzzles } from '../render/camoMesh';
+import { createSmokeView } from '../render/smokeMesh';
+import { coverLeft } from '../tank/camo';
+import { obscured } from '../tank/obstruction';
 import { shellPosition } from '../tank/ballistics';
 import { magnification, particleBoost, rayThrough, Zoom, ZOOM, type Look } from './zoom';
 import { enemyShown, lastSeen } from './sighting';
@@ -14,7 +18,7 @@ import { gunSpec } from '../tank/parts';
 import type { LevelDef } from '../tank/levels';
 import type { Design, V3 } from '../tank/types';
 import { createHud, type HudFeedLine, type HudView } from './hud';
-import { componentRows, healthFraction } from './hudModel';
+import { componentRows, healthFraction, smokeStatus } from './hudModel';
 import { hitMessage } from './hitMessage';
 import { errMsg, showError } from './fatal';
 
@@ -90,7 +94,13 @@ interface Model {
   smokeTimer: number;
   /** Whether the model's hatches are drawn open. */
   open: boolean;
+  /** How many of the pieces knocked off the tank have been hidden. */
+  hidden: number;
 }
+
+/** What a crew position of this tank looks through, with what still hangs in front of it. */
+const stationOf = (t: SimTank, choice: views.ViewChoice): views.Station =>
+  views.station(t.design, t.damage.parts, t.damage.open, choice, coverLeft(t.design, t.damage.knocked));
 
 /** First hit (0..1 along a->b) of a world segment with a tank's hull or turret solids. */
 function rayTank(t: SimTank, a: V3, b: V3): number | null {
@@ -281,7 +291,7 @@ export function startFight(
     zoom: () => zoom.level,
     view: () => ({
       name: choice.name,
-      status: choice.name === 'chase' || !player ? 'ok' : views.station(player.design, player.damage.parts, player.damage.open, choice).status,
+      status: choice.name === 'chase' || !player ? 'ok' : stationOf(player, choice).status,
     }),
     sighting: () => sighting.map((s) => ({ ...s })),
     state() {
@@ -343,7 +353,18 @@ export function startFight(
       const tank = w.spawnOnGround(design, pos, team, yaw);
       const visual = buildDesignMesh(tank.design);
       scene.add(visual.root);
-      models.push({ tank, visual, wrecked: false, exploded: false, smokeTimer: 0, open: false });
+      const model: Model = { tank, visual, wrecked: false, exploded: false, smokeTimer: 0, open: false, hidden: 0 };
+      models.push(model);
+      // The salvo leaving the tubes, on its way to where the cloud forms.
+      const spawnSmoke = tank.spawnSmoke;
+      tank.spawnSmoke = (at) => {
+        spawnSmoke(at);
+        if (team !== 'player' && !shown(tank)) return;
+        model.visual.root.updateMatrixWorld(true);
+        for (const m of smokeMuzzles(model.visual)) {
+          spawn(m.pos, { color: 0xd8d8d2, size: 0.3, life: 0.7, grow: 4, vel: m.dir.clone().multiplyScalar(14), gravity: 9, opacity: 0.9 });
+        }
+      };
       // A flash at the muzzle, which shows where an unseen gun is.
       const spawnShell = tank.spawnShell;
       tank.spawnShell = (s) => {
@@ -362,6 +383,9 @@ export function startFight(
       enemies.push(t);
       controllers.push(new EnemyController(t, () => me, { inaccuracy: e.inaccuracy ?? 0, reaction: e.reaction ?? 0.4 }));
     }
+
+    const smokeView = createSmokeView();
+    scene.add(smokeView.group);
 
     // Shells.
     // A tracer streak trailing behind the shell, long enough to be followed at range.
@@ -400,6 +424,8 @@ export function startFight(
     };
     const hitEffect = (e: HitEvent): void => {
       const at = new THREE.Vector3(...e.point);
+      // Leaves and cord flying.
+      if (e.knocked) for (let i = 0; i < 4; i++) sparks(at, 3, i % 2 ? 0x567f33 : 0x6b5a36, 3);
       switch (e.result) {
         case 'penetrated':
           spawn(at, { color: 0xff9933, size: 0.5, life: 0.5, grow: 3 });
@@ -412,6 +438,8 @@ export function startFight(
           break;
         case 'ricochet':
           sparks(at, 10, 0xffffcc, 7);
+          break;
+        case 'clipped':
           break;
         default:
           spawn(at, { color: 0xff9933, size: 0.35, life: 0.4, grow: 2.5 });
@@ -515,6 +543,7 @@ export function startFight(
       keys.add(e.code);
       if (e.repeat || paused || won !== null) return;
       if (e.code === 'KeyH') me.toggleOpen();
+      else if (e.code === 'KeyG') me.fireSmoke();
       else setView(views.chooseView(choice, e.code, me.design));
     };
     const onKeyUp = (e: KeyboardEvent): void => void keys.delete(e.code);
@@ -583,8 +612,7 @@ export function startFight(
       canvas.style.cursor = choice.name === 'chase' ? '' : 'crosshair';
     };
     /** What the current crew position looks through; null in the chase view. */
-    const station = (): views.Station | null =>
-      choice.name === 'chase' ? null : views.station(me.design, me.damage.parts, me.damage.open, choice);
+    const station = (): views.Station | null => (choice.name === 'chase' ? null : stationOf(me, choice));
 
     const raycaster = new THREE.Raycaster();
     const aimPoint: V3 = [0, 0, 0];
@@ -723,6 +751,10 @@ export function startFight(
         const speed = v.tank.speed();
         for (const wheel of vis.wheels) wheel.rotation.x += (speed * dt) / ((wheel.userData.radius as number) || 0.4);
 
+        // Foliage and nets that hits have taken off.
+        const { knocked } = v.tank.damage;
+        for (; v.hidden < knocked.length; v.hidden++) hideCamo(vis, knocked[v.hidden]);
+
         const centre = tmp.set(p.pos[0], p.pos[1] + 1, p.pos[2]);
         if (v.tank.damage.exploded && !v.exploded) {
           v.exploded = true;
@@ -745,6 +777,7 @@ export function startFight(
         }
       }
       scenery.update(dt, camera.position);
+      smokeView.update(w.smoke);
       // Shells.
       for (let i = 0; i < shellMeshes.length; i++) {
         const s = w.shells[i];
@@ -825,7 +858,8 @@ export function startFight(
         return model;
       }
       const fov = views.crewFov(part, st.view, zoom.level);
-      const frame = views.viewWindow(part, me.damage.open, st.view, fov, camera.aspect);
+      // Whatever hangs in front of the part closes in its window and its arcs.
+      const frame = views.narrowed(views.viewWindow(part, me.damage.open, st.view, fov, camera.aspect), st.loss);
       model.window = frame;
       const fresh = lookPart !== part.id;
       lookPart = part.id;
@@ -849,7 +883,7 @@ export function startFight(
       } else {
         if (fresh) look = { yaw: 0, pitch: 0 };
         else if (turning) look = views.pan(look, mouse.x, mouse.y, frame, camera.aspect, fov, dt);
-        look = views.keepNear(look, { yaw: 0, pitch: 0 }, views.panLimits(st.view, frame, fov, camera.aspect));
+        look = views.keepNear(look, { yaw: 0, pitch: 0 }, views.panLimits(obscured(st.view, st.loss), frame, fov, camera.aspect));
         const c = views.crewCamera(eye, look);
         forward = c.forward;
         camera.up.set(...c.up);
@@ -904,6 +938,7 @@ export function startFight(
         zoom: choice.name === 'gunner' && telescope() ? 1 : zoom.level,
         view: VIEW_NAMES[choice.name],
         open: me.damage.open,
+        smoke: smokeStatus(me.design.smoke, me.smokeLeft, me.smokeCooldown),
       };
     };
 
@@ -951,6 +986,7 @@ export function startFight(
       for (const f of particles) (f.mesh.material as THREE.Material).dispose();
       for (const mk of markers) (mk.mesh.material as THREE.Material).dispose();
       scenery.dispose();
+      smokeView.dispose();
       renderer.dispose();
       renderer.domElement.remove();
       try {

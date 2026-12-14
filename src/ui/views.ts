@@ -1,10 +1,11 @@
 // The crew views of the fight screen: which part each key looks through, its camera and the window
 // its screen mask leaves open. Pure maths, no Three. Looks are as in zoom.ts: yaw is positive toward
 // +x (left of a tank facing +z), pitch positive up.
+import { obstruction } from '../tank/obstruction';
 import { partSpec, partView, type View } from '../tank/optics';
 import { partLabel } from '../tank/partHit';
 import type { Eye } from '../tank/spotting';
-import type { Design, Part, V3 } from '../tank/types';
+import type { Cover, Design, Part, V3 } from '../tank/types';
 import { lookKeeping, magnification, rayThrough, ZOOM, type Look } from './zoom';
 
 export type ViewName = 'chase' | 'driver' | 'commander' | 'gunner';
@@ -59,21 +60,25 @@ export interface Station {
   title: string;
   /** Why there is nothing to see; empty when there is. */
   message: string;
+  /** Share of the view that foliage and nets cover (obstruction.ts), 0 when clear. */
+  loss: number;
 }
 
-/** The part a crew position looks through now. */
-export function station(d: Design, parts: Readonly<Record<string, number>>, open: boolean, choice: ViewChoice): Station {
+/** The part a crew position looks through now; `cover` is the foliage and nets still on the tank. */
+export function station(d: Design, parts: Readonly<Record<string, number>>, open: boolean, choice: ViewChoice, cover?: Cover): Station {
   const [position, fitting, part] =
     choice.name === 'driver'
       ? ['Driver', 'driver viewport', d.parts.find((p) => p.kind === 'driver')]
       : choice.name === 'commander'
         ? ['Commander', 'cupola', d.parts.find((p) => p.kind === 'cupola')]
         : ['Gunner', 'gun sight', sightsOf(d)[choice.sight]];
-  if (!part) return { status: 'missing', part: null, view: null, title: position, message: `Nothing to see: no ${fitting} is fitted.` };
+  if (!part) return { status: 'missing', part: null, view: null, title: position, message: `Nothing to see: no ${fitting} is fitted.`, loss: 0 };
   const name = partSpec(part).name;
   const gun = part.kind === 'sight' && d.turret && d.casemate ? `, ${partLabel(d, part).toLowerCase()}` : '';
   const view = partView(part, open);
-  const base = { part, view, title: `${position}: ${name}${gun}` };
+  const loss = cover ? obstruction(part, cover) : 0;
+  const obstructed = loss > 0 ? ` (${Math.round(loss * 100)}% obstructed)` : '';
+  const base = { part, view, loss, title: `${position}: ${name}${gun}${obstructed}` };
   if (!(parts[part.id] > 0)) return { ...base, status: 'destroyed', message: `${name} destroyed.` };
   if (!(view.range > 0)) return { ...base, status: 'closed', message: 'Nothing to see: the hatch is shut. Press H to open it.' };
   return { ...base, status: 'ok', message: '' };
@@ -169,6 +174,12 @@ export function viewWindow(p: Part, open: boolean, view: View, fov: number, aspe
     halfW: Math.min(CREW.MAX_WIDTH, span(view.azimuth) / aspect),
     halfH: Math.min(CREW.MAX_HEIGHT, span(view.elevation)),
   };
+}
+
+/** The window with `loss` of it closed in by what hangs in front of the part; a view without a frame stays. */
+export function narrowed(w: ViewWindow, loss: number): ViewWindow {
+  if (!(loss > 0) || w.shape === 'full') return w;
+  return { shape: w.shape, halfW: w.halfW * (1 - loss), halfH: w.halfH * (1 - loss) };
 }
 
 /** Half angles (across, up) of the part of the window that is on the screen. */

@@ -4,6 +4,7 @@ import { buildScenery, VIEW_DISTANCE, type SceneryWorld } from '../../src/render
 import { STONE_DEPTH } from '../../src/sim/combat';
 import type { SimTree } from '../../src/sim/world';
 import { LEVELS } from '../../src/tank/levels';
+import { groundColor } from '../../src/tank/groundColor';
 import { levelScenery } from '../../src/tank/scenery';
 
 /** A level's ground and props as the sim world holds them. */
@@ -14,6 +15,7 @@ function levelWorld(id: 1 | 2 | 3): SceneryWorld & { trees: SimTree[] } {
     terrain: s.terrain,
     stones: s.stones,
     trees: s.trees.map((t) => ({ ...t, fallen: null })),
+    bushes: s.bushes,
     obstacles: level.obstacles.map((o) => ({ center: o.center, half: o.half, yaw: o.yaw ?? 0, pitch: o.pitch ?? 0 })),
   };
 }
@@ -48,6 +50,17 @@ describe('buildScenery: ground', () => {
       return triangles(g.getAttribute('position').array, g.getIndex()!.array);
     });
     expect(drawn.sort()).toEqual(triangles(w.terrain.vertices, w.terrain.indices).sort());
+  });
+
+  it('is the colour the sim matches paint against', () => {
+    for (const m of view.ground) {
+      const p = m.geometry.getAttribute('position');
+      const c = m.geometry.getAttribute('color');
+      for (let i = 0; i < p.count; i += 37) {
+        const expected = groundColor(w.terrain, p.getX(i), p.getZ(i));
+        [c.getX(i), c.getY(i), c.getZ(i)].forEach((v, k) => expect(v).toBeCloseTo(expected[k], 5));
+      }
+    }
   });
 
   it('is split into pieces that can be culled when out of view', () => {
@@ -207,6 +220,43 @@ describe('buildScenery: walls', () => {
 
   it('has none on a level without obstacles', () => {
     expect(buildScenery(levelWorld(1)).sandbags).toEqual([]);
+  });
+});
+
+describe('buildScenery: bushes', () => {
+  const w = levelWorld(2);
+  const view = buildScenery(w);
+  const drawn = view.bushes.flatMap((m) => Array.from({ length: m.count }, (_, i) => ({ m, i, at: originAt(m, i) })));
+
+  it('draws every bush, standing on the ground, within its size', () => {
+    expect(drawn.length).toBe(w.bushes.length);
+    for (const b of w.bushes) {
+      const found = drawn.find((d) => Math.hypot(d.at.x - b.x, d.at.z - b.z) < 1e-3)!;
+      const ground = w.terrain.heightAt(b.x, b.z);
+      let [radius, top, bottom] = [0, -Infinity, Infinity];
+      for (const v of vertices(found.m, matrixAt(found.m, found.i))) {
+        radius = Math.max(radius, Math.hypot(v.x - b.x, v.z - b.z));
+        top = Math.max(top, v.y - ground);
+        bottom = Math.min(bottom, v.y - ground);
+      }
+      expect(radius).toBeLessThanOrEqual(b.r + 1e-3);
+      expect(radius).toBeGreaterThan(0.75 * b.r);
+      expect(top).toBeLessThanOrEqual(b.h + 1e-3);
+      expect(top).toBeGreaterThan(0.75 * b.h);
+      expect(bottom).toBeLessThan(0.05); // nothing floats
+    }
+  });
+
+  it('is cheap: culled in pieces, and few triangles a bush', () => {
+    for (const m of view.bushes) {
+      expect(m.frustumCulled).toBe(true);
+      expect(m.boundingSphere!.radius).toBeLessThan(220);
+      const g = m.geometry;
+      expect((g.getIndex()?.count ?? g.getAttribute('position').count) / 3).toBeLessThanOrEqual(80);
+      // Software GL pays by the vertex: corners are shared.
+      expect(g.getAttribute('position').count).toBeLessThanOrEqual(48);
+    }
+    expect(view.bushes.length).toBeLessThan(20);
   });
 });
 
