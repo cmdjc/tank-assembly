@@ -7,7 +7,7 @@ Spec: `docs/specs/2026-12-14-camouflage-design.md`
 - [x] Task 2: Builder tab and rendering
 - [x] Task 3: Concealment in spotting, bushes on the maps
   - 6 spawn-sight tests skipped with TODO(Task 5).
-- [ ] Task 4: Knocked-off foliage, blocked optics, smoke in fights and AI
+- [x] Task 4: Knocked-off foliage, blocked optics, smoke in fights and AI
 - [ ] Task 5: Balance, e2e, README
 
 Order: 1; then 2 and 3 in parallel; then 4; then 5.
