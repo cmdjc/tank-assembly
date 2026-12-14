@@ -4,7 +4,7 @@ Status: decisions recorded; no plan yet.
 Order of work: larger maps, optics, camouflage, then decals, shell types, battle marks and crew.
 
 ## Decisions (from the user)
-- **Shells:** AP (today's shell), HE, HEAT, APCR/sub-calibre, and HESH (spalls inside and hurts crew).
+- **Shells:** AP (today's shell), HE, HEAT, APDS (sub-calibre dart; replaces APCR), and HESH (spalls inside and hurts crew).
 - **HESH details:** thick enough armor stops it (no spalling inside). HESH rounds are expensive and
   big, so they cost more money and fewer fit in the ammo racks.
 - **Loading:** set the mix of types in the builder; switch the loaded type with a key during a fight.
