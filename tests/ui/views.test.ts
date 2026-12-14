@@ -15,11 +15,15 @@ import {
   mullions,
   pan,
   panLimits,
+  sightLimits,
   station,
   viewWindow,
+  zoomAbout,
+  zoomLimits,
+  SCOPE,
   type ViewChoice,
 } from '../../src/ui/views';
-import { rayThrough } from '../../src/ui/zoom';
+import { magnification, rayThrough } from '../../src/ui/zoom';
 
 const rad = (deg: number): number => (deg * Math.PI) / 180;
 const deg = (r: number): number => (r * 180) / Math.PI;
@@ -267,5 +271,81 @@ describe('mullions', () => {
     expect(Math.max(...ahead)).toBeCloseTo(Math.tan(rad(30)) / (Math.tan(fov / 2) * ASPECT), 9);
     // Turned left onto a pillar, it stands in the middle.
     expect(mullions(rad(30), fov, ASPECT, 6).some((x) => Math.abs(x) < 1e-9)).toBe(true);
+  });
+});
+
+describe('telescopic sight zoom', () => {
+  const scope = (power = 4) => {
+    const { p } = typed('sight', 'telescopic');
+    (p as Extract<Part, { kind: 'sight' }>).magnification = power;
+    return { p, view: partView(p, false) };
+  };
+
+  it('starts at the sight\'s own magnification over the chase view', () => {
+    const { p, view } = scope(4);
+    // A 15 degree arc filling 0.88 of the screen height, against the chase view's 60 degrees.
+    expect(magnification(crewFov(p, view, 1))).toBeCloseTo((Math.tan(rad(30)) * CREW.SIGHT_FILL) / Math.tan(rad(7.5)), 9);
+  });
+
+  it('zooms up to 24x in all, whatever the sight\'s own magnification', () => {
+    for (const power of [2, 4, 8]) {
+      const { p, view } = scope(power);
+      const { max, held } = zoomLimits(p, view);
+      expect(magnification(crewFov(p, view, max))).toBeCloseTo(SCOPE.MAX, 9);
+      expect(magnification(crewFov(p, view, 1000))).toBeCloseTo(24, 9);
+      expect(magnification(crewFov(p, view, held))).toBeCloseTo(16, 9);
+    }
+  });
+
+  it('leaves every other view and sight at the crew zoom limit', () => {
+    for (const [kind, type] of [
+      ['driver', 'block'],
+      ['cupola', 'slit'],
+      ['sight', 'iron'],
+      ['sight', 'periscope'],
+      ['sight', 'rangefinder'],
+      ['sight', 'armored'],
+    ] as [PartKind, string][]) {
+      const { p } = typed(kind, type);
+      const view = partView(p, false);
+      expect(zoomLimits(p, view).max).toBe(CREW.ZOOM);
+      expect(crewFov(p, view, 1000)).toBeCloseTo(crewFov(p, view, CREW.ZOOM), 9);
+    }
+  });
+
+  it('keeps the same round picture while the view in it is magnified', () => {
+    const { p, view } = scope();
+    const fov = crewFov(p, view, zoomLimits(p, view).max);
+    const w = viewWindow(p, false, view, fov, ASPECT);
+    expect(w.shape).toBe('circle');
+    expect(w.halfH).toBeCloseTo(CREW.SIGHT_FILL, 9);
+    expect(w.halfW).toBeCloseTo(CREW.SIGHT_FILL / ASPECT, 9);
+  });
+
+  it('pans and holds the gun in proportion to the magnification', () => {
+    const { p, view } = scope();
+    const at = (zoom: number) => {
+      const fov = crewFov(p, view, zoom);
+      const w = viewWindow(p, false, view, fov, ASPECT);
+      return { turn: pan({ yaw: 0, pitch: 0 }, 0.6, 0, w, ASPECT, fov, 0.1).yaw, leash: sightLimits(w, fov, ASPECT).yaw };
+    };
+    const base = at(1);
+    const max = at(zoomLimits(p, view).max);
+    const ratio = magnification(crewFov(p, view, 1)) / 24;
+    expect(base.turn).toBeLessThan(0);
+    expect(max.turn / base.turn).toBeCloseTo(ratio, 2);
+    expect(max.leash / base.leash).toBeCloseTo(ratio, 2);
+  });
+
+  it('keeps what is under the cursor there while it zooms', () => {
+    const look = { yaw: 0.4, pitch: -0.05 };
+    const next = zoomAbout(look, 0.3, 0.05, ASPECT, 0.2, -0.3);
+    close(rayThrough(next, 0.05, ASPECT, 0.2, -0.3), rayThrough(look, 0.3, ASPECT, 0.2, -0.3));
+  });
+
+  it('zooms about the lens edge when the cursor is out on the black', () => {
+    const look = { yaw: 0, pitch: 0 };
+    const k = (CREW.SIGHT_FILL * CREW.GUN_LEASH) / (1 * ASPECT);
+    expect(zoomAbout(look, 0.3, 0.05, ASPECT, 1, 0).yaw).toBeCloseTo(zoomAbout(look, 0.3, 0.05, ASPECT, k, 0).yaw, 9);
   });
 });

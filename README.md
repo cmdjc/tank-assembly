@@ -37,8 +37,8 @@ Fight:
 | 3 | Commander's cupola |
 | 4 | Gunner's sight. With two guns, press 4 again for the other sight |
 | H | Open or close hatches, visors and armoured optics |
-| Z (hold) | Zoom 6x toward the point under the cursor (2x in a crew view) |
-| Mouse wheel | Zoom in and out, 1x to 8x (2x in a crew view). While zoomed in the chase view, the cursor at the edge of the screen pans the view |
+| Z (hold) | Zoom 6x toward the point under the cursor (16x through a telescopic sight, 2x in other crew views) |
+| Mouse wheel | Zoom in and out, 1x to 8x (2x in a crew view). A telescopic sight goes from its own magnification up to 24x, toward the point under the cursor, and shows the figure in the picture. While zoomed in the chase view, the cursor at the edge of the screen pans the view |
 | Esc | Pause menu (Resume, Quit to builder) |
 
 A ring per gun shows where its shell would land (in the gunner's view the reticle does that; a rangefinder keeps the ring too). A red chevron marks each living enemy your crew can see, since at this range a tank is only a few pixels. Guns turn and elevate at limited speed (elevation -8 to +20 degrees), the turret turns a full circle, and the hull gun only swings 10 degrees to each side, so you have to turn the tank to aim it further. In a crew view you look through the part itself: the picture pans when the cursor nears the edge of the opening, and a gun sight follows its gun.
