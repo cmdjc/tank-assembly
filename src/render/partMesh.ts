@@ -318,11 +318,25 @@ function plateFrame(n: THREE.Vector3): THREE.Quaternion {
   return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, n, z));
 }
 
+/** Changes the olive pieces of a model to the tank's paint; steel, glass and the crew stay. */
+function repaint(mesh: THREE.Mesh, tint: (color: number) => number): void {
+  const colors = mesh.geometry.getAttribute('color');
+  const c = new THREE.Color();
+  for (const olive of [PAINT, RIM]) {
+    const from = new THREE.Color(olive);
+    const to = new THREE.Color(tint(olive));
+    for (let i = 0; i < colors.count; i++) {
+      c.fromBufferAttribute(colors, i);
+      if (Math.abs(c.r - from.r) + Math.abs(c.g - from.g) + Math.abs(c.b - from.b) < 1e-4) colors.setXYZ(i, to.r, to.g, to.b);
+    }
+  }
+}
+
 /**
  * The model of a fitted part, closed, placed in the frame of the body it is bolted to. Null if its
- * mount is not usable.
+ * mount is not usable. `tint` repaints its painted pieces.
  */
-export function partGroup(p: Part): THREE.Group | null {
+export function partGroup(p: Part, tint?: (color: number) => number): THREE.Group | null {
   const { pos, normal } = p.mount;
   const up = new THREE.Vector3(...normal);
   if (![...pos, ...normal].every(Number.isFinite) || up.lengthSq() < 1e-6) return null;
@@ -343,6 +357,7 @@ export function partGroup(p: Part): THREE.Group | null {
     if (s?.shape === 'cylinder') meshes = CUPOLAS[p.type](s.radius, s.height);
   } else meshes = SIGHTS[p.type]?.(n);
   if (!meshes) return null;
+  if (tint) meshes.forEach((m) => m.name !== 'commander' && repaint(m, tint));
   group.add(...meshes);
   return group;
 }

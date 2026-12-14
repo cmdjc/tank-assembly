@@ -1,7 +1,7 @@
 // The builder's state and edit rules; no DOM.
-import { MAX_FOLIAGE } from '../tank/camo';
+import { MAX_FOLIAGE, MAX_PAINT_COLORS, netParts } from '../tank/camo';
 import { cloneDesign, computeStats, internalFits, ringFits, validate, type Stats } from '../tank/design';
-import { defaultParts, hasGun, resnapParts, snapToSurface, type PartChoices } from '../tank/mounting';
+import { defaultParts, hasGun, mountPoint, resnapParts, snapToSurface, type PartChoices } from '../tank/mounting';
 import { boundsOf, buildSolid, hullSolids, raySolids, turretSolidOf } from '../tank/geometry';
 import { endsFit } from '../tank/running';
 import {
@@ -13,11 +13,14 @@ import {
   type GunSlot,
   type Internal,
   type Mount,
+  type Mountable,
   type NetCover,
+  type PaintPattern,
   type Part,
   type Shape,
   type ShapePoint,
   type SightType,
+  type SmokeType,
   type V3,
   type ViewportType,
 } from '../tank/types';
@@ -41,6 +44,67 @@ function newPart(d: Design, slot: PartSlot, type?: Part['type']): Part | undefin
   return partIn({ ...d, parts: defaultParts(d, choices) }, slot);
 }
 
+/** Colours a pattern takes when it has too few of its own: dark green and earth brown. */
+const SECOND_COLORS = [0x3a4a2a, 0x6e5a3a];
+
+/** Places tried for a new bunch of foliage, as fractions of the hull's half width, height and half length. */
+const BUNCH_SPOTS: { at: V3; normal: V3; turret?: boolean }[] = [
+  { at: [-0.6, 1, -0.6], normal: [0, 1, 0], turret: true },
+  { at: [0.6, 1, -0.6], normal: [0, 1, 0], turret: true },
+  { at: [1, 0.6, -0.3], normal: [1, 0, 0], turret: true },
+  { at: [-1, 0.6, -0.3], normal: [-1, 0, 0], turret: true },
+  { at: [0, 0.6, -1], normal: [0, 0, -1], turret: true },
+  { at: [0.55, 0.8, 0.85], normal: [0, 0.8, 0.6] },
+  { at: [-0.55, 0.8, 0.85], normal: [0, 0.8, 0.6] },
+  { at: [1, 0.9, 0.3], normal: [1, 0, 0] },
+  { at: [-1, 0.9, 0.3], normal: [-1, 0, 0] },
+  { at: [1, 0.9, -0.65], normal: [1, 0, 0] },
+  { at: [-1, 0.9, -0.65], normal: [-1, 0, 0] },
+  { at: [0.6, 1, -0.9], normal: [0, 1, 0] },
+  { at: [-0.6, 1, -0.9], normal: [0, 1, 0] },
+  { at: [0, 0.6, -1], normal: [0, 0, -1] },
+  { at: [0, 0.4, 1], normal: [0, 0, 1] },
+  { at: [1, 1, 0.75], normal: [0, 1, 0] },
+  { at: [-1, 1, 0.75], normal: [0, 1, 0] },
+];
+
+/** A new bunch counts as clear of others this far from them (m). */
+const BUNCH_GAP = 0.5;
+
+/**
+ * Where to tie the next bunch: the first usual spot well clear of the other bunches and the fitted
+ * parts, else the clearest one.
+ */
+function freeSpot(d: Design, bunch: Foliage): Mount | null {
+  const box = boundsOf(hullSolids(d));
+  if (!box) return null;
+  const turret = turretSolidOf(d);
+  const turretBox = turret && boundsOf([turret]);
+  const taken = [...d.foliage, ...d.parts].map((x) => mountPoint(d, x.mount));
+  let best: Mount | null = null;
+  let bestGap = -1;
+  for (const spot of BUNCH_SPOTS) {
+    if (spot.turret && !turretBox) continue;
+    const b = spot.turret ? turretBox! : box;
+    const origin: V3 = spot.turret ? mountPoint(d, { body: 'turret', pos: [0, 0, 0], normal: [0, 1, 0] }) : [0, 0, 0];
+    const point: V3 = [
+      origin[0] + spot.at[0] * b.max[0],
+      origin[1] + spot.at[1] * b.max[1],
+      origin[2] + spot.at[2] * (spot.at[2] < 0 ? -b.min[2] : b.max[2]),
+    ];
+    const mount = snapToSurface(d, bunch, point, spot.normal);
+    if (!mount) continue;
+    const at = mountPoint(d, mount);
+    const gap = Math.min(BUNCH_GAP, ...taken.map((q) => Math.hypot(q[0] - at[0], q[1] - at[1], q[2] - at[2])));
+    if (gap > bestGap) {
+      best = mount;
+      bestGap = gap;
+    }
+    if (gap >= BUNCH_GAP) break;
+  }
+  return best;
+}
+
 /** The part or bunch with an id nothing else in the design has. */
 function withFreeId<T extends Part | Foliage>(d: Design, part: T): T {
   const used = new Set([...d.parts, ...d.foliage, ...d.internals].map((x) => x.id));
@@ -48,6 +112,10 @@ function withFreeId<T extends Part | Foliage>(d: Design, part: T): T {
   for (let n = 2; used.has(id); n++) id = `${part.id}-${n}`;
   return { ...structuredClone(part), id };
 }
+
+/** The fitted part or bunch of foliage with this id. */
+export const mountable = (d: Design, id: string): Mountable | undefined =>
+  d.parts.find((p) => p.id === id) ?? d.foliage.find((f) => f.id === id);
 
 export const clampTo = (v: number, key: string): number => Math.min(Math.max(v, LIMITS[key][0]), LIMITS[key][1]);
 
@@ -393,19 +461,103 @@ export class BuilderModel {
   }
 
   /**
-   * Drags a part to the armor nearest `point` (hull coordinates, turret facing forward), preferring
-   * plates facing like `normal`. False if there is no such part or nowhere for it to go.
+   * Drags a part or bunch to the armor nearest `point` (hull coordinates, turret facing forward),
+   * preferring plates facing like `normal`. False if there is no such thing or nowhere for it to go.
    */
   movePart(id: string, point: V3, normal?: V3): boolean {
-    const part = this.current.parts.find((p) => p.id === id);
-    if (!part || ![...point, ...(normal ?? [])].every(Number.isFinite)) return false;
-    const mount = snapToSurface(this.current, part, point, normal);
+    const item = mountable(this.current, id);
+    if (!item || ![...point, ...(normal ?? [])].every(Number.isFinite)) return false;
+    const mount = snapToSurface(this.current, item, point, normal);
     return mount ? this.setPartMount(id, mount) : false;
   }
 
-  /** Puts a part at a mount; one that is not on the armor is snapped back to it. */
+  /** Puts a part or bunch at a mount; one that is not on the armor is snapped back to it. */
   setPartMount(id: string, mount: Mount): boolean {
-    return this.editPart(id, (p) => void (p.mount = structuredClone(mount)));
+    const draft = cloneDesign(this.current);
+    const item = mountable(draft, id);
+    if (!item) return false;
+    item.mount = structuredClone(mount);
+    this.commit(draft);
+    return true;
+  }
+
+  /** A pattern other than solid gets a second colour if it has only one. */
+  setPattern(pattern: PaintPattern): boolean {
+    const draft = cloneDesign(this.current);
+    const { paint } = draft;
+    paint.pattern = pattern;
+    if (pattern !== 'solid' && paint.colors.length < 2) paint.colors.push(SECOND_COLORS[0]);
+    this.commit(draft);
+    return true;
+  }
+
+  /** Sets a colour, or adds one after the last; 0 is the base. */
+  setPaintColor(index: number, color: number): boolean {
+    const { colors } = this.current.paint;
+    if (!Number.isInteger(index) || index < 0 || index > Math.min(colors.length, MAX_PAINT_COLORS - 1)) return false;
+    if (!Number.isInteger(color) || color < 0 || color > 0xffffff) return false;
+    const draft = cloneDesign(this.current);
+    draft.paint.colors[index] = color;
+    this.commit(draft);
+    return true;
+  }
+
+  /** Drops the third colour. */
+  removePaintColor(): boolean {
+    if (this.current.paint.colors.length < MAX_PAINT_COLORS) return false;
+    this.update((d) => void d.paint.colors.pop());
+    return true;
+  }
+
+  /** A ready set of colours. */
+  setPaintColors(colors: number[]): boolean {
+    if (colors.length < 1 || colors.length > MAX_PAINT_COLORS) return false;
+    this.update((d) => void (d.paint.colors = [...colors]));
+    return true;
+  }
+
+  setPaintScale(scale: number): boolean {
+    if (!Number.isFinite(scale)) return false;
+    this.update((d) => void (d.paint.scale = clampTo(scale, 'paintScale')));
+    return true;
+  }
+
+  /** Ties a new bunch to a free spot and returns its id; null if the tank holds all it can. */
+  addFoliage(): string | null {
+    const d = this.current;
+    if (d.foliage.length >= MAX_FOLIAGE) return null;
+    const blank: Mount = { body: 'hull', pos: [0, 0, 0], normal: [0, 1, 0] };
+    const bunch = withFreeId(d, { id: 'bunch', kind: 'foliage', scale: 1, mount: blank } as Foliage);
+    const mount = freeSpot(d, bunch);
+    if (!mount) return null;
+    const draft = cloneDesign(d);
+    draft.foliage.push({ ...bunch, mount });
+    this.commit(draft);
+    return bunch.id;
+  }
+
+  removeFoliage(id: string): boolean {
+    if (!this.current.foliage.some((f) => f.id === id)) return false;
+    this.update((d) => void (d.foliage = d.foliage.filter((f) => f.id !== id)));
+    return true;
+  }
+
+  setFoliageScale(id: string, scale: number): boolean {
+    if (!Number.isFinite(scale) || !this.current.foliage.some((f) => f.id === id)) return false;
+    this.update((d) => void (d.foliage.find((f) => f.id === id)!.scale = clampTo(scale, 'foliageScale')));
+    return true;
+  }
+
+  /** False, and no change, for a turret net on a tank without a turret. */
+  setNets(nets: NetCover): boolean {
+    if (!this.current.turret && netParts(nets).includes('turret')) return false;
+    this.update((d) => void (d.nets = nets));
+    return true;
+  }
+
+  setSmoke(smoke: SmokeType): boolean {
+    this.update((d) => void (d.smoke = smoke));
+    return true;
   }
 
   private editPart(id: string | undefined, change: (p: Part) => void): boolean {
