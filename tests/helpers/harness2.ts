@@ -70,7 +70,8 @@ export async function playLevel(
     }
     return best;
   };
-  const pilot = new EnemyController(player, nearest, { rng, inaccuracy: 0.5, reaction: 0.2, preferredRange: 20 });
+  // A good shot: 1.5 mrad is 0.6 m at 400 m.
+  const pilot = new EnemyController(player, nearest, { rng, inaccuracy: 1.5, reaction: 0.2 });
   while (time < maxSeconds && alive(player) && enemies.some(alive)) {
     pilot.update(DT);
     controllers.forEach((c) => c.update(DT));

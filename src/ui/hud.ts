@@ -63,6 +63,8 @@ export interface HudView {
   feed: HudFeedLine[];
   /** e.g. "Out of fuel", empty when all is well. */
   status: string;
+  /** View magnification, 1 when not zoomed. */
+  zoom: number;
 }
 
 export interface Hud {
@@ -109,7 +111,7 @@ export function createHud(root: HTMLElement, opts: { onResume(): void; onQuit():
   feed.dataset.testid = 'hud-feed';
   const status = el('div', 'hud-status');
   status.dataset.testid = 'hud-status';
-  const help = el('div', 'hud-help', 'W/S drive  A/D steer  Mouse aim  Left click turret gun  Right click / Space hull gun  Esc pause');
+  const help = el('div', 'hud-help', 'W/S drive  A/D steer  Mouse aim  Left click turret gun  Right click / Space hull gun  Z / wheel zoom  Esc pause');
   wrap.append(top, right, status, comps, feed, help);
 
   let pauseOverlay: HTMLElement | null = null;
@@ -141,7 +143,7 @@ export function createHud(root: HTMLElement, opts: { onResume(): void; onQuit():
         r.label.textContent = `${g.label}: ${!g.usable ? 'OUT OF ACTION' : ready ? 'READY' : `${g.reload.toFixed(1)} s`}`;
       });
       enemies.textContent = `Enemies left: ${v.enemiesAlive}/${v.enemiesTotal}`;
-      speed.textContent = `${Math.round(Math.abs(v.speed))} km/h`;
+      speed.textContent = `${Math.round(Math.abs(v.speed))} km/h${v.zoom > 1.01 ? `  x${v.zoom.toFixed(1)}` : ''}`;
       status.textContent = v.status;
 
       if (compRows.length !== v.rows.length) {

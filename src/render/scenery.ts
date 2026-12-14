@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { STONE_DEPTH } from '../sim/combat';
 import type { SimTree, StaticBoxInfo } from '../sim/world';
 import { mulberry32, type Stone } from '../tank/scenery';
-import type { Terrain } from '../tank/terrain';
+import { GROUND_HALF, type Terrain } from '../tank/terrain';
 
 /** The parts of a SimWorld that are drawn here. */
 export interface SceneryWorld {
@@ -18,45 +18,60 @@ export interface SceneryWorld {
 export interface SceneryView {
   /** Everything, lights and sky included. */
   group: THREE.Group;
-  ground: THREE.Mesh;
-  /** One per world stone, in the same order. */
-  stones: THREE.Mesh[];
-  /** Grass tufts, one mesh per square tile of ground; `update` sets how many of each are drawn. */
+  /** The terrain's triangles, in square pieces so that those out of view are not drawn. */
+  ground: THREE.Mesh[];
+  /** Where each world stone's vertices are, in the same order: stones near each other share a mesh. */
+  stones: { mesh: THREE.Mesh; start: number; count: number }[];
+  /** Grass tufts near the camera, one mesh per square tile of ground; `update` moves them with it. */
   grass: THREE.InstancedMesh[];
+  /** Pebbles on those tiles. */
   pebbles: THREE.InstancedMesh;
-  /** The obstacles, as stacked sandbags; null without obstacles. */
-  sandbags: THREE.InstancedMesh | null;
-  /** Instance i is the trunk of world tree i. */
-  trunks: THREE.InstancedMesh;
-  /** Every instanced mesh that trees are made of, trunks first. */
+  /** The obstacles, as stacked sandbags: one mesh per obstacle, in the same order. */
+  sandbags: THREE.InstancedMesh[];
+  /** Where world tree i is drawn: instance `index` of `trunks`. */
+  tree(i: number): { trunks: THREE.InstancedMesh; index: number };
+  /** Every instanced mesh that trees are made of. */
   trees: THREE.InstancedMesh[];
+  sky: THREE.Mesh<THREE.SphereGeometry, THREE.Material>;
   /** Adds the group to the scene and gives the scene its sky colour and fog. */
   apply(scene: THREE.Scene): void;
-  /** Animates trees the sim has felled and, given the camera position, thins grass far from it. */
+  /**
+   * Animates trees the sim has felled and, given the camera position, keeps the sky centred on it and
+   * grows grass round it.
+   */
   update(dt: number, eye?: THREE.Vector3): void;
   dispose(): void;
 }
 
+/** The camera's far plane: the sky dome and the fog are set up to fit inside it. */
+export const VIEW_DISTANCE = 2500;
 const SKY_HORIZON = 0xbdd4e6;
 const SKY_ZENITH = 0x5b8fcb;
-const FOG_NEAR = 45;
-const FOG_FAR = 175;
+const SKY_RADIUS = 2200;
+// Tanks fight at 300 to 500 m, so the haze there has to stay light.
+const FOG_NEAR = 100;
+const FOG_FAR = 1700;
 
-/** Where the fighting happens: grass is densest here. */
-const PLAY = { x: 35, zMin: -15, zMax: 55 };
+/** Terrain cells per side of a piece of ground. */
+const GROUND_CHUNK = 20;
+/** Side in metres of the squares that stones and trees are gathered in, one set of meshes each. */
+const PROP_CHUNK = 250;
+
 // Grass is what costs frame time, and mostly by the vertex (on software GL an off-screen tuft costs as
-// much as a visible one). So tufts are few and wide, and thin out with distance.
-const TUFTS_NEAR = 4200;
-const TUFTS_FAR = 1500;
+// much as a visible one). So it only grows round the camera, and thins out with distance.
 /** Side of a grass tile in metres. */
 const TILE = 24;
+/** Tufts on a whole tile (about 0.5 per square metre). */
+const TUFTS = 290;
 /** Tiles up to this far from the camera draw every tuft; beyond it fewer, and none past GRASS_RANGE. */
 const GRASS_FULL = 14;
-const GRASS_RANGE = 55;
+const GRASS_RANGE = 50;
 /** Fraction of a tile's tufts still drawn at GRASS_RANGE. */
-const GRASS_THINNEST = 0.2;
-const PEBBLES = 800;
+const GRASS_THINNEST = 0.15;
+const PEBBLES_PER_TILE = 30;
 const PEBBLES_PER_STONE = 8;
+/** Room for the pebbles of every tile round the camera. */
+const MAX_PEBBLES = 3000;
 /** Seconds a felled tree takes to reach the ground. */
 const FALL_SECONDS = 1;
 
@@ -99,22 +114,24 @@ function slope(t: Terrain, x: number, z: number): { dx: number; dz: number; stee
 
 /** Bare earth 0..1: slopes and a few patches. */
 function bareness(t: Terrain, x: number, z: number): number {
-  return clamp01(smooth(0.1, 0.27, slope(t, x, z).steep) * 0.75 + smooth(0.68, 0.86, noise(x / 7 + 31, z / 7 + 17)) * 0.8);
+  return clamp01(smooth(0.12, 0.3, slope(t, x, z).steep) * 0.6 + smooth(0.68, 0.86, noise(x / 28 + 31, z / 28 + 17)) * 0.8);
 }
 
 /**
- * The ground colour at (x, z). Hills are only a few metres high and gentle, so relief is exaggerated
- * here: slopes facing the sun are lighter, those facing away darker, and hill tops dry out.
+ * The ground colour at (x, z). The slopes are gentle, so relief is exaggerated here: slopes facing the
+ * sun are lighter, those facing away darker, hill tops dry out and valleys are lush. Features are no
+ * finer than the 10 m between terrain vertices can show.
  */
 function groundColor(t: Terrain, x: number, z: number, out: THREE.Color): THREE.Color {
   const y = t.heightAt(x, z);
   const { dx, dz } = slope(t, x, z);
-  out.copy(C.grassDeep).lerp(C.grass, smooth(0.25, 0.75, noise(x / 13, z / 13) * 0.65 + noise(x / 4.5, z / 4.5) * 0.35));
-  out.lerp(C.grassDry, smooth(0.52, 0.8, noise(x / 27 + 5, z / 27 + 9)) * 0.75);
-  out.lerp(C.crest, smooth(0.7, 2.3, y) * 0.75);
+  out.copy(C.grassDeep).lerp(C.grass, smooth(0.25, 0.75, noise(x / 48, z / 48) * 0.65 + noise(x / 26, z / 26) * 0.35));
+  out.lerp(C.grassDry, smooth(0.52, 0.8, noise(x / 95 + 5, z / 95 + 9)) * 0.75);
+  out.lerp(C.crest, smooth(3, 13, y) * 0.75);
+  out.lerp(C.grassDeep, smooth(1, 7, -y) * 0.6);
   out.lerp(C.earth, bareness(t, x, z));
   // The sun stands toward +x, -z (see the lights below), so ground rising away from it catches light.
-  const lit = 1 + (-dx * 0.85 + dz * 0.5) * 1.8 + (noise(x / 2.2, z / 2.2) - 0.5) * 0.14;
+  const lit = 1 + (-dx * 0.85 + dz * 0.5) * 1.8 + (noise(x / 11, z / 11) - 0.5) * 0.14;
   return out.multiplyScalar(Math.max(0.6, Math.min(1.35, lit)));
 }
 
@@ -170,13 +187,13 @@ export function buildScenery(world: SceneryWorld, seed = 7): SceneryView {
   };
 
   // Sky and light.
-  const skyGeo = geo(new THREE.SphereGeometry(320, 24, 12));
+  const skyGeo = geo(new THREE.SphereGeometry(SKY_RADIUS, 24, 12));
   {
     const pos = skyGeo.getAttribute('position');
     const colors = new Float32Array(pos.count * 3);
     const horizon = new THREE.Color(SKY_HORIZON);
     const zenith = new THREE.Color(SKY_ZENITH);
-    for (let i = 0; i < pos.count; i++) color.copy(horizon).lerp(zenith, smooth(0, 0.45, pos.getY(i) / 320)).toArray(colors, i * 3);
+    for (let i = 0; i < pos.count; i++) color.copy(horizon).lerp(zenith, smooth(0, 0.45, pos.getY(i) / SKY_RADIUS)).toArray(colors, i * 3);
     skyGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   }
   const skyMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false });
@@ -189,51 +206,110 @@ export function buildScenery(world: SceneryWorld, seed = 7): SceneryView {
   sun.position.set(34, 32, -20);
   group.add(sun);
 
-  // Ground: exactly the terrain's triangles.
-  const groundGeo = geo(new THREE.BufferGeometry());
-  groundGeo.setAttribute('position', new THREE.BufferAttribute(terrain.vertices.slice(), 3));
-  groundGeo.setIndex(new THREE.BufferAttribute(terrain.indices.slice(), 1));
-  const groundColors = new Float32Array(terrain.vertices.length);
+  // Ground: exactly the terrain's triangles, chunk by chunk.
+  const groundMat = lambert({ vertexColors: true, flatShading: true });
+  const side = Math.round(Math.sqrt(terrain.vertices.length / 3));
+  const cells = side - 1;
+  const ground: THREE.Mesh[] = [];
+  const vertexColors = new Float32Array(terrain.vertices.length);
   for (let i = 0; i < terrain.vertices.length; i += 3) {
-    groundColor(terrain, terrain.vertices[i], terrain.vertices[i + 2], color).toArray(groundColors, i);
+    groundColor(terrain, terrain.vertices[i], terrain.vertices[i + 2], color).toArray(vertexColors, i);
   }
-  groundGeo.setAttribute('color', new THREE.BufferAttribute(groundColors, 3));
-  groundGeo.computeVertexNormals();
-  const ground = new THREE.Mesh(groundGeo, lambert({ vertexColors: true, flatShading: true }));
-  group.add(ground);
+  for (let cz = 0; cz < cells; cz += GROUND_CHUNK) {
+    for (let cx = 0; cx < cells; cx += GROUND_CHUNK) {
+      const [w, d] = [Math.min(GROUND_CHUNK, cells - cx), Math.min(GROUND_CHUNK, cells - cz)];
+      const positions = new Float32Array((w + 1) * (d + 1) * 3);
+      const colors = new Float32Array(positions.length);
+      for (let iz = 0; iz <= d; iz++) {
+        const from = ((cz + iz) * side + cx) * 3;
+        positions.set(terrain.vertices.subarray(from, from + (w + 1) * 3), iz * (w + 1) * 3);
+        colors.set(vertexColors.subarray(from, from + (w + 1) * 3), iz * (w + 1) * 3);
+      }
+      const index: number[] = [];
+      for (let iz = 0; iz < d; iz++) {
+        for (let ix = 0; ix < w; ix++) {
+          const at = ((cz + iz) * cells + cx + ix) * 6;
+          for (let k = 0; k < 6; k++) {
+            const v = terrain.indices[at + k];
+            index.push((Math.floor(v / side) - cz) * (w + 1) + (v % side) - cx);
+          }
+        }
+      }
+      const g = geo(new THREE.BufferGeometry());
+      g.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      g.setIndex(index);
+      g.computeVertexNormals();
+      const mesh = new THREE.Mesh(g, groundMat);
+      mesh.name = 'ground';
+      ground.push(mesh);
+      group.add(mesh);
+    }
+  }
+  // A plain stretching from the edge of the map to the horizon, so that the ground does not just stop.
+  {
+    const corners = [GROUND_HALF, VIEW_DISTANCE].map((h) => [
+      [-h, -h],
+      [h, -h],
+      [h, h],
+      [-h, h],
+    ]);
+    const positions: number[] = [];
+    const colors: number[] = [];
+    const corner = ([x, z]: number[]): void => {
+      positions.push(x, -0.02, z);
+      groundColor(terrain, x, z, color).toArray(colors, colors.length);
+    };
+    for (let i = 0; i < 4; i++) {
+      const [a, b] = [corners[0][i], corners[0][(i + 1) % 4]];
+      const [c, d] = [corners[1][i], corners[1][(i + 1) % 4]];
+      [a, b, c, b, d, c].forEach(corner);
+    }
+    const g = geo(new THREE.BufferGeometry());
+    g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(positions.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+    group.add(new THREE.Mesh(g, lambert({ vertexColors: true, side: THREE.DoubleSide })));
+  }
+
+  const chunkKey = (x: number, z: number): string => `${Math.floor(x / PROP_CHUNK)},${Math.floor(z / PROP_CHUNK)}`;
+  const byChunk = <T extends { x: number; z: number }>(list: readonly T[]): number[][] => {
+    const chunks = new Map<string, number[]>();
+    list.forEach((p, i) => {
+      const chunk = chunks.get(chunkKey(p.x, p.z));
+      if (chunk) chunk.push(i);
+      else chunks.set(chunkKey(p.x, p.z), [i]);
+    });
+    return [...chunks.values()];
+  };
 
   // Stones: jagged rocks just inside their collision cylinders, open underneath and sunk into the ground.
   const rockMat = lambert({ vertexColors: true, flatShading: true });
-  const stones = world.stones.map((s) => {
-    const rock = new THREE.Mesh(geo(rockGeometry(terrain, s, rng)), rockMat);
-    rock.position.set(s.x, terrain.heightAt(s.x, s.z), s.z);
-    group.add(rock);
-    return rock;
-  });
+  const stones: SceneryView['stones'] = new Array(world.stones.length);
+  for (const chunk of byChunk(world.stones)) {
+    const positions: number[] = [];
+    const colors: number[] = [];
+    const spans = chunk.map((i) => {
+      const s = world.stones[i];
+      const rock = rockGeometry(terrain, s, rng);
+      rock.translate(s.x, terrain.heightAt(s.x, s.z), s.z);
+      const start = positions.length / 3;
+      for (const v of rock.getAttribute('position').array) positions.push(v);
+      for (const v of rock.getAttribute('color').array) colors.push(v);
+      rock.dispose();
+      return { i, start, count: positions.length / 3 - start };
+    });
+    const g = geo(new THREE.BufferGeometry());
+    g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    g.computeVertexNormals();
+    const mesh = new THREE.Mesh(g, rockMat);
+    mesh.name = 'stones';
+    group.add(mesh);
+    for (const { i, start, count } of spans) stones[i] = { mesh, start, count };
+  }
 
-  const covered = (x: number, z: number): boolean =>
-    world.stones.some((s) => Math.hypot(x - s.x, z - s.z) < s.r + 0.05) || world.obstacles.some((o) => obstacleDist(x, z, o) < 0.15);
-  const inPlay = (x: number, z: number): boolean => Math.abs(x) < PLAY.x && z > PLAY.zMin && z < PLAY.zMax;
-
-  // Grass tufts, in clumps.
-  const tufts: [number, number][] = [];
-  const clumps = (count: number, pick: () => [number, number] | null): void => {
-    const target = tufts.length + count;
-    while (tufts.length < target) {
-      const c = pick();
-      if (!c) continue;
-      for (let k = Math.floor(between(2, 6)); k > 0 && tufts.length < target; k--) {
-        const x = c[0] + between(-0.55, 0.55);
-        const z = c[1] + between(-0.55, 0.55);
-        if (!covered(x, z) && rng() >= bareness(terrain, x, z) * 0.85) tufts.push([x, z]);
-      }
-    }
-  };
-  clumps(TUFTS_NEAR, () => [between(-PLAY.x, PLAY.x), between(PLAY.zMin, PLAY.zMax)]);
-  clumps(TUFTS_FAR, () => {
-    const p: [number, number] = [between(-92, 92), between(-92, 92)];
-    return inPlay(...p) ? null : p;
-  });
+  // Grass tufts and pebbles, grown tile by tile round the camera.
   // Blades take the ground's light (normals straight up), so a tuft reads as part of the field.
   const tuftGeo = geo(tuftGeometry());
   const tuftMat = lambert({ vertexColors: true, side: THREE.DoubleSide });
@@ -244,68 +320,149 @@ export function buildScenery(world: SceneryWorld, seed = 7): SceneryView {
       '#include <normal_fragment_begin>\nnormal = normalize( vNormal );',
     );
   };
-  const tiles = new Map<string, [number, number][]>();
-  for (const [x, z] of tufts) {
-    const key = `${Math.floor(x / TILE)},${Math.floor(z / TILE)}`;
-    const tile = tiles.get(key);
-    if (tile) tile.push([x, z]);
-    else tiles.set(key, [[x, z]]);
-  }
-  // Clumps were placed at random, so the first n tufts of a tile are spread over all of it.
-  const grass = [...tiles.values()].map((tile) => {
-    const mesh = instances(tuftGeo, tuftMat, tile.length);
-    mesh.name = 'grass';
-    tile.forEach(([x, z], i) => {
-      const size = between(0.33, 0.52) * (1 + smooth(0.55, 0.8, noise(x / 9 + 3, z / 9)) * 0.45);
-      place(mesh, i, [x, terrain.heightAt(x, z) - 0.02, z], [size, size * between(0.75, 1.2), size], [0, between(0, Math.PI * 2), 0]);
-      groundColor(terrain, x, z, color).multiplyScalar(between(0.85, 1.2));
-      mesh.setColorAt(i, color);
-    });
-    mesh.computeBoundingSphere();
-    return mesh;
-  });
-  const tileTufts = grass.map((mesh) => mesh.count);
-
-  // Pebbles: scattered, and rubble round the foot of every stone.
-  const bits: [number, number, number][] = [];
-  for (let n = 0; n < PEBBLES; ) {
-    const near = rng() < 0.6;
-    const x = near ? between(-PLAY.x, PLAY.x) : between(-90, 90);
-    const z = near ? between(PLAY.zMin, PLAY.zMax) : between(-90, 90);
-    if (covered(x, z)) continue;
-    bits.push([x, z, between(0.04, 0.09) + (rng() < 0.08 ? between(0.05, 0.12) : 0)]);
-    n++;
-  }
-  for (const s of world.stones) {
-    for (let k = 0; k < PEBBLES_PER_STONE; k++) {
-      const a = between(0, Math.PI * 2);
-      const d = s.r + between(0.08, 0.7);
-      const x = s.x + Math.cos(a) * d;
-      const z = s.z + Math.sin(a) * d;
-      if (!covered(x, z)) bits.push([x, z, between(0.07, 0.19)]);
-    }
-  }
-  const pebbles = instances(geo(new THREE.TetrahedronGeometry(1.2, 0)), lambert({ flatShading: true }), bits.length);
+  const pebbles = instances(geo(new THREE.TetrahedronGeometry(1.2, 0)), lambert({ flatShading: true }), MAX_PEBBLES);
   pebbles.name = 'pebbles';
-  bits.forEach(([x, z, size], i) => {
-    place(
-      pebbles,
-      i,
-      [x, terrain.heightAt(x, z) + size * 0.2, z],
-      [size * between(0.8, 1.4), size * between(0.45, 0.8), size * between(0.8, 1.2)],
-      [between(-0.3, 0.3), between(0, Math.PI), between(-0.3, 0.3)],
-    );
-    pebbles.setColorAt(i, color.set(0x8f8b80).lerp(new THREE.Color(0xa68f6a), rng()).multiplyScalar(between(0.7, 1.15)));
-  });
+  pebbles.frustumCulled = false; // refilled as the camera moves
+  pebbles.count = 0;
+
+  interface Pebble {
+    matrix: THREE.Matrix4;
+    color: THREE.Color;
+  }
+  interface Tile {
+    mesh: THREE.InstancedMesh;
+    tufts: number;
+    pebbles: Pebble[];
+  }
+  const grass: THREE.InstancedMesh[] = [];
+  const spare: THREE.InstancedMesh[] = [];
+  const tiles = new Map<string, Tile>();
+
+  /** Fills `mesh` with the tufts of tile (ix, iz) and picks its pebbles; the same every time. */
+  const grow = (ix: number, iz: number, mesh: THREE.InstancedMesh): Tile => {
+    const random = mulberry32((Math.imul(ix, 73856093) ^ Math.imul(iz, 19349663) ^ seed) >>> 0);
+    const pick = (lo: number, hi: number): number => lo + (hi - lo) * random();
+    const [x0, z0] = [ix * TILE, iz * TILE];
+    const near = (x: number, z: number, reach: number): boolean =>
+      x > x0 - reach && x < x0 + TILE + reach && z > z0 - reach && z < z0 + TILE + reach;
+    const rocks = world.stones.filter((s) => near(s.x, s.z, s.r + 1));
+    const walls = world.obstacles.filter((o) => near(o.center[0], o.center[2], Math.hypot(o.half[0], o.half[2]) + 1));
+    const covered = (x: number, z: number): boolean =>
+      Math.max(Math.abs(x), Math.abs(z)) > GROUND_HALF ||
+      rocks.some((s) => Math.hypot(x - s.x, z - s.z) < s.r + 0.05) ||
+      walls.some((o) => obstacleDist(x, z, o) < 0.15);
+    const inTile = (v: number, lo: number): number => Math.max(lo, Math.min(lo + TILE, v));
+
+    // Clumps are placed at random, so the first n tufts of a tile are spread over all of it.
+    let count = 0;
+    for (let tries = 0; count < TUFTS && tries < TUFTS; tries++) {
+      const cx = pick(x0, x0 + TILE);
+      const cz = pick(z0, z0 + TILE);
+      for (let k = Math.floor(pick(2, 6)); k > 0 && count < TUFTS; k--) {
+        const x = inTile(cx + pick(-0.55, 0.55), x0);
+        const z = inTile(cz + pick(-0.55, 0.55), z0);
+        if (covered(x, z) || random() < bareness(terrain, x, z) * 0.85) continue;
+        const size = pick(0.33, 0.52) * (1 + smooth(0.55, 0.8, noise(x / 9 + 3, z / 9)) * 0.45);
+        place(mesh, count, [x, terrain.heightAt(x, z) - 0.02, z], [size, size * pick(0.75, 1.2), size], [0, pick(0, Math.PI * 2), 0]);
+        groundColor(terrain, x, z, color).multiplyScalar(pick(0.85, 1.2));
+        mesh.setColorAt(count++, color);
+      }
+    }
+    mesh.count = count;
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.computeBoundingSphere();
+
+    // Scattered pebbles, and rubble round the foot of every stone.
+    const bits: Pebble[] = [];
+    const drop = (x: number, z: number, size: number): void => {
+      if (covered(x, z)) return;
+      dummy.position.set(x, terrain.heightAt(x, z) + size * 0.2, z);
+      dummy.scale.set(size * pick(0.8, 1.4), size * pick(0.45, 0.8), size * pick(0.8, 1.2));
+      dummy.rotation.set(pick(-0.3, 0.3), pick(0, Math.PI), pick(-0.3, 0.3));
+      dummy.updateMatrix();
+      const tint = new THREE.Color(0x8f8b80).lerp(new THREE.Color(0xa68f6a), random()).multiplyScalar(pick(0.7, 1.15));
+      bits.push({ matrix: dummy.matrix.clone(), color: tint });
+    };
+    for (let n = 0; n < PEBBLES_PER_TILE; n++) {
+      drop(pick(x0, x0 + TILE), pick(z0, z0 + TILE), pick(0.04, 0.09) + (random() < 0.08 ? pick(0.05, 0.12) : 0));
+    }
+    for (const s of rocks) {
+      if (s.x < x0 || s.x >= x0 + TILE || s.z < z0 || s.z >= z0 + TILE) continue;
+      for (let k = 0; k < PEBBLES_PER_STONE; k++) {
+        const a = pick(0, Math.PI * 2);
+        const d = s.r + pick(0.08, 0.7);
+        drop(s.x + Math.cos(a) * d, s.z + Math.sin(a) * d, pick(0.07, 0.19));
+      }
+    }
+    return { mesh, tufts: count, pebbles: bits };
+  };
+
+  /** Puts grass on the tiles within range of the eye, taking it off those that are no longer. */
+  const growRound = (eye: THREE.Vector3): void => {
+    const wanted = new Map<string, { ix: number; iz: number; near: number }>();
+    const from = (v: number): number => Math.floor((v - GRASS_RANGE) / TILE);
+    const to = (v: number): number => Math.floor((v + GRASS_RANGE) / TILE);
+    for (let ix = from(eye.x); ix <= to(eye.x); ix++) {
+      for (let iz = from(eye.z); iz <= to(eye.z); iz++) {
+        const near = Math.hypot(
+          Math.max(0, ix * TILE - eye.x, eye.x - (ix + 1) * TILE),
+          Math.max(0, iz * TILE - eye.z, eye.z - (iz + 1) * TILE),
+        );
+        const onMap = Math.abs((ix + 0.5) * TILE) < GROUND_HALF + TILE / 2 && Math.abs((iz + 0.5) * TILE) < GROUND_HALF + TILE / 2;
+        if (near < GRASS_RANGE && onMap) wanted.set(`${ix},${iz}`, { ix, iz, near });
+      }
+    }
+    let changed = false;
+    for (const [key, tile] of tiles) {
+      if (wanted.has(key)) continue;
+      tile.mesh.visible = false;
+      spare.push(tile.mesh);
+      tiles.delete(key);
+      changed = true;
+    }
+    for (const [key, { ix, iz, near }] of wanted) {
+      let tile = tiles.get(key);
+      if (!tile) {
+        let mesh = spare.pop();
+        if (!mesh) {
+          mesh = instances(tuftGeo, tuftMat, TUFTS);
+          mesh.name = 'grass';
+          grass.push(mesh);
+        }
+        mesh.visible = true;
+        mesh.count = TUFTS;
+        tile = grow(ix, iz, mesh);
+        tiles.set(key, tile);
+        changed = true;
+      }
+      const thin = clamp01((near - GRASS_FULL) / (GRASS_RANGE - GRASS_FULL));
+      tile.mesh.count = Math.round(tile.tufts * lerp(1, GRASS_THINNEST, thin));
+    }
+    if (!changed) return;
+    let n = 0;
+    for (const tile of tiles.values()) {
+      for (const p of tile.pebbles) {
+        if (n >= MAX_PEBBLES) break;
+        pebbles.setMatrixAt(n, p.matrix);
+        pebbles.setColorAt(n++, p.color);
+      }
+    }
+    pebbles.count = n;
+    pebbles.instanceMatrix.needsUpdate = true;
+    if (pebbles.instanceColor) pebbles.instanceColor.needsUpdate = true;
+  };
 
   // Obstacles.
-  const sandbags = world.obstacles.length ? addSandbags(world.obstacles) : null;
+  const sandbags = world.obstacles.length ? addSandbags(world.obstacles) : [];
 
-  function addSandbags(obstacles: readonly StaticBoxInfo[]): THREE.InstancedMesh {
-    const bags: { matrix: THREE.Matrix4; shade: number }[] = [];
+  function addSandbags(obstacles: readonly StaticBoxInfo[]): THREE.InstancedMesh[] {
+    const bagGeo = geo(bagGeometry());
+    const bagMat = lambert({ flatShading: true });
     const coreGeo = geo(new THREE.BoxGeometry(1, 1, 1));
     const coreMat = lambert({ color: 0x6d5c3c });
-    for (const o of obstacles) {
+    return obstacles.map((o) => {
+      const bags: { matrix: THREE.Matrix4; shade: number }[] = [];
       const frame = new THREE.Matrix4()
         .makeRotationFromEuler(new THREE.Euler(-o.pitch, o.yaw, 0, 'YXZ'))
         .setPosition(...o.center);
@@ -314,8 +471,8 @@ export function buildScenery(world: SceneryWorld, seed = 7): SceneryView {
       const depth = 2 * (alongX ? o.half[2] : o.half[0]);
       const height = 2 * o.half[1];
       const rows = Math.max(1, Math.round(height / 0.3));
-      const layers = Math.max(1, Math.round(depth / 0.4));
-      const n = Math.max(1, Math.round(length / 0.7));
+      const layers = Math.max(1, Math.round(depth / 0.6));
+      const n = Math.max(1, Math.round(length / 0.9));
       for (let row = 0; row < rows; row++) {
         for (let layer = 0; layer < layers; layer++) {
           // Every other course is shifted half a bag, with a half bag at each end.
@@ -338,29 +495,39 @@ export function buildScenery(world: SceneryWorld, seed = 7): SceneryView {
       core.scale.set(o.half[0] * 1.7, o.half[1] * 1.8, o.half[2] * 1.7);
       frame.decompose(core.position, core.quaternion, new THREE.Vector3());
       group.add(core);
-    }
-    const mesh = instances(geo(bagGeometry()), lambert({ flatShading: true }), bags.length);
-    mesh.name = 'sandbags';
-    bags.forEach((b, i) => {
-      mesh.setMatrixAt(i, b.matrix);
-      mesh.setColorAt(i, color.set(0xbda573).multiplyScalar(b.shade));
+      const mesh = instances(bagGeo, bagMat, bags.length);
+      mesh.name = 'sandbags';
+      bags.forEach((b, i) => {
+        mesh.setMatrixAt(i, b.matrix);
+        mesh.setColorAt(i, color.set(0xbda573).multiplyScalar(b.shade));
+      });
+      mesh.computeBoundingSphere();
+      return mesh;
     });
-    return mesh;
   }
 
   // Trees: conifers (stacked cones) and broadleaves (blobs). Crowns stay within the radius and height
   // range that shells fell them in (see combat.ts).
   const conifer = world.trees.map(() => rng() < 0.55);
   const conifers = conifer.filter(Boolean).length;
-  const trunkGeo = geo(new THREE.CylinderGeometry(0.55, 1, 1, 6).translate(0, 0.5, 0));
-  const coneGeo = geo(new THREE.ConeGeometry(1, 1, 7).translate(0, 0.5, 0));
+  const trunkGeo = geo(new THREE.CylinderGeometry(0.55, 1, 1, 4, 1, true).translate(0, 0.5, 0));
+  const coneGeo = geo(new THREE.ConeGeometry(1, 1, 6, 1, true).translate(0, 0.5, 0));
   const blobGeo = geo(new THREE.IcosahedronGeometry(1, 0));
   const leafMat = lambert({ flatShading: true });
-  const trunks = instances(trunkGeo, lambert({ color: 0x6b4a30, flatShading: true }), world.trees.length);
-  const cones = instances(coneGeo, leafMat, conifers * 3);
-  const blobs = instances(blobGeo, leafMat, (world.trees.length - conifers) * 3);
-  const trees = [trunks, cones, blobs];
-  for (const m of trees) m.frustumCulled = false; // instances move when a tree falls
+  const barkMat = lambert({ color: 0x6b4a30, flatShading: true });
+  const trees: THREE.InstancedMesh[] = [];
+  const drawnAt: { trunks: THREE.InstancedMesh; index: number }[] = new Array(world.trees.length);
+  /** Each chunk's meshes, and how far each is filled. */
+  const groves = byChunk(world.trees).map((chunk) => {
+    const conifers = chunk.filter((i) => conifer[i]).length;
+    const trunks = instances(trunkGeo, barkMat, chunk.length);
+    const cones = instances(coneGeo, leafMat, conifers * 3);
+    const blobs = instances(blobGeo, leafMat, (chunk.length - conifers) * 2);
+    trees.push(trunks, cones, blobs);
+    chunk.forEach((i, index) => (drawnAt[i] = { trunks, index }));
+    return { chunk, trunks, cones, blobs, cone: 0, blob: 0 };
+  });
+  const groveOf = new Map(groves.map((g) => [g.trunks, g]));
 
   interface Part {
     mesh: THREE.InstancedMesh;
@@ -368,9 +535,9 @@ export function buildScenery(world: SceneryWorld, seed = 7): SceneryView {
     /** Relative to the tree's base, standing. */
     local: THREE.Matrix4;
   }
-  let cone = 0;
-  let blob = 0;
   const standing = world.trees.map((t, i) => {
+    const grove = groveOf.get(drawnAt[i].trunks)!;
+    const { trunks, cones, blobs } = grove;
     const parts: Part[] = [];
     const add = (
       mesh: THREE.InstancedMesh,
@@ -386,7 +553,7 @@ export function buildScenery(world: SceneryWorld, seed = 7): SceneryView {
       parts.push({ mesh, index, local: dummy.matrix.clone() });
     };
     const h = t.h;
-    add(trunks, i, [0, 0, 0], [t.r, h * (conifer[i] ? 0.6 : 0.62), t.r], between(0, 6));
+    add(trunks, drawnAt[i].index, [0, 0, 0], [t.r, h * (conifer[i] ? 0.6 : 0.62), t.r], between(0, 6));
     if (conifer[i]) {
       color.set(0x2f5d34).lerp(new THREE.Color(0x4f7a35), rng()).multiplyScalar(between(0.85, 1.1));
       for (const [y, radius, height, light] of [
@@ -394,19 +561,18 @@ export function buildScenery(world: SceneryWorld, seed = 7): SceneryView {
         [0.44, 0.95, 0.38, 1],
         [0.64, 0.68, 0.36, 1.14],
       ]) {
-        cones.setColorAt(cone, color.clone().multiplyScalar(light));
-        add(cones, cone++, [0, y * h, 0], [radius, height * h, radius], between(0, 6));
+        cones.setColorAt(grove.cone, color.clone().multiplyScalar(light));
+        add(cones, grove.cone++, [0, y * h, 0], [radius, height * h, radius], between(0, 6));
       }
     } else {
       color.set(0x55862f).lerp(new THREE.Color(0x8c9c36), rng()).multiplyScalar(between(0.85, 1.1));
       const a = between(0, 6);
       for (const [off, y, radius, tall, light] of [
-        [0, 0.63, 1.2, 0.29, 1],
-        [0.42, 0.77, 0.78, 0.22, 1.15],
-        [-0.42, 0.52, 0.78, 0.2, 0.85],
+        [-0.12, 0.61, 1.08, 0.31, 0.92],
+        [0.4, 0.77, 0.8, 0.22, 1.14],
       ]) {
-        blobs.setColorAt(blob, color.clone().multiplyScalar(light));
-        add(blobs, blob++, [Math.cos(a) * off, y * h, Math.sin(a) * off], [radius, tall * h, radius], between(0, 6));
+        blobs.setColorAt(grove.blob, color.clone().multiplyScalar(light));
+        add(blobs, grove.blob++, [Math.cos(a) * off, y * h, Math.sin(a) * off], [radius, tall * h, radius], between(0, 6));
       }
     }
     const base = new THREE.Vector3(t.x, terrain.heightAt(t.x, t.z) - 0.05, t.z);
@@ -429,16 +595,15 @@ export function buildScenery(world: SceneryWorld, seed = 7): SceneryView {
     }
   };
   for (let i = 0; i < standing.length; i++) pose(i, 0);
+  for (const m of trees) {
+    m.computeBoundingSphere();
+    m.boundingSphere!.radius += 7; // room for a felled tree to lie down in
+  }
 
   const update = (dt: number, eye?: THREE.Vector3): void => {
     if (eye) {
-      grass.forEach((tile, i) => {
-        const { center, radius } = tile.boundingSphere!;
-        const near = Math.hypot(center.x - eye.x, center.z - eye.z) - radius;
-        const thin = clamp01((near - GRASS_FULL) / (GRASS_RANGE - GRASS_FULL));
-        tile.visible = near < GRASS_RANGE;
-        tile.count = Math.round(tileTufts[i] * lerp(1, GRASS_THINNEST, thin));
-      });
+      sky.position.set(eye.x, 0, eye.z);
+      growRound(eye);
     }
     world.trees.forEach((t, i) => {
       const s = standing[i];
@@ -458,8 +623,9 @@ export function buildScenery(world: SceneryWorld, seed = 7): SceneryView {
     grass,
     pebbles,
     sandbags,
-    trunks,
+    tree: (i) => drawnAt[i],
     trees,
+    sky,
     apply(scene) {
       scene.add(group);
       scene.background = new THREE.Color(SKY_HORIZON);
@@ -498,7 +664,7 @@ function tuftGeometry(): THREE.BufferGeometry {
 
 /** A unit box with rounded edges and corners. */
 function bagGeometry(): THREE.BufferGeometry {
-  const g = new THREE.BoxGeometry(1, 1, 1, 4, 2, 2);
+  const g = new THREE.BoxGeometry(1, 1, 1, 2, 2, 2);
   const pos = g.getAttribute('position');
   for (let i = 0; i < pos.count; i++) {
     const [x, y, z] = [pos.getX(i), pos.getY(i), pos.getZ(i)];

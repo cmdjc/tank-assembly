@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { buildScenery, type SceneryWorld } from '../../src/render/scenery';
+import { buildScenery, VIEW_DISTANCE, type SceneryWorld } from '../../src/render/scenery';
 import { STONE_DEPTH } from '../../src/sim/combat';
 import type { SimTree } from '../../src/sim/world';
 import { LEVELS } from '../../src/tank/levels';
@@ -26,41 +26,61 @@ const matrixAt = (m: THREE.InstancedMesh, i: number): THREE.Matrix4 => {
 const originAt = (m: THREE.InstancedMesh, i: number): THREE.Vector3 => new THREE.Vector3().setFromMatrixPosition(matrixAt(m, i));
 const upAt = (m: THREE.InstancedMesh, i: number): THREE.Vector3 => new THREE.Vector3(0, 1, 0).transformDirection(matrixAt(m, i));
 
-function vertices(mesh: THREE.Mesh, matrix: THREE.Matrix4): THREE.Vector3[] {
+function vertices(mesh: THREE.Mesh, matrix: THREE.Matrix4, start = 0, count?: number): THREE.Vector3[] {
   const p = mesh.geometry.getAttribute('position');
-  return Array.from({ length: p.count }, (_, i) => new THREE.Vector3().fromBufferAttribute(p, i).applyMatrix4(matrix));
+  return Array.from({ length: count ?? p.count }, (_, i) => new THREE.Vector3().fromBufferAttribute(p, start + i).applyMatrix4(matrix));
+}
+
+/** The triangles of an indexed geometry, each as a string of its corners. */
+function triangles(position: ArrayLike<number>, index: ArrayLike<number>): string[] {
+  const corner = (i: number): string => `${position[i * 3]},${position[i * 3 + 1]},${position[i * 3 + 2]}`;
+  return Array.from({ length: index.length / 3 }, (_, t) => [0, 1, 2].map((k) => corner(index[t * 3 + k])).join(' '));
 }
 
 describe('buildScenery: ground', () => {
+  const w = levelWorld(2);
+  const view = buildScenery(w);
+
   it('draws exactly the terrain triangles, with a colour per vertex', () => {
-    const w = levelWorld(2);
-    const view = buildScenery(w);
-    const g = view.ground.geometry;
-    expect(Array.from(g.getAttribute('position').array)).toEqual(Array.from(w.terrain.vertices));
-    expect(Array.from(g.getIndex()!.array)).toEqual(Array.from(w.terrain.indices));
-    expect(g.getAttribute('color').count).toBe(w.terrain.vertices.length / 3);
+    const drawn = view.ground.flatMap((m) => {
+      const g = m.geometry;
+      expect(g.getAttribute('color').count).toBe(g.getAttribute('position').count);
+      return triangles(g.getAttribute('position').array, g.getIndex()!.array);
+    });
+    expect(drawn.sort()).toEqual(triangles(w.terrain.vertices, w.terrain.indices).sort());
+  });
+
+  it('is split into pieces that can be culled when out of view', () => {
+    expect(view.ground.length).toBeGreaterThanOrEqual(16);
+    for (const m of view.ground) {
+      m.geometry.computeBoundingSphere();
+      expect(m.geometry.boundingSphere!.radius).toBeLessThan(200);
+    }
   });
 });
 
 describe('buildScenery: stones', () => {
   const w = levelWorld(2);
   const view = buildScenery(w);
+  const stoneVertices = (i: number): THREE.Vector3[] => {
+    const { mesh, start, count } = view.stones[i];
+    mesh.updateMatrixWorld(true);
+    return vertices(mesh, mesh.matrixWorld, start, count);
+  };
 
-  it('has one mesh per stone, filling but never leaving its collision cylinder', () => {
+  it('draws each stone, filling but never leaving its collision cylinder', () => {
     expect(view.stones.length).toBe(w.stones.length);
     w.stones.forEach((s, i) => {
-      const mesh = view.stones[i];
-      mesh.updateMatrixWorld(true);
       const ground = w.terrain.heightAt(s.x, s.z);
       let radius = 0;
       let top = -Infinity;
-      for (const v of vertices(mesh, mesh.matrixWorld)) {
+      for (const v of stoneVertices(i)) {
         const d = Math.hypot(v.x - s.x, v.z - s.z);
         radius = Math.max(radius, d);
         top = Math.max(top, v.y);
-        expect(d).toBeLessThanOrEqual(s.r + 1e-4);
-        expect(v.y).toBeLessThanOrEqual(ground + s.h + 1e-4);
-        expect(v.y).toBeGreaterThanOrEqual(ground - STONE_DEPTH - 1e-4);
+        expect(d).toBeLessThanOrEqual(s.r + 1e-3);
+        expect(v.y).toBeLessThanOrEqual(ground + s.h + 1e-3);
+        expect(v.y).toBeGreaterThanOrEqual(ground - STONE_DEPTH - 1e-3);
       }
       expect(radius).toBeGreaterThan(0.9 * s.r);
       expect(top).toBeGreaterThan(ground + 0.9 * s.h);
@@ -68,11 +88,9 @@ describe('buildScenery: stones', () => {
   });
 
   it('meets the ground with no gap: the open bottom edge is buried, also on slopes', () => {
-    w.stones.forEach((s, i) => {
-      const mesh = view.stones[i];
-      mesh.updateMatrixWorld(true);
-      const v = vertices(mesh, mesh.matrixWorld);
-      const key = (p: THREE.Vector3): string => `${p.x.toFixed(4)},${p.y.toFixed(4)},${p.z.toFixed(4)}`;
+    w.stones.forEach((_s, i) => {
+      const v = stoneVertices(i);
+      const key = (p: THREE.Vector3): string => `${p.x.toFixed(3)},${p.y.toFixed(3)},${p.z.toFixed(3)}`;
       const edges = new Map<string, { n: number; ends: THREE.Vector3[] }>();
       for (let t = 0; t < v.length; t += 3) {
         for (let k = 0; k < 3; k++) {
@@ -91,9 +109,7 @@ describe('buildScenery: stones', () => {
 
   it('faces outward', () => {
     w.stones.forEach((s, i) => {
-      const mesh = view.stones[i];
-      mesh.updateMatrixWorld(true);
-      const v = vertices(mesh, mesh.matrixWorld);
+      const v = stoneVertices(i);
       const core = new THREE.Vector3(s.x, w.terrain.heightAt(s.x, s.z), s.z);
       for (let t = 0; t < v.length; t += 3) {
         const n = v[t + 1].clone().sub(v[t]).cross(v[t + 2].clone().sub(v[t]));
@@ -106,143 +122,149 @@ describe('buildScenery: stones', () => {
 
 describe('buildScenery: grass and pebbles', () => {
   const w = levelWorld(3);
-  const view = buildScenery(w);
+  const eye = new THREE.Vector3(0, 5, -210);
   const originsOf = (meshes: THREE.InstancedMesh[]): THREE.Vector3[] =>
-    meshes.flatMap((m) => Array.from({ length: m.count }, (_, i) => originAt(m, i)));
-  const inPlay = (p: THREE.Vector3): boolean => Math.abs(p.x) < 35 && p.z > -15 && p.z < 55;
+    meshes.filter((m) => m.visible).flatMap((m) => Array.from({ length: m.count }, (_, i) => originAt(m, i)));
+  const at = (e: THREE.Vector3) => {
+    const view = buildScenery(levelWorld(3));
+    view.update(0, e);
+    return view;
+  };
+  const drawnVertices = (meshes: THREE.InstancedMesh[]): number =>
+    meshes.reduce((n, t) => n + (t.visible ? t.count * t.geometry.getAttribute('position').count : 0), 0);
+  const snapshot = (meshes: THREE.InstancedMesh[]): string[] =>
+    originsOf(meshes)
+      .map((p) => `${p.x.toFixed(3)},${p.z.toFixed(3)}`)
+      .sort();
 
-  it('stands several thousand tufts on the ground, denser near the play area', () => {
-    const tufts = originsOf(view.grass);
-    const n = tufts.length;
-    expect(n).toBeGreaterThan(5000);
-    let near = 0;
+  it('grows on the ground round the camera only', () => {
+    const tufts = originsOf(at(eye).grass);
     for (const p of tufts) {
       expect(Math.abs(p.y - w.terrain.heightAt(p.x, p.z))).toBeLessThan(0.05);
-      if (inPlay(p)) near++;
+      expect(Math.hypot(p.x - eye.x, p.z - eye.z)).toBeLessThan(100);
     }
-    // Per square metre: the play area is 70 x 70 m of the 200 x 200 m ground.
-    expect(near / 4900).toBeGreaterThan((3 * (n - near)) / (40000 - 4900));
+    const near = tufts.filter((p) => Math.hypot(p.x - eye.x, p.z - eye.z) < 14).length;
+    expect(near / (Math.PI * 14 * 14)).toBeGreaterThan(0.3);
+  });
+
+  it('follows the camera across the map, and is the same when it comes back', () => {
+    const view = at(eye);
+    const first = snapshot(view.grass);
+    for (let z = -210; z <= 300; z += 17) view.update(0, new THREE.Vector3(60, 5, z));
+    const away = new THREE.Vector3(60, 5, 300);
+    expect(originsOf(view.grass).filter((p) => Math.hypot(p.x - away.x, p.z - away.z) < 14).length).toBeGreaterThan(100);
+    view.update(0, eye);
+    expect(snapshot(view.grass)).toEqual(first);
+    expect(snapshot(at(eye).grass)).toEqual(first);
+  });
+
+  it('keeps to its vertex budget however far the camera has gone, and draws little else', () => {
+    const view = at(eye);
+    for (let k = 0; k < 200; k++) {
+      view.update(0, new THREE.Vector3(Math.sin(k / 7) * 300, 5, -400 + k * 4));
+      expect(drawnVertices(view.grass)).toBeLessThan(40000);
+    }
+    expect(view.grass.length).toBeLessThan(45); // the tiles are reused
+    expect(view.pebbles.count).toBeLessThan(3000);
   });
 
   it('keeps tufts and pebbles out of stones and walls', () => {
+    const stones = [{ x: 3, z: -205, r: 1.6, h: 2 }];
+    const view = buildScenery({ ...levelWorld(3), stones });
+    view.update(0, eye);
+    const wall = w.obstacles[0];
     for (const p of originsOf([...view.grass, view.pebbles])) {
-      for (const s of w.stones) expect(Math.hypot(p.x - s.x, p.z - s.z)).toBeGreaterThan(s.r);
-      for (const o of w.obstacles) {
-        expect(Math.abs(p.x - o.center[0]) > o.half[0] || Math.abs(p.z - o.center[2]) > o.half[2]).toBe(true);
-      }
+      for (const s of stones) expect(Math.hypot(p.x - s.x, p.z - s.z)).toBeGreaterThan(s.r);
+      expect(Math.abs(p.x - wall.center[0]) > wall.half[0] || Math.abs(p.z - wall.center[2]) > wall.half[2]).toBe(true);
     }
-  });
-
-  it('splits the grass into compact tiles and hides the ones too far from the eye to see', () => {
-    for (const tile of view.grass) {
-      const box = new THREE.Box3().setFromPoints(originsOf([tile]));
-      expect(Math.max(box.max.x - box.min.x, box.max.z - box.min.z)).toBeLessThanOrEqual(26);
-    }
-    view.update(0, new THREE.Vector3(0, 5, -10));
-    for (const tile of view.grass) {
-      // A hidden tile still knows where its tufts are.
-      const nearest = Math.hypot(tile.boundingSphere!.center.x, tile.boundingSphere!.center.z + 10) - tile.boundingSphere!.radius;
-      if (nearest < 40) expect(tile.visible).toBe(true);
-      if (nearest > 70) expect(tile.visible).toBe(false);
-    }
-  });
-
-  it('draws every tuft near the eye and thins them with distance, to keep the vertex count down', () => {
-    const fresh = buildScenery(levelWorld(3));
-    const eye = new THREE.Vector3(0, 5, -10);
-    const nearEye = (p: THREE.Vector3): boolean => Math.hypot(p.x - eye.x, p.z - eye.z) < 15;
-    const all = originsOf(fresh.grass);
-    fresh.update(0, eye);
-    const drawn = originsOf(fresh.grass.filter((tile) => tile.visible));
-    expect(drawn.filter(nearEye).length).toBe(all.filter(nearEye).length);
-    const vertices = fresh.grass.reduce((n, t) => n + (t.visible ? t.count * t.geometry.getAttribute('position').count : 0), 0);
-    expect(vertices).toBeLessThan(40000);
-    // Coming closer brings the thinned tufts back.
-    const tile = fresh.grass.find((t) => t.visible && t.count < t.instanceMatrix.count)!;
-    fresh.update(0, tile.boundingSphere!.center);
-    expect(tile.count).toBe(tile.instanceMatrix.count);
-  });
-
-  it('is the same every time', () => {
-    const again = buildScenery(levelWorld(3));
-    const matrices = (meshes: THREE.InstancedMesh[]): number[] => meshes.flatMap((m) => Array.from(m.instanceMatrix.array));
-    expect(matrices(again.grass)).toEqual(matrices(view.grass));
-    expect(Array.from(again.pebbles.instanceMatrix.array)).toEqual(Array.from(view.pebbles.instanceMatrix.array));
-    expect(Array.from(again.ground.geometry.getAttribute('color').array)).toEqual(
-      Array.from(view.ground.geometry.getAttribute('color').array),
-    );
+    expect(view.pebbles.count).toBeGreaterThan(100);
   });
 });
 
 describe('buildScenery: walls', () => {
-  it('stacks sandbags that fill each obstacle box without leaving it', () => {
+  it('stacks sandbags that fill each obstacle box without leaving it, a mesh per wall', () => {
     const w = levelWorld(3);
     const view = buildScenery(w);
-    const bags = view.sandbags!;
-    const reach = w.obstacles.map(() => new THREE.Box3());
-    for (let i = 0; i < bags.count; i++) {
-      const verts = vertices(bags, matrixAt(bags, i));
-      const k = w.obstacles.findIndex((o) => {
-        const c = originAt(bags, i);
-        return Math.abs(c.x - o.center[0]) <= o.half[0] && Math.abs(c.z - o.center[2]) <= o.half[2];
-      });
-      expect(k).toBeGreaterThanOrEqual(0);
-      const o = w.obstacles[k];
-      for (const v of verts) {
-        expect(Math.abs(v.x - o.center[0])).toBeLessThanOrEqual(o.half[0] + 1e-4);
-        expect(Math.abs(v.y - o.center[1])).toBeLessThanOrEqual(o.half[1] + 1e-4);
-        expect(Math.abs(v.z - o.center[2])).toBeLessThanOrEqual(o.half[2] + 1e-4);
-        reach[k].expandByPoint(v);
-      }
-    }
+    expect(view.sandbags.length).toBe(w.obstacles.length);
     w.obstacles.forEach((o, k) => {
-      const size = reach[k].getSize(new THREE.Vector3());
+      const bags = view.sandbags[k];
+      const reach = new THREE.Box3();
+      for (let i = 0; i < bags.count; i++) {
+        for (const v of vertices(bags, matrixAt(bags, i))) {
+          expect(Math.abs(v.x - o.center[0])).toBeLessThanOrEqual(o.half[0] + 1e-4);
+          expect(Math.abs(v.y - o.center[1])).toBeLessThanOrEqual(o.half[1] + 1e-4);
+          expect(Math.abs(v.z - o.center[2])).toBeLessThanOrEqual(o.half[2] + 1e-4);
+          reach.expandByPoint(v);
+        }
+      }
+      const size = reach.getSize(new THREE.Vector3());
       [size.x, size.y, size.z].forEach((s, axis) => expect(s).toBeGreaterThan(1.9 * o.half[axis]));
     });
+    // All the walls together stay cheap to draw.
+    const triangles = view.sandbags.reduce((n, m) => n + (m.count * m.geometry.getIndex()!.count) / 3, 0);
+    expect(triangles).toBeLessThan(40000);
   });
 
   it('has none on a level without obstacles', () => {
-    expect(buildScenery(levelWorld(1)).sandbags).toBeNull();
+    expect(buildScenery(levelWorld(1)).sandbags).toEqual([]);
   });
 });
 
 describe('buildScenery: trees', () => {
   const tree = (x: number, z: number): SimTree => ({ x, z, r: 0.3, h: 5, fallen: null });
-  const flat = (): SceneryWorld & { trees: SimTree[] } => ({ ...levelWorld(1), stones: [], trees: [tree(0, 10), tree(8, 10)] });
+  const flat = (): SceneryWorld & { trees: SimTree[] } => ({ ...levelWorld(1), stones: [], trees: [tree(1, 10), tree(8, 10), tree(400, -400)] });
+  const matrices = (meshes: THREE.InstancedMesh[]): number[][] => meshes.map((m) => Array.from(m.instanceMatrix.array));
+
+  it('plants every tree, in pieces that can be culled when out of view', () => {
+    const w = levelWorld(1);
+    const view = buildScenery(w);
+    w.trees.forEach((t, i) => {
+      const { trunks, index } = view.tree(i);
+      const p = originAt(trunks, index);
+      expect(Math.hypot(p.x - t.x, p.z - t.z)).toBeLessThan(1e-3);
+    });
+    for (const m of view.trees) {
+      expect(m.frustumCulled).toBe(true);
+      expect(m.boundingSphere!.radius).toBeLessThan(220);
+    }
+  });
 
   it('leaves standing trees upright', () => {
     const view = buildScenery(flat());
-    const before = view.trees.flatMap((m) => Array.from(m.instanceMatrix.array));
+    const before = matrices(view.trees);
     view.update(1);
-    expect(view.trees.flatMap((m) => Array.from(m.instanceMatrix.array))).toEqual(before);
-    expect(upAt(view.trunks, 0).y).toBeCloseTo(1);
+    expect(matrices(view.trees)).toEqual(before);
+    const { trunks, index } = view.tree(0);
+    expect(upAt(trunks, index).y).toBeCloseTo(1);
   });
 
   it('tips a felled tree over about its base, speeding up, and leaves it lying', () => {
     const w = flat();
     const view = buildScenery(w);
-    const standing = view.trees.map((m) => Array.from(m.instanceMatrix.array));
-    const base = originAt(view.trunks, 1);
+    const standing = matrices(view.trees);
+    const { trunks, index } = view.tree(1);
+    const base = originAt(trunks, index);
     w.trees[1].fallen = { x: 0, z: -1 };
 
     view.update(0.3);
-    const early = Math.acos(upAt(view.trunks, 1).y);
+    const early = Math.acos(upAt(trunks, index).y);
     view.update(0.3);
-    const later = Math.acos(upAt(view.trunks, 1).y);
+    const later = Math.acos(upAt(trunks, index).y);
     expect(early).toBeGreaterThan(0);
     expect(later - early).toBeGreaterThan(early);
 
     view.update(1);
-    const up = upAt(view.trunks, 1);
+    const up = upAt(trunks, index);
     expect(up.z).toBeLessThan(-0.95); // along the fall direction
     expect(up.y).toBeGreaterThan(0); // not through the ground
     expect(up.y).toBeLessThan(0.3);
-    expect(originAt(view.trunks, 1).distanceTo(base)).toBeLessThan(1e-6);
-    const lying = Array.from(view.trunks.instanceMatrix.array);
+    expect(originAt(trunks, index).distanceTo(base)).toBeLessThan(1e-6);
+    const lying = matrices(view.trees);
     view.update(5);
-    expect(Array.from(view.trunks.instanceMatrix.array)).toEqual(lying);
+    expect(matrices(view.trees)).toEqual(lying);
 
-    expect(upAt(view.trunks, 0).y).toBeCloseTo(1);
+    const other = view.tree(0);
+    expect(upAt(other.trunks, other.index).y).toBeCloseTo(1);
     // The crown goes with the trunk: only the felled tree's instances move.
     let moved = 0;
     view.trees.forEach((m, k) => {
@@ -259,16 +281,41 @@ describe('buildScenery: trees', () => {
 });
 
 describe('buildScenery: scene', () => {
-  it('sets a sky and fog of one colour', () => {
+  it('sets a sky and fog of one colour, hazy but clear at the ranges tanks fight at', () => {
     const view = buildScenery(levelWorld(1));
     const scene = new THREE.Scene();
     view.apply(scene);
     expect(scene.children).toContain(view.group);
-    expect((scene.background as THREE.Color).getHex()).toBe((scene.fog as THREE.Fog).color.getHex());
+    const fog = scene.fog as THREE.Fog;
+    expect((scene.background as THREE.Color).getHex()).toBe(fog.color.getHex());
+    const haze = (d: number): number => (d - fog.near) / (fog.far - fog.near);
+    expect(haze(500)).toBeLessThan(0.35);
+    expect(haze(500)).toBeGreaterThan(0.1);
+  });
+
+  it('keeps the sky centred on the camera and within its far plane', () => {
+    const view = buildScenery(levelWorld(1));
+    view.update(0, new THREE.Vector3(300, 8, -400));
+    expect(view.sky.position.x).toBe(300);
+    expect(view.sky.position.z).toBe(-400);
+    const radius = view.sky.geometry.parameters.radius;
+    expect(radius).toBeGreaterThan(1400);
+    expect(radius).toBeLessThan(VIEW_DISTANCE);
+  });
+
+  it('draws everything in few enough pieces', () => {
+    const view = buildScenery(levelWorld(3));
+    view.update(0, new THREE.Vector3(0, 5, -210));
+    let pieces = 0;
+    view.group.traverseVisible((n) => {
+      if (n instanceof THREE.Mesh) pieces++;
+    });
+    expect(pieces).toBeLessThan(160);
   });
 
   it('dispose frees every geometry, material and instanced mesh', () => {
     const view = buildScenery(levelWorld(3));
+    view.update(0, new THREE.Vector3(0, 5, -210));
     const pending = new Set<object>();
     const watch = (o: THREE.BufferGeometry | THREE.Material | THREE.InstancedMesh): void => {
       pending.add(o);

@@ -1,12 +1,13 @@
 import { AI, angleDiff, decideAction, hasNoLine, headsOffArena, type AiAction, type AiGunView, type AiView } from '../tank/ai';
 import { boundsOf } from '../tank/geometry';
+import { gunSpec } from '../tank/parts';
 import type { V3 } from '../tank/types';
 import type { SimTank, TankInput } from './world';
 
 export interface EnemyControllerOpts {
   /** Seconds between decision refreshes. */
   reaction?: number;
-  /** Aim error in metres at the target. */
+  /** Aim error as an angle in milliradians (metres at 1 km). */
   inaccuracy?: number;
   preferredRange?: number;
   rng?: () => number;
@@ -50,7 +51,7 @@ export class EnemyController {
   ) {
     this.reaction = opts.reaction ?? 0.4;
     this.inaccuracy = opts.inaccuracy ?? 0;
-    this.preferredRange = opts.preferredRange ?? 15;
+    this.preferredRange = opts.preferredRange ?? AI.PREFERRED_RANGE;
     this.rng = opts.rng ?? Math.random;
   }
 
@@ -116,8 +117,10 @@ export class EnemyController {
     for (const g of tank.guns) {
       const m = tank.muzzle(g.slot);
       if (!m) continue;
+      const cfg = g.slot === 'turret' ? tank.design.turret!.gun : tank.design.casemate!.gun;
       guns.push({
         slot: g.slot,
+        shellSpeed: gunSpec(cfg).shellSpeed,
         pos: m.pos,
         dir: m.dir,
         ready: st.canFire[g.slot] && g.reload <= 0 && !g.disabled,
