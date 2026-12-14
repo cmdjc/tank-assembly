@@ -257,6 +257,86 @@ test.describe('tank assembly', () => {
     expect(w.errors).toEqual([]);
   });
 
+  test('a tank is painted and hung with foliage in the Camouflage tab, and goes to war like that', async ({ page }) => {
+    test.setTimeout(150_000);
+    const w = watchErrors(page);
+    await openBuilder(page);
+    const canvas = page.locator('.tk-view canvas');
+    /** Pixels of the 3D view in desert sand: nothing on a green tank or its grid is. */
+    const sand = async (): Promise<number> => {
+      const png = (await canvas.screenshot()).toString('base64');
+      return page.evaluate(async (data) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${data}`;
+        await image.decode();
+        const c = document.createElement('canvas');
+        [c.width, c.height] = [image.width, image.height];
+        const g = c.getContext('2d')!;
+        g.drawImage(image, 0, 0);
+        const p = g.getImageData(0, 0, c.width, c.height).data;
+        let n = 0;
+        for (let i = 0; i < p.length; i += 4) if (p[i] > 110 && p[i] > p[i + 1] * 1.08 && p[i + 1] > p[i + 2] * 1.2) n++;
+        return n;
+      }, png);
+    };
+    await page.getByTestId('tab-camo').click();
+    const green = await sand();
+    await page.getByTestId('paint-preset-desert').click();
+    await page.getByTestId('paint-pattern-splinter').click();
+    await expect.poll(sand).toBeGreaterThan(green + 3000);
+    await page.getByTestId('slider-paint-scale').fill('1.4');
+
+    const cost0 = await num(page, 'Cost');
+    await page.getByTestId('foliage-add').click();
+    await expect(page.getByTestId('foliage-list').locator('button')).toHaveCount(1);
+    await expect.poll(() => num(page, 'Cost')).toBeGreaterThan(cost0);
+    await page.getByTestId('slider-foliage-scale').fill('1.5');
+
+    // Sweep the pointer over the model until it finds the bunch, then drag it away and back.
+    const view = (await canvas.boundingBox())!;
+    const readout = page.getByTestId('readout');
+    let at: [number, number] | null = null;
+    for (let y = view.y + 60; y < view.y + view.height - 60 && !at; y += 12) {
+      for (let x = view.x + 200; x < view.x + view.width - 200 && !at; x += 12) {
+        await page.mouse.move(x, y);
+        if (((await readout.textContent()) ?? '').startsWith('Foliage')) at = [x, y];
+      }
+    }
+    expect(at).not.toBeNull();
+    const place = async (): Promise<string> => /on the .* m ·/.exec((await readout.textContent()) ?? '')?.[0] ?? '';
+    const start = await place();
+    await page.mouse.down();
+    await page.mouse.move(at![0] - 90, at![1] + 130, { steps: 8 });
+    await expect.poll(place).not.toBe(start);
+    await page.mouse.move(at![0], at![1], { steps: 8 });
+    await expect.poll(place).toBe(start);
+    await page.mouse.move(at![0] - 90, at![1] + 130, { steps: 8 });
+    await page.mouse.up();
+    await expect.poll(place).not.toBe(start);
+
+    await page.getByTestId('nets-both').click();
+    await page.getByTestId('smoke-heavy').click();
+    await expect(page.getByTestId('smoke-info')).toContainText('3 salvos');
+    await expect(page.getByTestId('errors')).toContainText('Design is ready.');
+    await page.getByTestId('undo').click();
+    await expect(page.getByTestId('smoke-none')).toHaveClass(/on/);
+    await page.getByTestId('redo').click();
+    await page.getByTestId('foliage-remove').click();
+    await expect(page.getByTestId('foliage-list').locator('button')).toHaveCount(0);
+    await page.getByTestId('foliage-add').click();
+
+    await page.getByTestId('fight').click();
+    await page.getByTestId('level-1').click();
+    await page.waitForFunction(() => (window as W).__game?.fight?.world != null);
+    await page.evaluate(() => (window as W).__game!.fight!.ready);
+    const fitted = await page.evaluate(() => {
+      const d = (window as W).__game!.fight!.player!.design as unknown as { paint: { pattern: string }; foliage: unknown[]; nets: string; smoke: string };
+      return [d.paint.pattern, d.foliage.length, d.nets, d.smoke];
+    });
+    expect(fitted).toEqual(['splinter', 1, 'both', 'heavy']);
+    expect(w.errors).toEqual([]);
+  });
+
   test('adding a fuel tank in the Internals tab raises the cost and fuel', async ({ page }) => {
     const w = watchErrors(page);
     await openBuilder(page);
@@ -626,6 +706,29 @@ test.describe('fight views', () => {
     await expect(overlay).toHaveAttribute('data-mask', 'head-out');
     await expect.poll(seen).toBe(3);
     expect(shut).toBeLessThan(3);
+    expect(w.errors).toEqual([]);
+  });
+
+  test('G lays smoke that hides the enemy, and the HUD counts the salvos down', async ({ page }) => {
+    const w = watchErrors(page);
+    await openBuilder(page);
+    await page.getByTestId('tab-camo').click();
+    await page.getByTestId('smoke-light').click();
+    await page.getByTestId('fight').click();
+    await page.getByTestId('level-1').click();
+    await page.waitForFunction(() => (window as W).__game?.fight?.world != null);
+    await page.evaluate(() => (window as W).__game!.fight!.ready);
+    await page.evaluate(() => {
+      (window as W).__game!.fight!.enemies[0].ammo = 0;
+    });
+    const smoke = page.getByTestId('hud-smoke');
+    const sighting = (): Promise<{ shown: boolean; marker: boolean }> =>
+      page.evaluate(() => ((window as W).__game!.fight as ViewHook).sighting()[0]);
+    await expect(smoke).toHaveText('Smoke: 2 salvos (G)');
+    await expect.poll(sighting).toEqual({ shown: true, marker: false });
+    await page.keyboard.press('KeyG');
+    await expect(smoke).toContainText('Smoke: 1 salvo, ready in');
+    await expect.poll(sighting).toMatchObject({ shown: false });
     expect(w.errors).toEqual([]);
   });
 

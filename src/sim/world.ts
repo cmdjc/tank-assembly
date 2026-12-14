@@ -1,4 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
+import { coverLeft, SMOKE_SPECS } from '../tank/camo';
+import { concealment, type Concealment } from '../tank/concealment';
 import { computeStats, maxCaliber, turretPivot, type Stats } from '../tank/design';
 import { boundsOf, buildSolid, hullSolids, plateThickness, turretSolidOf, type Solid } from '../tank/geometry';
 import { createDamageState, status as damageStatus, stepDamage, trackBoxes, HP, type DamageState, type TankStatus, type TrackBox } from '../tank/damage';
@@ -6,8 +8,9 @@ import { createGuns, fireGun, firstCover, muzzleOf, stepGuns, stepShells, STONE_
 import { ammoSpec, engineSpec, fuelSpec, gunSpec } from '../tank/parts';
 import { runningLayout, TRACK_THICKNESS } from '../tank/running';
 import type { LevelDef } from '../tank/levels';
-import { levelScenery, type Stone, type Tree } from '../tank/scenery';
+import { levelScenery, type Bush, type Stone, type Tree } from '../tank/scenery';
 import { mountPoint } from '../tank/mounting';
+import { SMOKE, smokeBlocks, type SmokeCloud } from '../tank/smoke';
 import { canSee, eyesOf, flashSeen, samplePoints, SPOTTING, type Eye } from '../tank/spotting';
 import { GROUND_HALF, Terrain } from '../tank/terrain';
 import type { Armor, Design, V3 } from '../tank/types';
@@ -63,6 +66,10 @@ export const TUNING = {
   GROUND_HALF,
   /** A tank whose centre of mass is this far under the terrain has fallen through it. */
   SUNK_DEPTH: 0.2,
+  /** A radian per second of turning counts as this many m/s of movement, for concealment. */
+  TURN_MOTION: 2,
+  /** Height above its design origin from which a tank is taken to look, for concealment (m). */
+  LOOK_HEIGHT: 2,
   /** Above this speed (m/s) a tree falls the way the tank is moving, else away from its middle. */
   FELL_SPEED: 0.5,
   /** Natural frequency (rad/s) of the soft spring that keeps two tanks apart. */
@@ -249,6 +256,16 @@ export class SimTank {
   readonly turretTurnRate: number;
   /** SimWorld.time up to which a shot gives this tank away. */
   revealedUntil = -Infinity;
+  /** SimWorld.time of the last shell that struck this tank or its foliage. */
+  hitAt = -Infinity;
+  /** Smoke salvos left. */
+  smokeLeft: number;
+  /** Seconds until the launchers can fire again. */
+  smokeCooldown = 0;
+  /** Set by SimWorld: where fired smoke goes. */
+  spawnSmoke: (pos: V3) => void = () => {};
+  /** Set by SimWorld: how long ago (s) a shell last struck this tank; Infinity if none has. */
+  sinceHit: () => number = () => Infinity;
   /** @internal Sub-steps left before SimWorld looks round for this tank. */
   lookIn = 0;
   private readonly turretOrigin: V3;
@@ -259,6 +276,8 @@ export class SimTank {
   lineBlocked: (from: V3, to: V3) => boolean = () => false;
   /** Set by SimWorld: SimWorld.contact for this tank, for the AI. */
   contactOf: (target: SimTank) => Readonly<Contact> | null = () => null;
+  /** Set by SimWorld: the factor `target`'s concealment leaves of this tank's view range. */
+  concealmentOf: (target: SimTank) => number = () => 1;
 
   private readonly world: RAPIER.World;
   private readonly hullBounds: { min: V3; max: V3 };
@@ -289,6 +308,7 @@ export class SimTank {
     if (!buildSolid(design.hull.shape)) throw new Error('Cannot spawn a tank: the hull shape is not a solid.');
     this.stats = computeStats(design);
     this.damage = createDamageState(design);
+    this.smokeLeft = SMOKE_SPECS[design.smoke].salvos;
     this.trackBoxes = trackBoxes(design);
     this.turretTurnRate = this.stats.turretTurnRate;
     this.hullSolids = solids;
@@ -417,6 +437,7 @@ export class SimTank {
       turretOrigin: this.turretOrigin,
       guns: this.guns,
       toWorld: (p) => this.toWorld(p),
+      cover: coverLeft(this.design, this.damage.knocked),
     });
   }
 
@@ -427,12 +448,32 @@ export class SimTank {
 
   /** Whether the optics, with hatches open or closed, show `target` as things stand. */
   wouldSee(target: SimTank, open: boolean): boolean {
-    return canSee(this.eyes(open), target.visiblePoints(), this.lineBlocked);
+    return canSee(this.eyes(open), target.visiblePoints(), this.lineBlocked, this.concealmentOf(target));
   }
 
   /** Fires one gun if it exists, is ready and there is ammo. */
   fire(slot: GunSlot): boolean {
     return fireGun(this, slot, this.spawnShell);
+  }
+
+  /** The way the launchers fire, as a ground-plane heading: the turret's, or the hull's without one. */
+  smokeHeading(): number {
+    const yaw = this.design.turret ? this.turretYaw : 0;
+    const [from, to] = [this.toWorld([0, 0, 0]), this.toWorld([Math.sin(yaw), 0, Math.cos(yaw)])];
+    return Math.atan2(to[0] - from[0], to[2] - from[2]);
+  }
+
+  /** Fires a smoke salvo if there is one left and the launchers are ready. */
+  fireSmoke(): boolean {
+    if (this.dead || this.smokeLeft < 1 || this.smokeCooldown > 0) return false;
+    const yaw = this.smokeHeading();
+    const [x, , z] = this.pose().pos;
+    const at: V3 = [x + Math.sin(yaw) * SMOKE.DISTANCE, 0, z + Math.cos(yaw) * SMOKE.DISTANCE];
+    at[1] = this.ground().heightAt(at[0], at[2]) + SMOKE.RISE;
+    this.smokeLeft -= 1;
+    this.smokeCooldown = SMOKE.COOLDOWN;
+    this.spawnSmoke(at);
+    return true;
   }
 
   /** Barrel tip and unit direction in world coordinates; null if the slot has no gun. */
@@ -462,6 +503,12 @@ export class SimTank {
 
   mass(): number {
     return this.stats.mass;
+  }
+
+  /** How fast the tank is moving over the ground, turning on the spot included (m/s). */
+  motion(): number {
+    const v = this.body.linvel();
+    return Math.hypot(v.x, v.z) + T.TURN_MOTION * Math.abs(this.body.angvel().y);
   }
 
   /** In world coordinates; valid after the first step. */
@@ -528,6 +575,7 @@ export class SimTank {
 
   /** @internal called by SimWorld before each physics step. */
   applyForces(dt: number): void {
+    this.smokeCooldown = Math.max(0, this.smokeCooldown - dt);
     const body = this.body;
     const { pos, quat } = this.pose();
     const lv = body.linvel();
@@ -662,6 +710,9 @@ export class SimWorld {
   /** Static obstacles added via addStaticBox (read-only view). */
   readonly obstacles: StaticBoxInfo[] = [];
   shells: Shell[] = [];
+  /** Smoke clouds in the air: they cut sight lines, not shells. */
+  smoke: SmokeCloud[] = [];
+  private nextCloud = 1;
   /** Called for every hit stepCombat returns. */
   onHit: ((e: HitEvent) => void) | null = null;
   /** Random source for hit resolution (Task 8); replace for deterministic tests. */
@@ -675,6 +726,8 @@ export class SimWorld {
   terrain = new Terrain();
   readonly stones: Stone[] = [];
   readonly trees: SimTree[] = [];
+  /** Hide tanks; block nothing. */
+  readonly bushes: Bush[] = [];
   private readonly groundBody: RAPIER.RigidBody;
   private groundColliders: RAPIER.Collider[] = [];
 
@@ -717,13 +770,18 @@ export class SimWorld {
     if (this.tanks.length) throw new Error('The level must be loaded before tanks are spawned.');
   }
 
-  /** Sets up a level's ground, obstacles, stones and trees. Must be called before spawning tanks. */
+  /** Sets up a level's ground, obstacles, stones, trees and bushes. Must be called before spawning tanks. */
   loadLevel(level: LevelDef): void {
     const scenery = levelScenery(level);
     this.setTerrain(scenery.terrain);
     for (const o of level.obstacles) this.addStaticBox(o.center, o.half, o.yaw ?? 0, o.kind === 'ramp' ? (o.pitch ?? 0) : 0);
     for (const s of scenery.stones) this.addStone(s);
     for (const t of scenery.trees) this.addTree(t);
+    for (const b of scenery.bushes) this.addBush(b);
+  }
+
+  addBush(b: Bush): void {
+    this.bushes.push({ ...b });
   }
 
   /** Adds a fixed cylinder that blocks tanks and shells; suspension rays pass through it. */
@@ -783,6 +841,9 @@ export class SimWorld {
     t.lookIn = this.tanks.length % LOOK_TICKS;
     t.lineBlocked = (from, to) => this.blocked(from, to);
     t.contactOf = (target) => this.contact(t, target);
+    t.concealmentOf = (target) => this.concealment(target, t).factor;
+    t.spawnSmoke = (at) => this.smoke.push({ id: this.nextCloud++, pos: at, age: 0 });
+    t.sinceHit = () => this.time - t.hitAt;
     this.tanks.push(t);
     return t;
   }
@@ -828,13 +889,43 @@ export class SimWorld {
       }
       this.shells = stepShells(this.tanks, this.shells, h, hits, this, this.rng);
     }
-    for (const e of hits) this.onHit?.(e);
+    for (const e of hits) {
+      const target = this.tanks.find((t) => t.uid === e.target);
+      if (target) target.hitAt = this.time;
+      this.onHit?.(e);
+    }
     return hits;
   }
 
-  /** True if the ground, a stone or an unrotated box obstacle cuts the line from `from` to `to`. */
+  /**
+   * True if the ground, a stone, an unrotated box obstacle or smoke cuts the line of sight from `from` to
+   * `to`. Shells go by firstCover, which smoke is no part of.
+   */
   blocked(from: V3, to: V3): boolean {
-    return firstCover(this, from, to) !== null;
+    return firstCover(this, from, to) !== null || smokeBlocks(this.smoke, from, to);
+  }
+
+  /**
+   * How concealed `target` is from `observer`; without one, all round, which is what the fight screen can
+   * show without giving an enemy's position away.
+   */
+  concealment(target: SimTank, observer?: SimTank): Concealment {
+    let eye: V3 | null = null;
+    if (observer) {
+      const [x, y, z] = observer.pose().pos;
+      eye = [x, y + T.LOOK_HEIGHT, z];
+    }
+    return concealment(
+      {
+        design: target.design,
+        pos: target.pose().pos,
+        motion: target.motion(),
+        revealed: this.time < target.revealedUntil,
+        ...coverLeft(target.design, target.damage.knocked),
+      },
+      eye,
+      this,
+    );
   }
 
   /**
@@ -854,7 +945,10 @@ export class SimWorld {
       let visible = alive && Math.hypot(pos[0] - at[0], pos[1] - at[1], pos[2] - at[2]) <= SPOTTING.NOTICE_RANGE;
       if (!visible && eyes.length) {
         const points = target.visiblePoints();
-        visible = canSee(eyes, points, blocked) || (this.time < target.revealedUntil && flashSeen(eyes, points, blocked));
+        // Concealment is 1 while a shot gives the target away, so it costs the flash nothing.
+        visible =
+          canSee(eyes, points, blocked, this.concealment(target, observer).factor) ||
+          (this.time < target.revealedUntil && flashSeen(eyes, points, blocked));
       }
       const contact = contacts.get(target.uid);
       if (visible) {
@@ -961,6 +1055,8 @@ export class SimWorld {
       for (const t of [...this.tanks]) t.postStep(h);
       this.fellTrees();
       this.time += h;
+      for (const c of this.smoke) c.age += h;
+      this.smoke = this.smoke.filter((c) => c.age < SMOKE.LIFE);
       for (const t of this.tanks) {
         if (t.lookIn-- > 0) continue;
         t.lookIn = LOOK_TICKS - 1;

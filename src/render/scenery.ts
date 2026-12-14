@@ -4,7 +4,8 @@
 import * as THREE from 'three';
 import { STONE_DEPTH } from '../sim/combat';
 import type { SimTree, StaticBoxInfo } from '../sim/world';
-import { mulberry32, type Stone } from '../tank/scenery';
+import { bareness, groundColor, noise, smooth } from '../tank/groundColor';
+import { mulberry32, type Bush, type Stone } from '../tank/scenery';
 import { GROUND_HALF, type Terrain } from '../tank/terrain';
 
 /** The parts of a SimWorld that are drawn here. */
@@ -12,6 +13,7 @@ export interface SceneryWorld {
   terrain: Terrain;
   stones: readonly Stone[];
   trees: readonly SimTree[];
+  bushes: readonly Bush[];
   obstacles: readonly StaticBoxInfo[];
 }
 
@@ -32,6 +34,8 @@ export interface SceneryView {
   tree(i: number): { trunks: THREE.InstancedMesh; index: number };
   /** Every instanced mesh that trees are made of. */
   trees: THREE.InstancedMesh[];
+  /** The bushes, one instance each; bushes near each other share a mesh. */
+  bushes: THREE.InstancedMesh[];
   sky: THREE.Mesh<THREE.SphereGeometry, THREE.Material>;
   /** Adds the group to the scene and gives the scene its sky colour and fog. */
   apply(scene: THREE.Scene): void;
@@ -78,62 +82,9 @@ const FALL_SECONDS = 1;
 type Rng = () => number;
 const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
-const smooth = (lo: number, hi: number, v: number): number => {
-  const t = clamp01((v - lo) / (hi - lo));
-  return t * t * (3 - 2 * t);
-};
 
-/** Smooth 0..1 value noise with features about one unit across. */
-function noise(x: number, z: number): number {
-  const hash = (i: number, j: number): number => {
-    let h = Math.imul(i, 374761393) ^ Math.imul(j, 668265263);
-    h = Math.imul(h ^ (h >>> 13), 1274126177);
-    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-  };
-  const ix = Math.floor(x);
-  const iz = Math.floor(z);
-  const u = smooth(0, 1, x - ix);
-  const v = smooth(0, 1, z - iz);
-  return lerp(lerp(hash(ix, iz), hash(ix + 1, iz), u), lerp(hash(ix, iz + 1), hash(ix + 1, iz + 1), u), v);
-}
-
-const C = {
-  grassDeep: new THREE.Color(0x557f31),
-  grass: new THREE.Color(0x78a03f),
-  grassDry: new THREE.Color(0xa3a84e),
-  crest: new THREE.Color(0xb5a562),
-  earth: new THREE.Color(0x8d744b),
-};
-
-/** How steep the ground is at (x, z), and its rise along x and z. */
-function slope(t: Terrain, x: number, z: number): { dx: number; dz: number; steep: number } {
-  const dx = (t.heightAt(x + 1, z) - t.heightAt(x - 1, z)) / 2;
-  const dz = (t.heightAt(x, z + 1) - t.heightAt(x, z - 1)) / 2;
-  return { dx, dz, steep: Math.hypot(dx, dz) };
-}
-
-/** Bare earth 0..1: slopes and a few patches. */
-function bareness(t: Terrain, x: number, z: number): number {
-  return clamp01(smooth(0.12, 0.3, slope(t, x, z).steep) * 0.6 + smooth(0.68, 0.86, noise(x / 28 + 31, z / 28 + 17)) * 0.8);
-}
-
-/**
- * The ground colour at (x, z). The slopes are gentle, so relief is exaggerated here: slopes facing the
- * sun are lighter, those facing away darker, hill tops dry out and valleys are lush. Features are no
- * finer than the 10 m between terrain vertices can show.
- */
-function groundColor(t: Terrain, x: number, z: number, out: THREE.Color): THREE.Color {
-  const y = t.heightAt(x, z);
-  const { dx, dz } = slope(t, x, z);
-  out.copy(C.grassDeep).lerp(C.grass, smooth(0.25, 0.75, noise(x / 48, z / 48) * 0.65 + noise(x / 26, z / 26) * 0.35));
-  out.lerp(C.grassDry, smooth(0.52, 0.8, noise(x / 95 + 5, z / 95 + 9)) * 0.75);
-  out.lerp(C.crest, smooth(3, 13, y) * 0.75);
-  out.lerp(C.grassDeep, smooth(1, 7, -y) * 0.6);
-  out.lerp(C.earth, bareness(t, x, z));
-  // The sun stands toward +x, -z (see the lights below), so ground rising away from it catches light.
-  const lit = 1 + (-dx * 0.85 + dz * 0.5) * 1.8 + (noise(x / 11, z / 11) - 0.5) * 0.14;
-  return out.multiplyScalar(Math.max(0.6, Math.min(1.35, lit)));
-}
+/** The ground colour at (x, z), as the sim sees it too (tank/groundColor.ts). */
+const tint = (t: Terrain, x: number, z: number, out: THREE.Color): THREE.Color => out.setRGB(...groundColor(t, x, z));
 
 /** Ground-plane distance from (x, z) to an obstacle's footprint. */
 function obstacleDist(x: number, z: number, o: StaticBoxInfo): number {
@@ -213,7 +164,7 @@ export function buildScenery(world: SceneryWorld, seed = 7): SceneryView {
   const ground: THREE.Mesh[] = [];
   const vertexColors = new Float32Array(terrain.vertices.length);
   for (let i = 0; i < terrain.vertices.length; i += 3) {
-    groundColor(terrain, terrain.vertices[i], terrain.vertices[i + 2], color).toArray(vertexColors, i);
+    tint(terrain, terrain.vertices[i], terrain.vertices[i + 2], color).toArray(vertexColors, i);
   }
   for (let cz = 0; cz < cells; cz += GROUND_CHUNK) {
     for (let cx = 0; cx < cells; cx += GROUND_CHUNK) {
@@ -258,7 +209,7 @@ export function buildScenery(world: SceneryWorld, seed = 7): SceneryView {
     const colors: number[] = [];
     const corner = ([x, z]: number[]): void => {
       positions.push(x, -0.02, z);
-      groundColor(terrain, x, z, color).toArray(colors, colors.length);
+      tint(terrain, x, z, color).toArray(colors, colors.length);
     };
     for (let i = 0; i < 4; i++) {
       const [a, b] = [corners[0][i], corners[0][(i + 1) % 4]];
@@ -364,7 +315,7 @@ export function buildScenery(world: SceneryWorld, seed = 7): SceneryView {
         if (covered(x, z) || random() < bareness(terrain, x, z) * 0.85) continue;
         const size = pick(0.33, 0.52) * (1 + smooth(0.55, 0.8, noise(x / 9 + 3, z / 9)) * 0.45);
         place(mesh, count, [x, terrain.heightAt(x, z) - 0.02, z], [size, size * pick(0.75, 1.2), size], [0, pick(0, Math.PI * 2), 0]);
-        groundColor(terrain, x, z, color).multiplyScalar(pick(0.85, 1.2));
+        tint(terrain, x, z, color).multiplyScalar(pick(0.85, 1.2));
         mesh.setColorAt(count++, color);
       }
     }
@@ -600,6 +551,23 @@ export function buildScenery(world: SceneryWorld, seed = 7): SceneryView {
     m.boundingSphere!.radius += 7; // room for a felled tree to lie down in
   }
 
+  // Bushes: they hide tanks but block nothing (see tank/concealment.ts). One low-poly shape, sized,
+  // turned and tinted per bush, so a whole piece of the map is a single draw call.
+  const bushGeo = geo(bushGeometry(mulberry32(seed + 1)));
+  const bushMat = lambert({ vertexColors: true, flatShading: true });
+  const bushRng = mulberry32(seed + 2);
+  const bushes = byChunk(world.bushes).map((chunk) => {
+    const mesh = instances(bushGeo, bushMat, chunk.length);
+    mesh.name = 'bushes';
+    chunk.forEach((i, index) => {
+      const b = world.bushes[i];
+      place(mesh, index, [b.x, terrain.heightAt(b.x, b.z), b.z], [b.r, b.h, b.r], [0, bushRng() * Math.PI * 2, 0]);
+      mesh.setColorAt(index, color.set(0x3f6b2c).lerp(new THREE.Color(0x6b7a2e), bushRng()).multiplyScalar(0.85 + bushRng() * 0.3));
+    });
+    mesh.computeBoundingSphere();
+    return mesh;
+  });
+
   const update = (dt: number, eye?: THREE.Vector3): void => {
     if (eye) {
       sky.position.set(eye.x, 0, eye.z);
@@ -625,6 +593,7 @@ export function buildScenery(world: SceneryWorld, seed = 7): SceneryView {
     sandbags,
     tree: (i) => drawnAt[i],
     trees,
+    bushes,
     sky,
     apply(scene) {
       scene.add(group);
@@ -659,6 +628,59 @@ function tuftGeometry(): THREE.BufferGeometry {
   g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(positions.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+  return g;
+}
+
+/**
+ * A bush of radius 1 and height 1, a little of it below ground: a middle clump of leaves and three round
+ * it, 80 triangles that share their corners. Vertex colours run dark at the foot to light on top.
+ */
+function bushGeometry(rng: Rng): THREE.BufferGeometry {
+  const blob = new THREE.IcosahedronGeometry(1, 0);
+  const soup = blob.getAttribute('position');
+  // The blob's twelve corners, and which of them each of its triangles takes.
+  const corners: THREE.Vector3[] = [];
+  const faces = Array.from({ length: soup.count }, (_, i) => {
+    const v = new THREE.Vector3().fromBufferAttribute(soup, i);
+    const at = corners.findIndex((c) => c.distanceTo(v) < 1e-4);
+    return at >= 0 ? at : corners.push(v) - 1;
+  });
+  blob.dispose();
+  const positions: number[] = [];
+  const index: number[] = [];
+  /** [bearing, distance from the middle, height, radius, half height] */
+  for (const [a, off, y, radius, tall] of [
+    [0, 0, 0.45, 0.65, 0.6],
+    [0.3, 0.55, 0.22, 0.48, 0.42],
+    [2.4, 0.55, 0.27, 0.45, 0.45],
+    [4.3, 0.55, 0.2, 0.5, 0.38],
+  ]) {
+    const first = positions.length / 3;
+    index.push(...faces.map((f) => first + f));
+    for (const c of corners) {
+      // Ragged: each corner pushed in or out on its own.
+      const k = 0.8 + rng() * 0.4;
+      positions.push((Math.cos(a) * off + c.x * radius) * k, (y + c.y * tall) * k, (Math.sin(a) * off + c.z * radius) * k);
+    }
+  }
+  let [wide, high] = [0, 0];
+  for (let i = 0; i < positions.length; i += 3) {
+    wide = Math.max(wide, Math.hypot(positions[i], positions[i + 2]));
+    high = Math.max(high, positions[i + 1]);
+  }
+  const colors: number[] = [];
+  for (let i = 0; i < positions.length; i += 3) {
+    positions[i] /= wide;
+    positions[i + 1] /= high;
+    positions[i + 2] /= wide;
+    const light = 0.55 + 0.75 * clamp01(positions[i + 1]);
+    colors.push(light, light, light);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  g.setIndex(index);
+  g.computeVertexNormals();
   return g;
 }
 

@@ -78,6 +78,13 @@ describe('level ground', () => {
 });
 
 describe('level props', () => {
+  it('have their bushes the same every time too', () => {
+    for (const level of LEVELS) {
+      expect(levelScenery(level).bushes).toEqual(levelScenery(level).bushes);
+      expect(levelScenery({ ...level, seed: level.seed + 1 }).bushes).not.toEqual(levelScenery(level).bushes);
+    }
+  });
+
   it('are the same every time for the same seed, and change with it', () => {
     for (const level of LEVELS) {
       const a = levelScenery(level);
@@ -161,6 +168,41 @@ describe('level props', () => {
       it('stays on the part of the map tanks can reach', () => {
         for (const p of all) {
           expect(Math.max(Math.abs(p.x), Math.abs(p.z)) + p.r).toBeLessThan(480);
+        }
+      });
+    });
+  }
+
+  for (const level of LEVELS) {
+    describe(`level ${level.id} bushes`, () => {
+      const { bushes, stones, trees } = levelScenery(level);
+      const [start, ...enemies] = spawns(level);
+
+      it('are a few hundred, of bush sizes, growing in clumps', () => {
+        expect(bushes.length).toBeGreaterThanOrEqual(200);
+        expect(bushes.length).toBeLessThanOrEqual(600);
+        for (const b of bushes) expect(b.r >= 0.8 && b.r <= 1.7 && b.h >= 1.1 && b.h <= 2.2).toBe(true);
+        const close = bushes.filter((p) => bushes.some((q) => q !== p && Math.hypot(p.x - q.x, p.z - q.z) < 5));
+        expect(close.length).toBeGreaterThan(0.85 * bushes.length);
+      });
+
+      it('give cover in the area fought over, and near every spawn', () => {
+        expect(bushes.filter(inPlay).length).toBeGreaterThanOrEqual(120);
+        for (const at of [start, ...enemies]) expect(bushes.filter((b) => dist(b, at) < 45).length).toBeGreaterThanOrEqual(5);
+      });
+
+      it('grow clear of the spawns and of the lines of sight between them, on the map', () => {
+        for (const b of bushes) {
+          for (const at of [start, ...enemies]) expect(dist(b, at) - b.r).toBeGreaterThanOrEqual(8);
+          for (const e of enemies) expect(segmentDist(b, start, e) - b.r).toBeGreaterThanOrEqual(6);
+          expect(Math.max(Math.abs(b.x), Math.abs(b.z)) + b.r).toBeLessThan(480);
+        }
+      });
+
+      it('do not grow into stones, trees or walls', () => {
+        for (const b of bushes) {
+          for (const p of [...stones, ...trees]) expect(Math.hypot(p.x - b.x, p.z - b.z)).toBeGreaterThan(p.r + b.r);
+          for (const o of level.obstacles) expect(boxDist(b, o)).toBeGreaterThan(b.r);
         }
       });
     });
