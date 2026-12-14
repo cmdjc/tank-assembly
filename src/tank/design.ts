@@ -1,0 +1,330 @@
+import { bounds, boundsOf, buildSolid, contains, hullSolids, overlapping, raySolids, topOfSolids, type Solid } from './geometry';
+import { endsFit, trackExtra } from './running';
+import { ammoSpec, engineSpec, fuelSpec, gunSpec, size } from './parts';
+import { LIMITS, type Armor, type Design, type Gun, type Internal, type Running, type Shape, type V3 } from './types';
+
+const STEEL = 7850; // kg/m3
+const EPS = 1e-6;
+const STYLE: Record<Running['wheelStyle'], { mass: number; speed: number }> = {
+  large: { mass: 1, speed: 14 },
+  bogie: { mass: 0.7, speed: 9 },
+  interleaved: { mass: 1.6, speed: 11 },
+};
+
+export type GunSlot = 'turret' | 'casemate';
+
+export interface Stats {
+  mass: number;
+  cost: number;
+  /** kW. */
+  power: number;
+  /** kW per kg. */
+  powerToWeight: number;
+  /** m/s. */
+  topSpeed: number;
+  grip: number;
+  /** Litres. */
+  fuel: number;
+  /** Metres. */
+  range: number;
+  /** Rounds. */
+  ammo: number;
+  /** Weakest effective hull plate in mm against a level shot; 0 if there is no such plate. */
+  armor: { front: number; side: number; rear: number };
+  guns: { slot: GunSlot; penetration: number; reload: number; damage: number }[];
+  /** rad/s; 0 without a turret. */
+  turretTurnRate: number;
+}
+
+function gunsOf(d: Design): { slot: GunSlot; gun: Gun }[] {
+  return [
+    ...(d.turret ? [{ slot: 'turret' as const, gun: d.turret.gun }] : []),
+    ...(d.casemate ? [{ slot: 'casemate' as const, gun: d.casemate.gun }] : []),
+  ];
+}
+
+export function maxCaliber(d: Design): number {
+  return Math.max(0, ...gunsOf(d).map((g) => size(g.gun.caliber)));
+}
+
+/** AABB of the internal's cylinder, in the frame of its mount (turret-mounted: turret local). */
+export function internalBox(i: Internal, d: Design): { min: V3; max: V3 } {
+  const { length, radius } =
+    i.kind === 'engine' ? engineSpec(i) : i.kind === 'ammo' ? ammoSpec(i, maxCaliber(d)) : i;
+  const half: V3 = i.axis === 'x' ? [length / 2, radius, radius] : [radius, radius, length / 2];
+  return {
+    min: [i.pos[0] - half[0], i.pos[1] - half[1], i.pos[2] - half[2]],
+    max: [i.pos[0] + half[0], i.pos[1] + half[1], i.pos[2] + half[2]],
+  };
+}
+
+/** Hull deck height under the turret ring; null without a turret or deck. */
+export function deckY(d: Design): number | null {
+  if (!d.turret) return null;
+  const top = topOfSolids(hullSolids(d), d.turret.ringZ);
+  return top && Number.isFinite(top.y) ? top.y : null;
+}
+
+export function turretPivot(d: Design): V3 | null {
+  const y = deckY(d);
+  return y === null ? null : [0, y, d.turret!.ringZ];
+}
+
+function armorMass(s: Solid | null, armor: Armor): number {
+  if (!s) return 0;
+  return s.faces.reduce(
+    (sum, f) => sum + f.area * (size(armor[f.cls === 'bottom' ? 'top' : f.cls]) / 1000) * STEEL,
+    0,
+  );
+}
+
+function effectiveArmor(solids: Solid[], armor: Armor): Stats['armor'] {
+  const weakest = (cls: 'front' | 'side' | 'rear', axis: 0 | 2): number => {
+    const plates = solids
+      .flatMap((s) => s.faces)
+      .filter((f) => f.cls === cls)
+      .map((f) => size(armor[cls]) / Math.abs(f.normal[axis]));
+    return plates.length ? Math.min(...plates) : 0;
+  };
+  return { front: weakest('front', 2), side: weakest('side', 0), rear: weakest('rear', 2) };
+}
+
+function hullLength(d: Design): number {
+  const z = [...d.hull.shape, ...(d.hull.upper ?? [])].map((p) => p.z).filter(Number.isFinite);
+  return z.length ? size(Math.max(...z) - Math.min(...z)) : 0;
+}
+
+/** Finite for any design, valid or not. */
+export function computeStats(d: Design): Stats {
+  const solids = hullSolids(d);
+  const upperSolid = d.hull.upper ? buildSolid(d.hull.upper) : null;
+  const turretSolid = d.turret ? buildSolid(d.turret.shape) : null;
+  // The upper block's bottom sits inside the lower one.
+  const hullArmorKg =
+    armorMass(buildSolid(d.hull.shape), d.hull.armor) +
+    (upperSolid ? armorMass({ ...upperSolid, faces: upperSolid.faces.filter((f) => f.cls !== 'bottom') }, d.hull.armor) : 0);
+  const turretArmorKg = d.turret ? armorMass(turretSolid, d.turret.armor) : 0;
+
+  const r = d.running;
+  const style = STYLE[r.wheelStyle] ?? STYLE.large;
+  const box = boundsOf(solids);
+  const extra = box ? trackExtra(r, box.min, box.max) : 0;
+  const runningKg =
+    size(r.wheelCount) * 2 * size(r.wheelRadius) ** 2 * 600 * style.mass +
+    size(r.trackWidth) * Math.max(hullLength(d) + (Number.isFinite(extra) ? extra : 0), 0) * 2 * 250;
+
+  const caliber = maxCaliber(d);
+  let internalKg = 0;
+  let turretInternalKg = 0;
+  let power = 0;
+  let burn = 0;
+  let fuel = 0;
+  let ammo = 0;
+  for (const i of d.internals) {
+    let kg: number;
+    if (i.kind === 'engine') {
+      const e = engineSpec(i);
+      power += e.power;
+      burn += e.burn;
+      kg = e.mass;
+    } else if (i.kind === 'fuel') {
+      const f = fuelSpec(i);
+      fuel += f.litres;
+      kg = f.mass;
+    } else {
+      ammo += size(i.rounds);
+      kg = ammoSpec(i, caliber).mass;
+    }
+    internalKg += kg;
+    if (i.mount === 'turret') turretInternalKg += kg;
+  }
+
+  const guns = gunsOf(d).map(({ slot, gun }) => ({ slot, ...gunSpec(gun) }));
+  const gunKg = guns.reduce((sum, g) => sum + g.mass, 0);
+  const mass = hullArmorKg + turretArmorKg + runningKg + internalKg + gunKg;
+  const powerToWeight = mass > 0 ? power / mass : 0;
+  const topSpeed = Math.min(80 * Math.sqrt(powerToWeight), style.speed);
+  const turretKg = turretArmorKg + turretInternalKg + (d.turret ? gunSpec(d.turret.gun).mass : 0);
+
+  return {
+    mass,
+    cost: Math.round(
+      0.1 * (hullArmorKg + turretArmorKg) + 5 * power + 2 * gunKg + 0.2 * runningKg + fuel + ammo * caliber * 0.05,
+    ),
+    power,
+    powerToWeight,
+    topSpeed,
+    grip: Math.min(1, 0.6 + 0.5 * size(r.trackWidth) + (r.wheelStyle === 'interleaved' ? 0.1 : 0)),
+    fuel,
+    range: burn > 0 ? (fuel / burn) * topSpeed : 0,
+    ammo,
+    armor: effectiveArmor(solids, d.hull.armor),
+    guns: guns.map(({ slot, penetration, reload, damage }) => ({ slot, penetration, reload, damage })),
+    turretTurnRate: d.turret ? Math.min(Math.max(1400 / turretKg, 0.3), 1.8) : 0,
+  };
+}
+
+const INTERNAL_NAME: Record<Internal['kind'], string> = { engine: 'Engine', fuel: 'Fuel tank', ammo: 'Ammo rack' };
+const nameOf = (i: Internal): string => `${INTERNAL_NAME[i.kind]} "${i.id}"`;
+
+function checkLimit(errors: string[], what: string, value: number | undefined, key: string, whole = false): void {
+  const [min, max] = LIMITS[key];
+  if (value !== undefined && value >= min && value <= max && (!whole || Number.isInteger(value))) return;
+  errors.push(`${what} must be ${whole ? 'a whole number ' : ''}between ${min} and ${max}.`);
+}
+
+function checkPlates(errors: string[], what: string, shape: Shape, armor: Armor, prefix: 'hull' | 'turret'): void {
+  shape.forEach((p, i) => {
+    checkLimit(errors, `${what} point ${i + 1} length position`, p.z, `${prefix}Z`);
+    checkLimit(errors, `${what} point ${i + 1} height`, p.y, `${prefix}Y`);
+    checkLimit(errors, `${what} point ${i + 1} half width`, p.w, `${prefix}W`);
+  });
+  for (const face of ['front', 'side', 'rear', 'top'] as const) {
+    checkLimit(errors, `${what} ${face} armor`, armor[face], 'armor');
+  }
+}
+
+function checkGun(errors: string[], what: string, g: Gun): void {
+  checkLimit(errors, `${what} caliber`, g.caliber, 'caliber');
+  checkLimit(errors, `${what} barrel length`, g.length, 'gunLength');
+  checkLimit(errors, `${what} mantlet`, g.mantlet, 'mantlet');
+}
+
+/** The deck must be wide and level enough along the whole ring. */
+export function ringFits(hull: Solid[], z: number, radius: number): boolean {
+  const heights: number[] = [];
+  for (const at of [z - radius, z, z + radius]) {
+    const top = topOfSolids(hull, at);
+    if (!top || !(top.halfWidth >= radius - EPS)) return false;
+    heights.push(top.y);
+  }
+  return Math.max(...heights) - Math.min(...heights) <= 0.15 + EPS;
+}
+
+/** Corners and edge midpoints of the box must each lie in some solid. */
+function insideSolids(s: Solid[], box: { min: V3; max: V3 }): boolean {
+  const pick = (m: number, a: number): number => (m === 0 ? box.min[a] : m === 1 ? box.max[a] : (box.min[a] + box.max[a]) / 2);
+  for (let i = 0; i < 27; i++) {
+    const m = [i % 3, Math.floor(i / 3) % 3, Math.floor(i / 9)];
+    if (m.filter((v) => v === 2).length >= 2) continue; // face centres and the centre are not checked
+    const p: V3 = [pick(m[0], 0), pick(m[1], 1), pick(m[2], 2)];
+    if (!s.some((solid) => contains(solid, p))) return false;
+  }
+  return true;
+}
+
+const overlaps = (a: { min: V3; max: V3 }, b: { min: V3; max: V3 }): boolean =>
+  [0, 1, 2].every((i) => a.min[i] < b.max[i] - EPS && b.min[i] < a.max[i] - EPS);
+
+/** True if the internal lies inside its mount and clear of the other internals in it. */
+export function internalFits(d: Design, i: Internal, solids: Solid[] = hullSolids(d)): boolean {
+  let inside = solids;
+  if (i.mount === 'turret') {
+    const turret = d.turret ? buildSolid(d.turret.shape) : null;
+    if (!turret || i.kind !== 'ammo') return false;
+    inside = [turret];
+  }
+  const box = internalBox(i, d);
+  if (!inside.length || ![...box.min, ...box.max].every(Number.isFinite) || !insideSolids(inside, box)) return false;
+  return !d.internals.some((o) => o.id !== i.id && o.mount === i.mount && overlaps(box, internalBox(o, d)));
+}
+
+/** One sentence per problem; an empty list means the design is valid. */
+export function validate(d: Design): string[] {
+  const errors: string[] = [];
+  const hull = buildSolid(d.hull.shape);
+  const solids = hullSolids(d);
+  const turret = d.turret;
+  const turretSolid = turret ? buildSolid(turret.shape) : null;
+
+  if (!hull) errors.push('The hull shape is not a solid with 4 to 8 corner points.');
+  checkPlates(errors, 'Hull', d.hull.shape, d.hull.armor, 'hull');
+  if (d.hull.upper) {
+    const upper = buildSolid(d.hull.upper);
+    if (!upper) errors.push('The superstructure shape is not a solid with 4 to 8 corner points.');
+    checkPlates(errors, 'Superstructure', d.hull.upper, d.hull.armor, 'hull');
+    if (upper && hull && !overlapping(hull, upper)) {
+      errors.push('The superstructure must reach down into the lower hull.');
+    }
+  }
+
+  const r = d.running;
+  checkLimit(errors, 'Wheel count', r.wheelCount, 'wheelCount', true);
+  checkLimit(errors, 'Wheel radius', r.wheelRadius, 'wheelRadius');
+  checkLimit(errors, 'Track width', r.trackWidth, 'trackWidth');
+  const overlap = r.wheelStyle === 'interleaved' ? 0.7 : 1;
+  for (const end of ['front', 'rear'] as const) {
+    checkLimit(errors, `Track ${end} end forward offset`, r.ends?.[end]?.z, 'endZ');
+    checkLimit(errors, `Track ${end} end height offset`, r.ends?.[end]?.y, 'endY');
+  }
+  const box = boundsOf(solids);
+  if (box && !errors.some((e) => e.startsWith('Track ')) && !endsFit(r, box.min, box.max)) {
+    errors.push('A track end wheel overlaps a road wheel or hangs below them.');
+  }
+  if (r.wheelCount * 2 * r.wheelRadius * overlap > hullLength(d) * 1.1) {
+    errors.push('The road wheels do not fit along the hull.');
+  }
+
+  if (turret) {
+    if (!turretSolid) errors.push('The turret shape is not a solid with 4 to 8 corner points.');
+    checkPlates(errors, 'Turret', turret.shape, turret.armor, 'turret');
+    checkGun(errors, 'Turret gun', turret.gun);
+    checkLimit(errors, 'Turret ring radius', turret.ringRadius, 'ringRadius');
+    if (turretSolid) {
+      const { min, max } = bounds(turretSolid);
+      if (!(turret.gunY >= min[1] && turret.gunY <= max[1])) {
+        errors.push('The turret gun height must be within the turret.');
+      }
+    }
+    if (solids.length && !ringFits(solids, turret.ringZ, turret.ringRadius)) {
+      errors.push('The turret ring does not fit on a level part of the hull deck.');
+    }
+  }
+  if (d.casemate) {
+    checkGun(errors, 'Hull gun', d.casemate.gun);
+    const y = d.casemate.y;
+    if (solids.length && raySolids(solids, [0, y, 100], [0, y, -100])?.face.cls !== 'front') {
+      errors.push('The hull gun must be mounted on the front of the hull.');
+    }
+  }
+  if (!turret && !d.casemate) errors.push('The tank needs at least one gun.');
+
+  const inHull = d.internals.filter((i) => i.mount === 'hull');
+  if (inHull.filter((i) => i.kind === 'engine').length !== 1) errors.push('The hull needs exactly one engine.');
+  if (!inHull.some((i) => i.kind === 'fuel')) errors.push('The hull needs at least one fuel tank.');
+  if (!d.internals.some((i) => i.kind === 'ammo')) errors.push('The tank needs at least one ammo rack.');
+
+  const boxes = d.internals.map((i) => internalBox(i, d));
+  d.internals.forEach((i, n) => {
+    const name = nameOf(i);
+    if (i.kind === 'engine') {
+      checkLimit(errors, `${name} cylinder count`, i.cylinders, 'cylinders', true);
+      checkLimit(errors, `${name} bore`, i.bore, 'bore');
+      checkLimit(errors, `${name} stroke`, i.stroke, 'stroke');
+    } else if (i.kind === 'fuel') {
+      checkLimit(errors, `${name} length`, i.length, 'fuelLength');
+      checkLimit(errors, `${name} radius`, i.radius, 'fuelRadius');
+    } else {
+      checkLimit(errors, `${name} rounds`, i.rounds, 'rounds', true);
+    }
+
+    if (i.mount === 'turret') {
+      if (i.kind !== 'ammo') errors.push(`${name} cannot go in the turret; only ammo racks can.`);
+      if (!turret) errors.push(`${name} is mounted in a turret but the tank has no turret.`);
+    }
+    const inside = i.mount === 'turret' ? (turretSolid ? [turretSolid] : []) : solids;
+    if (inside.length && !insideSolids(inside, boxes[n])) errors.push(`${name} does not fit inside the ${i.mount}.`);
+
+    for (let m = n + 1; m < d.internals.length; m++) {
+      if (d.internals[m].mount === i.mount && overlaps(boxes[n], boxes[m])) {
+        errors.push(`${name} and ${nameOf(d.internals[m])} overlap.`);
+      }
+    }
+  });
+
+  return errors;
+}
+
+export function cloneDesign(d: Design): Design {
+  return structuredClone(d);
+}

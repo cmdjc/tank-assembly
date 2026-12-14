@@ -1,0 +1,151 @@
+import { cloneDesign, computeStats, validate } from './design';
+import { casematePreset, leePreset, scoutPreset } from './presets';
+import type { Design, V3 } from './types';
+
+export interface EnemySpec {
+  design: Design;
+  pos: V3;
+  /** Initial heading (rad, forward = (sin yaw, 0, cos yaw)). */
+  yaw?: number;
+  /** AI aim error in metres at the target. Default 0. */
+  inaccuracy?: number;
+  /** AI reaction time in seconds. Default 0.4. */
+  reaction?: number;
+}
+
+export interface ObstacleSpec {
+  kind: 'box' | 'ramp';
+  center: V3;
+  /** Half extents in metres. */
+  half: V3;
+  yaw?: number;
+  /** Positive pitch raises the +z end (before yaw). */
+  pitch?: number;
+}
+
+export interface LevelDef {
+  id: 1 | 2 | 3;
+  name: string;
+  terrain: 'flat' | 'hills' | 'cover';
+  /** Money the player's design may cost at most. */
+  budget: number;
+  playerStart: V3;
+  enemies: EnemySpec[];
+  obstacles: ObstacleSpec[];
+}
+
+export interface Progress {
+  levelsCompleted: number;
+}
+
+/** Light enemy: a scout with thin plates and a short gun. */
+export function gruntDesign(): Design {
+  const d = scoutPreset();
+  d.name = 'Grunt';
+  d.hull.armor = { front: 20, side: 15, rear: 12, top: 10 };
+  d.turret!.armor = { front: 25, side: 15, rear: 12, top: 10 };
+  d.turret!.gun = { caliber: 40, length: 35, mantlet: 25 };
+  return d;
+}
+
+/** The scout preset as an enemy. */
+export function raiderDesign(): Design {
+  const d = scoutPreset();
+  d.name = 'Raider';
+  return d;
+}
+
+/** Assault gun with a thinner front than the player's preset. */
+export function stalkerDesign(): Design {
+  const d = casematePreset();
+  d.name = 'Stalker';
+  d.hull.armor = { front: 50, side: 25, rear: 20, top: 12 };
+  d.casemate!.gun = { caliber: 60, length: 40, mantlet: 55 };
+  return d;
+}
+
+/** Medium tank with both guns and heavier plates. */
+export function bulwarkDesign(): Design {
+  const d = leePreset();
+  d.name = 'Bulwark';
+  d.hull.armor = { front: 75, side: 45, rear: 35, top: 20 };
+  d.turret!.armor = { front: 70, side: 40, rear: 30, top: 18 };
+  d.turret!.gun = { caliber: 50, length: 50, mantlet: 70 };
+  d.casemate!.gun = { caliber: 75, length: 40, mantlet: 70 };
+  return d;
+}
+
+const FACE_PLAYER = Math.PI;
+const deg = (d: number): number => (d * Math.PI) / 180;
+
+export const LEVELS: LevelDef[] = [
+  {
+    id: 1,
+    name: 'Open Field',
+    terrain: 'flat',
+    budget: 5000,
+    playerStart: [0, 0.6, 0],
+    enemies: [{ design: gruntDesign(), pos: [0, 0.6, 35], yaw: FACE_PLAYER, inaccuracy: 4, reaction: 0.8 }],
+    obstacles: [],
+  },
+  {
+    id: 2,
+    name: 'Rolling Hills',
+    terrain: 'hills',
+    budget: 8000,
+    playerStart: [0, 0.6, 0],
+    enemies: [
+      { design: raiderDesign(), pos: [-8, 0.6, 36], yaw: FACE_PLAYER, inaccuracy: 3, reaction: 0.6 },
+      { design: gruntDesign(), pos: [9, 0.6, 38], yaw: FACE_PLAYER, inaccuracy: 3, reaction: 0.6 },
+    ],
+    obstacles: [
+      { kind: 'ramp', center: [-12, 0.85, 14], half: [4, 0.25, 5], pitch: deg(12) },
+      { kind: 'ramp', center: [10, 0.85, 18], half: [4, 0.25, 5], pitch: deg(12), yaw: deg(180) },
+      { kind: 'ramp', center: [0, 0.85, 24], half: [3, 0.25, 4], pitch: deg(10), yaw: deg(90) },
+    ],
+  },
+  {
+    id: 3,
+    name: 'Fortified Ridge',
+    terrain: 'cover',
+    budget: 12000,
+    playerStart: [0, 0.6, 0],
+    enemies: [
+      { design: bulwarkDesign(), pos: [0, 0.6, 38], yaw: FACE_PLAYER, inaccuracy: 3, reaction: 0.75 },
+      { design: stalkerDesign(), pos: [-12, 0.6, 34], yaw: FACE_PLAYER, inaccuracy: 4.5, reaction: 0.9 },
+      { design: raiderDesign(), pos: [12, 0.6, 34], yaw: FACE_PLAYER, inaccuracy: 4.5, reaction: 0.9 },
+    ],
+    // Flanking cover only: nothing sits on the straight lines between the start and the enemies
+    // (the AI cannot path-find), so enemies are never stuck pressing against a wall.
+    obstacles: [
+      { kind: 'box', center: [-9, 1, 9], half: [2.5, 1, 0.4] },
+      { kind: 'box', center: [9, 1, 9], half: [2.5, 1, 0.4] },
+      { kind: 'box', center: [-15, 1, 20], half: [0.4, 1, 3] },
+      { kind: 'box', center: [15, 1, 20], half: [0.4, 1, 3] },
+    ],
+  },
+];
+
+const clampLevels = (n: number): number => (Number.isFinite(n) ? Math.max(0, Math.min(LEVELS.length, Math.floor(n))) : 0);
+
+/** Pure: levelsCompleted = max(current, id), clamped to 0..3; never lowers progress. */
+export function completeLevel(p: Progress, id: number): Progress {
+  return { ...p, levelsCompleted: Math.max(clampLevels(p.levelsCompleted), clampLevels(id)) };
+}
+
+/** Level N is playable iff N-1 levels are completed. */
+export function isLevelAvailable(p: Progress, id: number): boolean {
+  return Number.isInteger(id) && id >= 1 && id <= LEVELS.length && p.levelsCompleted >= id - 1;
+}
+
+export { cloneDesign };
+
+/** Why `design` cannot start `level`, or null if it can. */
+export function canEnter(level: LevelDef, design: Design, progress: Progress): string | null {
+  if (!isLevelAvailable(progress, level.id)) return `Locked: beat level ${level.id - 1} first`;
+  const errors = validate(design);
+  if (errors.length) return `Design is not valid: ${errors[0]}`;
+  const cost = computeStats(design).cost;
+  if (cost > level.budget) return `Over budget: the design costs ${cost}, this level allows ${level.budget}`;
+  return null;
+}
