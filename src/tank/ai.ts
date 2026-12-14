@@ -98,6 +98,12 @@ export const AI = {
   PURSUE_SECONDS: 60,
   /** How long to look around at the last-seen point (s). */
   SEARCH_SECONDS: 10,
+  /** A hit this long ago (s) still makes a tank want smoke. */
+  SMOKE_HIT_MEMORY: 4,
+  /** Smoke is only worth firing with the launchers within this (rad) of the way to the enemy. */
+  SMOKE_ARC: 25 * RAD,
+  /** How long a tank backs off behind the smoke it has just laid (s). */
+  SMOKE_HOLD: 8,
   /** Turn rate (rad/s) of the gun while looking around. */
   SEARCH_TURN: 0.8,
   /** First patrol leg: this far (m) the way the tank faced at the start. */
@@ -198,6 +204,26 @@ export function decideAction(v: AiView, rng: () => number, inaccuracy = 0): AiAc
     }
   }
   return { throttle, steer, aimAt, fire };
+}
+
+/** What a tank goes by when deciding about smoke. */
+export interface SmokeView {
+  salvos: number;
+  cooldown: number;
+  /** Seconds since a shell struck it. */
+  sinceHit: number;
+  reaction: number;
+  /** A working gun is ready to fire. */
+  loaded: boolean;
+  /** Angle from the launchers' heading to the enemy, seen or last seen; null without either. */
+  offThreat: number | null;
+}
+
+/** Smoke goes out when the tank has been hit and has nothing to answer with just yet. */
+export function wantsSmoke(v: SmokeView): boolean {
+  if (v.salvos < 1 || v.cooldown > 0 || v.loaded) return false;
+  if (!(v.sinceHit >= v.reaction && v.sinceHit <= AI.SMOKE_HIT_MEMORY)) return false;
+  return v.offThreat !== null && Math.abs(v.offThreat) <= AI.SMOKE_ARC;
 }
 
 /** Where an enemy was last seen, and when (any clock that only goes forward). */

@@ -1,5 +1,14 @@
 import type { HitEvent } from '../sim/combat';
 
+/** What the shell took off the tank's camouflage, e.g. "foliage knocked off"; '' for nothing. */
+function lost(knocked: readonly string[] = []): string {
+  const net = knocked.some((id) => id.startsWith('net-'));
+  const leaves = knocked.some((id) => !id.startsWith('net-'));
+  return [...(leaves ? ['foliage knocked off'] : []), ...(net ? ['net torn off'] : [])].join(', ');
+}
+
+const capital = (s: string): string => s.replace(/^./, (c) => c.toUpperCase());
+
 /** One line for the hit feed. */
 export function hitMessage(e: HitEvent): string {
   if (e.killed && e.result === 'penetrated' && e.damaged.includes('Ammo rack')) return 'Ammo exploded! Tank destroyed';
@@ -24,6 +33,10 @@ export function hitMessage(e: HitEvent): string {
     case 'gun':
       text = 'Gun barrel hit';
       break;
+    case 'clipped':
+      return capital(lost(e.knocked));
   }
+  const gone = lost(e.knocked);
+  if (gone) text = `${text}. ${capital(gone)}`;
   return e.killed ? `${text}. Tank destroyed` : text;
 }

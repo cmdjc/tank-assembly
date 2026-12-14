@@ -1,6 +1,8 @@
 // The camouflage choices in plain words, for the builder.
 import { FOLIAGE_SPEC, foliageSpec, NET_SPECS, netParts, SMOKE_SPECS } from '../tank/camo';
-import type { Foliage, NetCover, PaintPattern, SmokeType } from '../tank/types';
+import { obstruction } from '../tank/obstruction';
+import { partLabel } from '../tank/partHit';
+import type { Design, Foliage, NetCover, PaintPattern, Part, SmokeType } from '../tank/types';
 
 export const PATTERN_NAMES: Record<PaintPattern, string> = { solid: 'Solid', stripes: 'Stripes', blotches: 'Blotches', splinter: 'Splinter' };
 
@@ -39,4 +41,21 @@ export function describeSmoke(type: SmokeType): string {
   const s = SMOKE_SPECS[type];
   if (!s.salvos) return 'No launchers: no smoke to hide in.';
   return `${s.salvos} salvos a fight: ${price(s.mass, s.cost)}.`;
+}
+
+/** What foliage and nets take from one part's view; '' when it is clear. */
+export function describeObstruction(p: Part, d: Design): string {
+  const loss = obstruction(p, d);
+  if (!loss) return '';
+  const by = [...(obstruction(p, { foliage: d.foliage, nets: 'none' }) ? ['foliage'] : []), ...(obstruction(p, { foliage: [], nets: d.nets }) ? ['net'] : [])];
+  return `${Math.round(loss * 100)}% (${by.join(' and ')})`;
+}
+
+/** Which viewports, cupola and sights the fitted foliage and nets cover, and by how much; '' if none. */
+export function describeObstructions(d: Design): string {
+  const covered = d.parts.flatMap((p) => {
+    const taken = describeObstruction(p, d);
+    return taken ? [`${partLabel(d, p).toLowerCase()} ${taken}`] : [];
+  });
+  return covered.length ? `Obstructed: ${covered.join(', ')}. These views are narrower and shorter.` : '';
 }

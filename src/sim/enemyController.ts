@@ -5,6 +5,7 @@ import {
   hasNoLine,
   headsOffArena,
   Seeker,
+  wantsSmoke,
   type AiAction,
   type AiGunView,
   type AiView,
@@ -63,6 +64,8 @@ export class EnemyController {
   /** The straight run that follows an escape: seconds left and throttle. */
   private detourTime = 0;
   private detour = 0;
+  /** Seconds left of backing off behind its own smoke. */
+  private smokeHold = 0;
 
   /** `target` gives the enemy tank, or all of them; of those the nearest in sight is engaged. */
   constructor(
@@ -186,12 +189,41 @@ export class EnemyController {
     this.seeker ??= new Seeker(tank.headingYaw(), this.rng, this.preferredRange);
     const { any, visible, last } = this.lookForTarget();
     this.timer -= dt;
+    this.smokeHold -= dt;
+    if (any) this.useSmoke(visible?.pose().pos ?? last?.pos ?? null);
     if (!any) {
       // Nobody left to look for.
       this.action = null;
       tank.setInput({ throttle: 0, steer: 0 });
     } else if (visible) this.engage(dt, visible);
+    else if (this.smokeHold > 0 && last) this.fallBack(dt, last.pos);
     else this.seek(dt, this.seeker, last);
+  }
+
+  /** Lays smoke between itself and `threat` when that is worth it (see wantsSmoke). */
+  private useSmoke(threat: V3 | null): void {
+    const tank = this.tank;
+    const at = tank.pose().pos;
+    const st = tank.status();
+    const wanted = wantsSmoke({
+      salvos: tank.smokeLeft,
+      cooldown: tank.smokeCooldown,
+      sinceHit: tank.sinceHit(),
+      reaction: this.reaction,
+      loaded: tank.guns.some((g) => st.canFire[g.slot] && g.reload <= 0),
+      offThreat: threat && angleDiff(Math.atan2(threat[0] - at[0], threat[2] - at[2]), tank.smokeHeading()),
+    });
+    if (wanted && tank.fireSmoke()) this.smokeHold = AI.SMOKE_HOLD;
+  }
+
+  /** Reverses away behind its smoke, the guns still on where the enemy was. */
+  private fallBack(dt: number, threat: V3): void {
+    this.action = null;
+    this.engaged = null;
+    this.noLine = false;
+    const off = headsOffArena(this.tank.pose().pos, this.tank.headingYaw(), AI.BACKOFF_THROTTLE);
+    this.drive(dt, { throttle: off ? 0 : AI.BACKOFF_THROTTLE, steer: 0, aimAt: null, fire: { turret: false, casemate: false } });
+    this.tank.aimAt([threat[0], threat[1] + 1, threat[2]]);
   }
 
   private drive(dt: number, a: AiAction): void {

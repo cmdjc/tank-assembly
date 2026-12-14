@@ -1,6 +1,6 @@
 // Camouflage: what paint, foliage, nets and smoke launchers are. Starting values. Pure.
 import { size } from './parts';
-import type { Design, Foliage, NetCover, Paint, SmokeType, V3 } from './types';
+import type { Cover, Design, Foliage, NetCover, Paint, SmokeType, V3 } from './types';
 
 /** The tank green: the side plates' colour on an unpainted model. */
 const TANK_GREEN = 0x5c7a4a;
@@ -46,6 +46,18 @@ export const NET_SPECS: Record<NetPart, { mass: number; cost: number }> = {
 };
 
 export const netParts = (n: NetCover): NetPart[] => (n === 'both' ? ['hull', 'turret'] : n === 'none' ? [] : [n]);
+
+/** What a knocked-off net is called; a knocked-off bunch goes by its own id. */
+export const netId = (part: NetPart): string => `net-${part}`;
+
+/** The foliage and nets still on a tank that has lost the pieces in `knocked`. */
+export function coverLeft(d: Pick<Design, 'foliage' | 'nets'>, knocked: readonly string[]): Cover {
+  const nets = netParts(d.nets).filter((p) => !knocked.includes(netId(p)));
+  return {
+    foliage: d.foliage.filter((f) => !knocked.includes(f.id)),
+    nets: nets.length === 2 ? 'both' : (nets[0] ?? 'none'),
+  };
+}
 
 export const SMOKE_SPECS: Record<SmokeType, { name: string; salvos: number; mass: number; cost: number }> = {
   none: { name: 'No launchers', salvos: 0, mass: 0, cost: 0 },
