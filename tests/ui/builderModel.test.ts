@@ -222,3 +222,68 @@ describe('superstructure, barrel and track end editing', () => {
     expect(m.design.running.ends.rear).toEqual({ z: 0, y: 0 });
   });
 });
+
+describe('BuilderModel cheeks', () => {
+  it('starts without a cheek and gets one as deep as it is wide from the first value', () => {
+    const m = box();
+    expect(m.cheek('hull')).toEqual({ depth: 0, width: 0 });
+    expect(m.setCheek('hull', { width: 0.4 })).toBe(true);
+    expect(m.design.hull.cheek).toEqual({ width: 0.4, depth: 0.4 });
+    m.setCheek('hull', { depth: 1.5 });
+    expect(m.design.hull.cheek).toEqual({ width: 0.4, depth: 1.5 });
+  });
+
+  it('keeps following the first value through one gesture', () => {
+    const m = box();
+    m.beginDrag();
+    m.setCheek('hull', { depth: 0.1 });
+    m.setCheek('hull', { depth: 0.7 });
+    m.endDrag();
+    expect(m.cheek('hull')).toEqual({ depth: 0.7, width: 0.7 });
+    m.undo();
+    expect(m.design.hull.cheek).toBeUndefined();
+    m.redo();
+    expect(m.cheek('hull')).toEqual({ depth: 0.7, width: 0.7 });
+  });
+
+  it('clamps width to the centreline and depth to the rear', () => {
+    const m = box();
+    m.setCheek('hull', { depth: 99, width: 99 });
+    expect(m.cheek('hull')).toEqual({ depth: 4, width: 1 });
+    m.setCheek('hull', { depth: -3 });
+    expect(m.cheek('hull')).toEqual({ depth: 0, width: 1 });
+    m.setCheek('hull', { depth: 0, width: 0 });
+    expect(m.design.hull.cheek).toBeUndefined();
+  });
+
+  it('refuses a missing body and values that are not numbers', () => {
+    const m = box();
+    expect(m.setCheek('upper', { depth: 1 })).toBe(false);
+    expect(m.setCheek('hull', { depth: NaN })).toBe(false);
+    expect(m.design).toEqual(boxDesign());
+  });
+
+  it('edits superstructure and turret cheeks separately', () => {
+    const m = new BuilderModel(leePreset());
+    m.setCheek('upper', { depth: 0.5, width: 0.3 });
+    m.setCheek('turret', { depth: 0.2, width: 0.2 });
+    expect(m.design.hull.upperCheek).toEqual({ depth: 0.5, width: 0.3 });
+    expect(m.design.turret!.cheek).toEqual({ depth: 0.2, width: 0.2 });
+    expect(m.design.hull.cheek).toBeUndefined();
+  });
+
+  it('drops the superstructure cheek with the superstructure', () => {
+    const m = new BuilderModel(leePreset());
+    m.setCheek('upper', { depth: 0.5, width: 0.3 });
+    m.setUpper(false);
+    expect(m.design.hull.upperCheek).toBeUndefined();
+  });
+
+  it('mounts a new hull gun on a pointed nose', () => {
+    const d = boxDesign();
+    d.hull.cheek = { depth: 2, width: 1 };
+    const m = new BuilderModel(d);
+    m.setCasemate(true);
+    expect(m.errors().filter((e) => e.includes('hull gun'))).toEqual([]);
+  });
+});

@@ -1,7 +1,7 @@
 // Save slots and campaign progress in localStorage. Loading never throws: anything that is not a
 // complete, in-range version 2 design comes back as null.
 import { buildSolid } from './geometry';
-import { LIMITS, type Armor, type Design, type Gun, type Internal, type Running, type Shape, type V3 } from './types';
+import { LIMITS, type Armor, type Cheek, type Design, type Gun, type Internal, type Running, type Shape, type V3 } from './types';
 
 const SLOTS = 5;
 const MAX_LEVELS = 3;
@@ -64,7 +64,16 @@ function shape(v: unknown, prefix: 'hull' | 'turret'): Shape {
 
 function armor(v: unknown): Armor {
   const r = rec(v);
-  return { front: num(r.front, 'armor'), side: num(r.side, 'armor'), rear: num(r.rear, 'armor'), top: num(r.top, 'armor') };
+  const out: Armor = { front: num(r.front, 'armor'), side: num(r.side, 'armor'), rear: num(r.rear, 'armor'), top: num(r.top, 'armor') };
+  if (r.cheek !== undefined) out.cheek = num(r.cheek, 'armor');
+  return out;
+}
+
+/** Saves from before cheeks have no field at all: they load without one. */
+function cheek<K extends 'cheek' | 'upperCheek'>(key: K, v: unknown): Partial<Record<K, Cheek>> {
+  if (v === undefined) return {};
+  const r = rec(v);
+  return { [key]: { depth: num(r.depth, 'cheekDepth'), width: num(r.width, 'cheekWidth') } } as Record<K, Cheek>;
 }
 
 function gun(v: unknown): Gun {
@@ -123,6 +132,8 @@ export function parseDesign(data: unknown): Design | null {
         shape: shape(hull.shape, 'hull'),
         upper: hull.upper === null ? null : shape(hull.upper, 'hull'),
         armor: armor(hull.armor),
+        ...cheek('cheek', hull.cheek),
+        ...cheek('upperCheek', hull.upperCheek),
       },
       running: running(r.running),
       turret: turret && {
@@ -132,6 +143,7 @@ export function parseDesign(data: unknown): Design | null {
         armor: armor(turret.armor),
         gun: gun(turret.gun),
         gunY: num(turret.gunY, 'turretY'),
+        ...cheek('cheek', turret.cheek),
       },
       casemate: casemate && { gun: gun(casemate.gun), y: num(casemate.y, 'hullY') },
       internals: r.internals.map((i) => internal(i, seen)),

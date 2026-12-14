@@ -130,6 +130,76 @@ test.describe('tank assembly', () => {
     expect(w.errors).toEqual([]);
   });
 
+  test('cheeks are cut with sliders and top-view handles, and undo takes them back', async ({ page }) => {
+    const w = watchErrors(page);
+    await openBuilder(page);
+    const weight0 = await num(page, 'Weight');
+    const armor0 = await stat(page, 'Armor front / side / rear');
+
+    // Sliders on the Hull tab: the first one brings the other with it.
+    await page.getByTestId('slider-cheek-width').fill('0.4');
+    await expect(page.getByTestId('slider-cheek-depth')).toHaveValue('0.4');
+    await expect.poll(() => num(page, 'Weight')).not.toBe(weight0);
+    expect(await stat(page, 'Armor front / side / rear')).not.toBe(armor0);
+    await page.getByTestId('slider-armor-cheek').fill('90');
+    await page.getByTestId('undo').click();
+    await page.getByTestId('undo').click();
+    await expect(page.getByTestId('slider-cheek-width')).toHaveValue('0');
+    await expect.poll(() => num(page, 'Weight')).toBe(weight0);
+
+    // Handle in the turret's top view: drag the width handle toward the centreline.
+    await page.getByTestId('tab-turret').click();
+    const handle = page.getByTestId('cheek-top-width');
+    const box = (await handle.boundingBox())!;
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y + 10, { steps: 3 });
+    await page.mouse.move(x, y + 25, { steps: 3 });
+    await page.mouse.up();
+    const width = Number(await page.getByTestId('slider-turret-cheek-width').inputValue());
+    expect(width).toBeGreaterThan(0.1);
+    expect(Number(await page.getByTestId('slider-turret-cheek-depth').inputValue())).toBeGreaterThan(0.1);
+    await expect(page.getByTestId('errors')).toContainText('Design is ready.');
+    await page.getByTestId('undo').click();
+    await expect(page.getByTestId('slider-turret-cheek-width')).toHaveValue('0');
+    await page.getByTestId('redo').click();
+    await expect(page.getByTestId('slider-turret-cheek-width')).toHaveValue(String(width));
+    expect(w.errors).toEqual([]);
+  });
+
+  test('a plain corner dragged on the 3D tank becomes a cheek', async ({ page }) => {
+    const w = watchErrors(page);
+    await openBuilder(page);
+    await page.getByTestId('tab-turret').click();
+    const view = (await page.locator('.tk-view canvas').boundingBox())!;
+    const readout = page.getByTestId('readout');
+    // Sweep the pointer over the model until it finds a corner handle.
+    let at: [number, number] | null = null;
+    for (let y = view.y + 40; y < view.y + view.height - 40 && !at; y += 8) {
+      for (let x = view.x + 200; x < view.x + view.width - 200 && !at; x += 8) {
+        await page.mouse.move(x, y);
+        if (((await readout.textContent()) ?? '').startsWith('Turret front corner')) at = [x, y];
+      }
+    }
+    expect(at).not.toBeNull();
+    // Which way is "inward and back" depends on the side of the tank: try the four diagonals.
+    const width = page.getByTestId('slider-turret-cheek-width');
+    for (const [dx, dy] of [[30, -15], [30, 15], [-30, 15], [-30, -15]]) {
+      await page.mouse.move(at![0], at![1]);
+      await page.mouse.down();
+      await page.mouse.move(at![0] + dx, at![1] + dy, { steps: 5 });
+      await page.mouse.up();
+      if (Number(await width.inputValue()) > 0) break;
+    }
+    expect(Number(await width.inputValue())).toBeGreaterThan(0.05);
+    expect(Number(await page.getByTestId('slider-turret-cheek-depth').inputValue())).toBeGreaterThan(0.05);
+    await expect(readout).toContainText('Turret cheek');
+    await page.getByTestId('undo').click();
+    await expect(width).toHaveValue('0');
+    expect(w.errors).toEqual([]);
+  });
+
   test('adding a fuel tank in the Internals tab raises the cost and fuel', async ({ page }) => {
     const w = watchErrors(page);
     await openBuilder(page);
