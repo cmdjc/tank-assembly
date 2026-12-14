@@ -29,7 +29,7 @@ Fight:
 | --- | --- |
 | W / S | Throttle forward / back |
 | A / D | Steer left / right |
-| Mouse | Aim every gun at the 3D point under the cursor (an enemy hull, or the ground) |
+| Mouse | Aim every gun at the 3D point under the cursor (an enemy hull, the ground, a stone or a wall). Ground and cover between the camera and your own tank are ignored |
 | Left click | Fire the turret gun (the hull gun if the tank has no turret) |
 | Right click or Space | Fire the hull gun |
 | Esc | Pause menu (Resume, Quit to builder) |
@@ -61,14 +61,14 @@ Builder:
 
 ## How damage works
 
-- A shell flies nearly flat and hits the first thing it crosses, using the same solids that are drawn. It never hits its own tank or a friend. Ground and obstacles stop it.
+- A shell flies nearly flat and hits the first thing it crosses, using the same solids that are drawn. It never hits its own tank or a friend. Ground, hills, stones and walls stop it; it passes through trees and knocks them over.
 - Track runs and gun barrels intercept shells before the armor behind them, and a gun mantlet replaces the plate within 0.35 m of the gun axis if it is thicker.
 - Effective thickness is plate thickness divided by the cosine of the impact angle from the plate's normal. If the gun's penetration beats that, the shell gets in. If not, it bounces. Beyond 70 degrees it ricochets without effect. Sloping a plate therefore raises its effective thickness, and bigger caliber and longer barrels raise penetration.
 - A shell that gets in continues along its line through the interior. Every internal it crosses, nearest first, takes damage (1.2 times the gun's damage) and costs the shell 30 mm of remaining penetration, until it has none left.
 - Engine hit points are 100, fuel tank 100, ammo rack 80, track 150, gun 100.
 - A destroyed engine stops the tank. A hit on a fuel tank makes it leak (5 L/s) and may set it on fire (35 percent), which burns internals within 1 m for 10 seconds. At zero fuel the tank stops. An ammo rack hit while it holds rounds may explode (40 percent) and destroys the tank. A destroyed fuel tank or rack loses its contents. Shot-off tracks stop that side, a destroyed gun cannot fire, and no ammo means no firing.
 - A tank is destroyed by an ammo explosion, or when it can neither move nor fire. The HUD says what happened to each shot ("Bounced", "Ricochet", "Penetrated: engine"), shows each component's state, ammo and fuel, so you can see what to redesign.
-- Tanks collide with the ground and obstacles, and push each other apart with a soft spring instead of rigid contact (rigid hull-on-hull contact launched them in the air).
+- Tanks collide with the ground, stones and walls, and push each other apart with a soft spring instead of rigid contact (rigid hull-on-hull contact launched them in the air).
 
 ## Budgets and levels
 
@@ -77,18 +77,26 @@ Every design has a cost from armor mass, engine power, guns, running gear, fuel 
 | Level | Terrain | Budget | Enemies |
 | --- | --- | --- | --- |
 | 1 Open Field | flat | 5000 | 1 light turreted tank |
-| 2 Rolling Hills | ramps | 8000 | a scout and a light tank |
+| 2 Rolling Hills | hills | 8000 | a scout and a light tank |
 | 3 Fortified Ridge | cover walls | 12000 | a medium tank with two guns, an assault gun and a scout |
 
 Enemies are ordinary designs built from the same parameters. The starting Scout (cost 2786) is meant to win level 1 and to struggle on level 3. Headless fights in `tests/tank/balance.test.ts` check that each level can be won with a recommended design inside its budget.
+
+## The battlefield
+
+- Every level has grass, pebbles, stones and trees, laid out the same way each time. Level 2 has real hills, gentle enough to drive over; levels 1 and 3 are flat, and level 3 adds sandbag walls.
+- Big stones block tanks and shells, so they are cover. Grass and pebbles are decoration.
+- Trees block nothing. A tank that drives into one, or a shell that passes through it, knocks it down.
+- An enemy with no line of fire (a hill, stone or wall is in the way) holds its fire and closes in. If it is trying to move but has got nowhere for two seconds, it backs off and turns.
 
 ## Project layout
 
 ```
 src/tank/       pure model, no Three or Rapier: types, convex geometry, parts and derived stats,
-                validation, presets, running-gear layout, damage, AI decisions, levels, storage
+                validation, presets, running-gear layout, damage, AI decisions, levels, height grid,
+                stone and tree layout, storage
 src/sim/        Rapier world, tank bodies and driving, guns and shells, enemy controller
-src/render/     Three.js tank meshes (tankMesh.ts)
+src/render/     Three.js tank meshes (tankMesh.ts) and the battlefield (scenery.ts)
 src/ui/         builder (model, shape editors, 3D editing, internals views), fight screen, HUD
 src/app.ts      screen flow (menu, builder, levels, fight, result); `window.__game` test hook
 src/devTank.ts  the /?dev=tank page
@@ -100,8 +108,8 @@ docs/           design specs and implementation plans
 ## Known limitations
 
 - No curved armor, shell types, crew, multiple turrets or more than one hull gun, and designs saved by the old grid builder are not read.
-- The AI does not path-find; it drives toward you, so level cover is placed off its straight lines.
-- The ground is a flat physics plane that ends at 95 m for tanks (a tank that leaves the arena is put back); the only terrain is boxes and ramps.
+- The AI does not path-find; it drives toward you, so walls and stones are kept off the straight lines from your start to the enemies.
+- The arena ends at 95 m for tanks (a tank that leaves it is put back).
 - Shells fly nearly flat with almost no drop, so distance does not change how they are aimed.
 - Tank-on-tank contact is a soft push on the ground footprint: tanks cannot stack, climb or interlock, and a heavy tank can slowly shove a light one.
 - Barrels can clip through custom hull shapes, and the editor does not check this.
