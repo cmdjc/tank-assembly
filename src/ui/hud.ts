@@ -11,6 +11,7 @@ const CSS = `
 .hud-right { position:absolute; top:10px; right:12px; text-align:right; }
 .hud-enemies { font-size:18px; font-weight:bold; }
 .hud-speed { font-size:15px; margin-top:4px; }
+.hud-optics { font-size:13px; margin-top:4px; white-space:pre; }
 .hud-comps { position:absolute; left:10px; bottom:10px; width:250px; background:rgba(0,0,0,.5); padding:6px 8px; border-radius:4px; }
 .hud-comp { display:flex; align-items:center; gap:6px; margin:2px 0; font-size:12px; }
 .hud-comp .n { flex:1; white-space:nowrap; }
@@ -25,7 +26,7 @@ const CSS = `
 .hud-feed .dealt { border-right-color:#7fe07f; }
 .hud-feed .taken { border-right-color:#ff7a6a; }
 .hud-status { position:absolute; left:50%; top:46px; transform:translateX(-50%); font-size:17px; font-weight:bold; color:#ffb070; text-align:center; }
-.hud-help { position:absolute; right:12px; bottom:10px; font-size:12px; color:#ccc; }
+.hud-help { position:absolute; left:270px; right:12px; bottom:10px; text-align:right; font-size:12px; color:#ccc; }
 .hud-overlay { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; background:rgba(0,0,0,.55); pointer-events:auto; z-index:20; }
 .hud-card { background:#252a31; border:1px solid #4a525c; border-radius:8px; padding:24px 32px; min-width:300px; text-align:center; color:#eee; font:15px sans-serif; text-shadow:none; }
 .hud-card h2 { margin:0 0 14px; font-size:28px; }
@@ -65,6 +66,10 @@ export interface HudView {
   status: string;
   /** View magnification, 1 when not zoomed. */
   zoom: number;
+  /** Whose eyes the screen shows, e.g. "Chase" or "Driver". */
+  view: string;
+  /** Hatches, visors and armoured optics. */
+  open: boolean;
 }
 
 export interface Hud {
@@ -104,14 +109,16 @@ export function createHud(root: HTMLElement, opts: { onResume(): void; onQuit():
   enemies.dataset.testid = 'hud-enemies';
   const speed = el('div', 'hud-speed');
   speed.dataset.testid = 'hud-speed';
-  right.append(enemies, speed);
+  const optics = el('div', 'hud-optics');
+  optics.dataset.testid = 'hud-optics';
+  right.append(enemies, speed, optics);
   const comps = el('div', 'hud-comps');
   comps.dataset.testid = 'hud-components';
   const feed = el('div', 'hud-feed');
   feed.dataset.testid = 'hud-feed';
   const status = el('div', 'hud-status');
   status.dataset.testid = 'hud-status';
-  const help = el('div', 'hud-help', 'W/S drive  A/D steer  Mouse aim  Left click turret gun  Right click / Space hull gun  Z / wheel zoom  Esc pause');
+  const help = el('div', 'hud-help', 'W/S drive  A/D steer  Mouse aim  Left click turret gun  Right click / Space hull gun  1-4 views  H hatches  Z / wheel zoom  Esc pause');
   wrap.append(top, right, status, comps, feed, help);
 
   let pauseOverlay: HTMLElement | null = null;
@@ -145,6 +152,8 @@ export function createHud(root: HTMLElement, opts: { onResume(): void; onQuit():
       enemies.textContent = `Enemies left: ${v.enemiesAlive}/${v.enemiesTotal}`;
       speed.textContent = `${Math.round(Math.abs(v.speed))} km/h${v.zoom > 1.01 ? `  x${v.zoom.toFixed(1)}` : ''}`;
       status.textContent = v.status;
+      optics.textContent = `View: ${v.view}  |  Hatches ${v.open ? 'OPEN' : 'shut'} (H)`;
+      optics.dataset.open = String(v.open);
 
       if (compRows.length !== v.rows.length) {
         comps.replaceChildren();
