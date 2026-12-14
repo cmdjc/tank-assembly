@@ -1,19 +1,26 @@
 # Camouflage (later)
 
-Status: decisions recorded; no plan yet. Build after the optics and spotting plan.
+Status: agreed. Plan: `docs/plans/2026-12-14-camouflage.md`
 
 ## Decisions (from the user)
 - Camouflage makes a tank harder to spot, for the player and the enemies alike.
+- **Strength:** much harder to see. A well-camouflaged, still tank is spotted at about half the normal
+  distance; firing or moving gives it away.
 - **Kinds:** paint schemes, attached foliage, camo nets, smoke launchers.
 - **Painting:** pick a pattern, up to three colours and a pattern size; it covers the whole tank.
 - **What hides a tank:** paint matching the ground, standing still, a small low shape, and standing
-  behind bushes or trees (which stop no shells).
+  behind bushes or groups of trees. New bushes are added to the maps. Vegetation stops no shells.
+- **Drawbacks:** foliage and nets can be knocked off by hits; placed over a viewport or sight they
+  narrow its view.
+- **Smoke:** 2 or 3 salvos per fight; a cloud blocks sight for about 15 s. Enemies use it too.
 
-## To settle when planning
-- Whether attached foliage can be shot off and nets block some views (suggested in the question the
-  user picked from).
-- Where bushes come from: the terrain has none yet, and the optics spec says trees do not block sight.
-- Smoke: how many launchers, how long a screen lasts, whether the enemy uses it.
+## Defaults (not discussed; change on request)
+- Patterns: solid, stripes, blotches, splinter. Paint is free.
+- Foliage is bunches dragged onto the armor like optics. A net covers the hull, the turret or both.
+- Foliage, nets and smoke launchers cost money and weigh a little. HE is not in the game yet, so for now
+  AP hits knock them off.
+- **G** fires smoke. Smoke blocks sight, not shells.
+- Presets, saves and enemies get plain paint matching their level; no foliage, nets or smoke unless fitted.
 
 ## Also later: decals
 Decisions (from the user):
