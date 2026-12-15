@@ -11,7 +11,6 @@ import {
   type AiView,
   type Sighting,
 } from '../tank/ai';
-import { gunKey } from '../tank/turrets';
 import { slotConfig } from './combat';
 import { boundsOf } from '../tank/geometry';
 import { gunSpec } from '../tank/parts';
@@ -171,7 +170,7 @@ export class EnemyController {
         shellSpeed: gunSpec(cfg).shellSpeed,
         pos: m.pos,
         dir: m.dir,
-        ready: st.canFire[gunKey(g.slot)] && g.reload <= 0 && !g.disabled,
+        ready: st.canFire[g.slot] && g.reload <= 0 && !g.disabled,
         blocked: tank.lineBlocked(m.pos, aim),
         disabled: g.disabled,
       });
@@ -213,7 +212,7 @@ export class EnemyController {
       cooldown: tank.smokeCooldown,
       sinceHit: tank.sinceHit(),
       reaction: this.reaction,
-      loaded: tank.guns.some((g) => st.canFire[gunKey(g.slot)] && g.reload <= 0),
+      loaded: tank.guns.some((g) => st.canFire[g.slot] && g.reload <= 0),
       offThreat: threat && angleDiff(Math.atan2(threat[0] - at[0], threat[2] - at[2]), tank.smokeHeading()),
     });
     if (wanted && tank.fireSmoke()) this.smokeHold = AI.SMOKE_HOLD;
