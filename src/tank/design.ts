@@ -8,17 +8,18 @@ import {
   plateThickness,
   raySolids,
   topOfSolids,
+  turretSolidById,
   turretSolidOf,
   upperSolid,
   type Solid,
 } from './geometry';
 import { foliageSpec, MAX_FOLIAGE, MAX_PAINT_COLORS, NET_SPECS, netParts, SMOKE_SPECS } from './camo';
 import { hasGun, onSurface, partName } from './mounting';
-import { firstTurretId, isTurretBody, isTurretSlot, turretSlot, turretsOf } from './turrets';
+import { firstTurretId, isTurretBody, isTurretSlot, parentChain, turretById, turretSlot, turretsOf } from './turrets';
 import { partSpec } from './optics';
 import { endsFit, trackExtra } from './running';
 import { ammoSpec, engineSpec, fuelSpec, gunSpec, size } from './parts';
-import { LIMITS, type Armor, type Cheek, type Design, type Gun, type GunSlot, type Internal, type Part, type Running, type Shape, type V3 } from './types';
+import { LIMITS, MAX_TURRETS, type Armor, type Cheek, type Design, type Gun, type GunSlot, type Internal, type Part, type Running, type Shape, type V3 } from './types';
 
 const STEEL = 7850; // kg/m3
 const EPS = 1e-6;
@@ -49,13 +50,15 @@ export interface Stats {
   /** Weakest effective hull plate in mm against a level shot; 0 if there is no such plate. */
   armor: { front: number; side: number; rear: number };
   guns: { slot: GunSlot; penetration: number; reload: number; damage: number }[];
-  /** rad/s; 0 without a turret. */
+  /** rad/s of the slowest turret; 0 without a turret. */
   turretTurnRate: number;
+  /** rad/s per turret id. */
+  turretTurnRates: Record<string, number>;
 }
 
 function gunsOf(d: Design): { slot: GunSlot; gun: Gun }[] {
   return [
-    ...(turretsOf(d)[0] ? [{ slot: turretSlot(turretsOf(d)[0].id), gun: turretsOf(d)[0].gun }] : []),
+    ...turretsOf(d).map((t) => ({ slot: turretSlot(t.id), gun: t.gun })),
     ...(d.casemate ? [{ slot: 'casemate' as const, gun: d.casemate.gun }] : []),
   ];
 }
@@ -113,16 +116,29 @@ function hullLength(d: Design): number {
   return z.length ? size(Math.max(...z) - Math.min(...z)) : 0;
 }
 
+/** Turn rate of a turret from its own load plus the turrets it carries; heavier is slower. */
+function turnRate(d: Design, id: string, ownKg: (id: string) => number): number {
+  const load = turretsOf(d)
+    .filter((t) => parentChain(d, t.id).some((a) => a.id === id))
+    .reduce((sum, t) => sum + ownKg(t.id), 0);
+  return Math.min(Math.max(1400 / load, 0.3), 1.8);
+}
+
+/** rad/s of turret `id`; 0 for an unknown id. */
+export function turretTurnRate(d: Design, id: string): number {
+  return computeStats(d).turretTurnRates[id] ?? 0;
+}
+
 /** Finite for any design, valid or not. */
 export function computeStats(d: Design): Stats {
   const solids = hullSolids(d);
   const upper = upperSolid(d);
-  const turretSolid = turretSolidOf(d);
   // The upper block's bottom sits inside the lower one.
   const hullArmorKg =
     armorMass(lowerSolid(d), d.hull.armor) +
     (upper ? armorMass({ ...upper, faces: upper.faces.filter((f) => f.cls !== 'bottom') }, d.hull.armor) : 0);
-  const turretArmorKg = turretsOf(d)[0] ? armorMass(turretSolid, turretsOf(d)[0].armor) : 0;
+  const armorKg = new Map(turretsOf(d).map((t) => [t.id, armorMass(turretSolidById(d, t.id), t.armor)]));
+  const turretArmorKg = [...armorKg.values()].reduce((a, b) => a + b, 0);
 
   const r = d.running;
   const style = STYLE[r.wheelStyle] ?? STYLE.large;
@@ -134,7 +150,8 @@ export function computeStats(d: Design): Stats {
 
   const caliber = maxCaliber(d);
   let internalKg = 0;
-  let turretInternalKg = 0;
+  const carried = new Map<string, number>(); // kg of internals, parts and nets on each turret
+  const carry = (id: string, kg: number): void => void carried.set(id, (carried.get(id) ?? 0) + kg);
   let power = 0;
   let burn = 0;
   let fuel = 0;
@@ -155,31 +172,30 @@ export function computeStats(d: Design): Stats {
       kg = ammoSpec(i, caliber).mass;
     }
     internalKg += kg;
-    if (i.mount !== 'hull') turretInternalKg += kg;
+    if (i.mount !== 'hull') carry(i.mount, kg);
   }
 
   const guns = gunsOf(d).map(({ slot, gun }) => ({ slot, ...gunSpec(gun) }));
   const gunKg = guns.reduce((sum, g) => sum + g.mass, 0);
   let partKg = 0;
-  let turretPartKg = 0;
   let partCost = 0;
   for (const p of d.parts) {
     const spec = partSpec(p);
     partKg += spec.mass;
     partCost += spec.cost;
-    if (isTurretBody(p.mount.body)) turretPartKg += spec.mass;
+    if (isTurretBody(p.mount.body)) carry(p.mount.body, spec.mass);
   }
   for (const f of d.foliage) {
     const spec = foliageSpec(f);
     partKg += spec.mass;
     partCost += spec.cost;
-    if (isTurretBody(f.mount.body)) turretPartKg += spec.mass;
+    if (isTurretBody(f.mount.body)) carry(f.mount.body, spec.mass);
   }
   for (const net of netParts(d.nets)) {
     const spec = NET_SPECS[net];
     partKg += spec.mass;
     partCost += spec.cost;
-    if (net === 'turret') turretPartKg += spec.mass;
+    if (net === 'turret' && turretsOf(d)[0]) carry(turretsOf(d)[0].id, spec.mass); // a turret net covers the first turret
   }
   // Launchers count with the hull, wherever they are drawn.
   partKg += SMOKE_SPECS[d.smoke].mass;
@@ -187,7 +203,9 @@ export function computeStats(d: Design): Stats {
   const mass = hullArmorKg + turretArmorKg + runningKg + internalKg + gunKg + partKg;
   const powerToWeight = mass > 0 ? power / mass : 0;
   const topSpeed = Math.min(80 * Math.sqrt(powerToWeight), style.speed);
-  const turretKg = turretArmorKg + turretInternalKg + turretPartKg + (turretsOf(d)[0] ? gunSpec(turretsOf(d)[0].gun).mass : 0);
+  const ownKg = (id: string): number => (armorKg.get(id) ?? 0) + (carried.get(id) ?? 0) + gunSpec(turretById(d, id)!.gun).mass;
+  const turretTurnRates = Object.fromEntries(turretsOf(d).map((t) => [t.id, turnRate(d, t.id, ownKg)]));
+  const rates = Object.values(turretTurnRates);
 
   return {
     mass,
@@ -203,7 +221,8 @@ export function computeStats(d: Design): Stats {
     ammo,
     armor: effectiveArmor(solids, d.hull.armor),
     guns: guns.map(({ slot, penetration, reload, damage }) => ({ slot, penetration, reload, damage })),
-    turretTurnRate: turretsOf(d)[0] ? Math.min(Math.max(1400 / turretKg, 0.3), 1.8) : 0,
+    turretTurnRate: rates.length ? Math.min(...rates) : 0,
+    turretTurnRates,
   };
 }
 
@@ -337,6 +356,55 @@ function checkCamo(errors: string[], d: Design): void {
   if (!turretsOf(d)[0] && netParts(d.nets).includes('turret')) errors.push('A turret net needs a turret.');
 }
 
+/** Plates, gun, ring and place of every turret; the turrets as a set. */
+function checkTurrets(errors: string[], d: Design, hull: Solid[]): void {
+  const turrets = turretsOf(d);
+  const single = turrets.length === 1;
+  if (turrets.length > MAX_TURRETS) errors.push(`A tank can have at most ${MAX_TURRETS} turrets, not ${turrets.length}.`);
+  const seen = new Set<string>();
+  for (const t of turrets) {
+    if (seen.has(t.id)) errors.push(`Turret "${t.id}" shares its id with another turret.`);
+    seen.add(t.id);
+  }
+  const reported = new Set<string>();
+  for (const t of turrets) {
+    const label = single ? 'Turret' : `Turret "${t.id}"`;
+    const solid = turretSolidById(d, t.id);
+    if (!solid) errors.push(`${single ? 'The turret' : label} shape is not a solid with 4 to 8 corner points.`);
+    checkPlates(errors, label, t.shape, t.armor, 'turret');
+    checkCheekArmor(errors, label, t.armor);
+    checkCheek(errors, label, t.cheek);
+    checkGun(errors, `${label} gun`, t.gun);
+    checkLimit(errors, `${label} ring radius`, t.ringRadius, 'ringRadius');
+    if (solid) {
+      const { min, max } = bounds(solid);
+      if (!(t.gunY >= min[1] && t.gunY <= max[1])) errors.push(`${single ? 'The turret' : label} gun height must be within the turret.`);
+    }
+    const parent = t.parent === null ? null : turretById(d, t.parent);
+    if (t.parent !== null && !parent) {
+      errors.push(`Turret "${t.id}" stands on "${t.parent}", which is not a turret of this tank.`);
+    } else if (t.parent !== null && !parentChain(d, t.id).some((a) => a.parent === null)) {
+      if (!reported.has(t.id)) {
+        const loop = parentChain(d, t.id).map((a) => a.id);
+        loop.forEach((id) => reported.add(id));
+        errors.push(`Turret "${t.id}" is part of a parent cycle (${loop.join(' > ')}).`);
+      }
+    } else if (parent) {
+      const roof = turretSolidById(d, parent.id);
+      if (roof && !ringFits([roof], t.ringZ, t.ringRadius)) errors.push(`Turret "${t.id}" ring does not fit on the roof of turret "${parent.id}".`);
+    } else if (hull.length && !ringFits(hull, t.ringZ, t.ringRadius)) {
+      errors.push(single ? 'The turret ring does not fit on a level part of the hull deck.' : `Turret "${t.id}" ring does not fit on a level part of the hull deck.`);
+    }
+  }
+  turrets.forEach((a, i) =>
+    turrets.slice(i + 1).forEach((b) => {
+      if (a.parent === b.parent && Math.abs(a.ringZ - b.ringZ) < a.ringRadius + b.ringRadius - EPS) {
+        errors.push(`The rings of turrets "${a.id}" and "${b.id}" overlap.`);
+      }
+    }),
+  );
+}
+
 /** One sentence per problem; an empty list means the design is valid. */
 export function validate(d: Design): string[] {
   const errors: string[] = [];
@@ -376,23 +444,7 @@ export function validate(d: Design): string[] {
     errors.push('The road wheels do not fit along the hull.');
   }
 
-  if (turret) {
-    if (!turretSolid) errors.push('The turret shape is not a solid with 4 to 8 corner points.');
-    checkPlates(errors, 'Turret', turret.shape, turret.armor, 'turret');
-    checkCheekArmor(errors, 'Turret', turret.armor);
-    checkCheek(errors, 'Turret', turret.cheek);
-    checkGun(errors, 'Turret gun', turret.gun);
-    checkLimit(errors, 'Turret ring radius', turret.ringRadius, 'ringRadius');
-    if (turretSolid) {
-      const { min, max } = bounds(turretSolid);
-      if (!(turret.gunY >= min[1] && turret.gunY <= max[1])) {
-        errors.push('The turret gun height must be within the turret.');
-      }
-    }
-    if (solids.length && !ringFits(solids, turret.ringZ, turret.ringRadius)) {
-      errors.push('The turret ring does not fit on a level part of the hull deck.');
-    }
-  }
+  checkTurrets(errors, d, solids);
   if (d.casemate) {
     checkGun(errors, 'Hull gun', d.casemate.gun);
     const y = d.casemate.y;
