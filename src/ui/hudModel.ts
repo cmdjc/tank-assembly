@@ -1,15 +1,16 @@
-import { HP, PART_HP, type DamageState } from '../tank/damage';
-import { gunKey, turretsOf } from '../tank/turrets';
+import { GUN } from '../sim/combat';
+import { HP, PART_HP, type DamageState, type TankStatus } from '../tank/damage';
+import { gunKey, isTurretSlot, turretsOf } from '../tank/turrets';
 import { partLabel } from '../tank/partHit';
 import { fuelSpec } from '../tank/parts';
-import type { Design, Part, SmokeType } from '../tank/types';
+import type { Design, GunSlot, Part, SmokeType } from '../tank/types';
 
 export type CompState = 'ok' | 'damaged' | 'destroyed';
 
-export type PartRowId = 'viewport' | 'cupola' | 'turretSight' | 'casemateSight';
+export type PartRowId = 'viewport' | 'cupola' | 'turretSight' | 'casemateSight' | `turretSight:${string}`;
 
 export interface CompRow {
-  id: 'engine' | 'fuel' | 'ammo' | 'leftTrack' | 'rightTrack' | 'turretGun' | 'casemateGun' | PartRowId;
+  id: 'engine' | 'fuel' | 'ammo' | 'leftTrack' | 'rightTrack' | 'turretGun' | 'casemateGun' | `turretGun:${string}` | PartRowId;
   label: string;
   state: CompState;
   /** Remaining hp over full hp, 0..1. */
@@ -26,10 +27,65 @@ function worst(d: Design, s: DamageState, kind: 'engine' | 'fuel' | 'ammo'): num
   return hps.length ? Math.min(...hps) : 1;
 }
 
-const partRowId = (p: Part): PartRowId => (p.kind === 'driver' ? 'viewport' : p.kind === 'cupola' ? 'cupola' : `${gunKey(p.gun)}Sight`);
-const PART_ROWS: PartRowId[] = ['viewport', 'cupola', 'turretSight', 'casemateSight'];
+// The damage record behind a gun. Every turret gun shares the 'turret' entry for now; this is the one
+// place that says so (damage.ts may split it per turret).
+const gunHp = (s: DamageState, slot: GunSlot): number => s.guns[gunKey(slot)];
+
+/** True when the gun in `slot` is still whole (ammo and a wrecked tank aside). */
+export const gunWorks = (s: DamageState, slot: GunSlot): boolean => gunHp(s, slot) > 0;
+
+/** True when the gun in `slot` can fire now, by the tank's status. */
+export const canFireSlot = (st: Pick<TankStatus, 'canFire'>, slot: GunSlot): boolean => st.canFire[gunKey(slot)];
+
+/** Every gun of a design: the turret guns in turret order, then the hull gun. */
+export const gunSlots = (d: Design): GunSlot[] => [...turretsOf(d).map((t) => t.id), ...(d.casemate ? ['casemate'] : [])];
+
+const several = (d: Design): boolean => turretsOf(d).length > 1;
+
+/** The HUD's name of a gun: "Turret gun" and "Hull gun", with the turret's id when there are several turrets. */
+export const gunLabel = (d: Design, slot: GunSlot): string => (!isTurretSlot(slot) ? 'Hull gun' : several(d) ? `Turret ${slot} gun` : 'Turret gun');
+
+const RING_COLOURS = [0xffa030, 0xff5a8a, 0xb070ff, 0xc8e040];
+/** The colour of a gun's landing ring: blue for the hull gun, one of a set for each turret. */
+export function ringColor(d: Design, slot: GunSlot): number {
+  if (!isTurretSlot(slot)) return 0x40d0ff;
+  return RING_COLOURS[Math.max(0, turretsOf(d).findIndex((t) => t.id === slot)) % RING_COLOURS.length];
+}
+
+/** What the left click fires: every turret gun at once, or the hull gun on a tank without a turret. */
+export const leftClickFires = (d: Design): 'turrets' | 'casemate' => (turretsOf(d)[0] ? 'turrets' : 'casemate');
+
+/** The limit message for a gun laid at the end of its travel; '' when none is.  `allTurrets` checks every turret gun, not only the selected one. */
+export function aimLimit(
+  d: Design,
+  guns: readonly { slot: GunSlot; pitch: number; yaw: number; disabled: boolean }[],
+  selected: GunSlot,
+  allTurrets: boolean,
+): string {
+  const named = several(d);
+  const checked = guns.filter((g) => g.slot === selected || (allTurrets && isTurretSlot(selected) && isTurretSlot(g.slot)));
+  // The selected gun first, so that its message wins.
+  checked.sort((a, b) => Number(b.slot === selected) - Number(a.slot === selected));
+  for (const g of checked) {
+    if (g.disabled) continue;
+    const text = g.pitch <= GUN.ELEV_MIN ? 'Lower aim limit' : g.pitch >= GUN.ELEV_MAX ? 'Upper aim limit' : g.slot === 'casemate' && Math.abs(g.yaw) >= GUN.CASEMATE_ARC ? 'Side aim limit' : '';
+    if (!text) continue;
+    return named && isTurretSlot(g.slot) ? `Turret ${g.slot}: ${text.toLowerCase()}` : text;
+  }
+  return '';
+}
+
+const SIGHT_ROW = (d: Design, slot: GunSlot): PartRowId => (!isTurretSlot(slot) ? 'casemateSight' : slot === turretsOf(d)[0]?.id ? 'turretSight' : `turretSight:${slot}`);
+const gunRow = (d: Design, slot: GunSlot): CompRow['id'] => (!isTurretSlot(slot) ? 'casemateGun' : slot === turretsOf(d)[0]?.id ? 'turretGun' : `turretGun:${slot}`);
+const isOptic = (id: string): boolean => id === 'viewport' || id === 'cupola' || id.includes('Sight');
 
 /** Per-component status of one tank, in HUD order. Pure. */
+/** The name of a sight: by gun when several guns have one, with the turret's id when there are several turrets. */
+export function sightLabel(d: Design, p: Part): string {
+  if (p.kind === 'sight' && several(d)) return isTurretSlot(p.gun) ? `Turret ${p.gun} sight` : 'Hull sight';
+  return partLabel(d, p);
+}
+
 export function componentRows(d: Design, s: DamageState): CompRow[] {
   const rows: CompRow[] = [];
   const row = (id: CompRow['id'], label: string, fraction: number, detail = '', state = stateOf(fraction)): void => {
@@ -49,11 +105,14 @@ export function componentRows(d: Design, s: DamageState): CompRow[] {
   row('ammo', 'Ammo', s.exploded ? 0 : worst(d, s, 'ammo'), `${rounds} rounds`);
   row('leftTrack', 'Left track', s.tracks.left / HP.track);
   row('rightTrack', 'Right track', s.tracks.right / HP.track);
-  if (turretsOf(d)[0]) row('turretGun', 'Turret gun', s.guns.turret / HP.gun);
-  if (d.casemate) row('casemateGun', 'Hull gun', s.guns.casemate / HP.gun);
-  for (const id of PART_ROWS) {
-    const part = d.parts.find((p) => partRowId(p) === id);
-    if (part) row(id, partLabel(d, part), (s.parts[part.id] ?? 0) / PART_HP);
+  for (const slot of gunSlots(d)) row(gunRow(d, slot), gunLabel(d, slot), gunHp(s, slot) / HP.gun);
+  for (const kind of ['driver', 'cupola'] as const) {
+    const part = d.parts.find((p) => p.kind === kind);
+    if (part) row(kind === 'driver' ? 'viewport' : 'cupola', partLabel(d, part), (s.parts[part.id] ?? 0) / PART_HP);
+  }
+  for (const slot of gunSlots(d)) {
+    const part = d.parts.find((p) => p.kind === 'sight' && p.gun === slot);
+    if (part) row(SIGHT_ROW(d, slot), sightLabel(d, part), (s.parts[part.id] ?? 0) / PART_HP);
   }
   return rows;
 }
@@ -68,7 +127,7 @@ export function smokeStatus(type: SmokeType, left: number, cooldown: number): st
 
 /** Mean component fraction, 0..1 (what is left of the tank's driving and fighting parts; optics aside). */
 export function healthFraction(d: Design, s: DamageState): number {
-  const rows = componentRows(d, s).filter((r) => !(PART_ROWS as string[]).includes(r.id));
+  const rows = componentRows(d, s).filter((r) => !isOptic(r.id));
   return rows.reduce((sum, r) => sum + r.fraction, 0) / rows.length;
 }
 
