@@ -17,6 +17,7 @@ import {
   type Part,
   type Running,
   type Shape,
+  type Sponson,
   type Turret,
   type V3,
 } from './types';
@@ -29,6 +30,8 @@ const PROGRESS_KEY = 'tank-assembly:v2:progress';
 const POS_LIMIT = 6;
 /** A design carries at most this many turrets. */
 const MAX_TURRETS = 4;
+/** A design carries at most one sponson a side; a save may list a few more so the validator can report them. */
+const MAX_SPONSONS = 4;
 /** The id a version 2 save's single turret gets. */
 const OLD_TURRET_ID = 't1';
 
@@ -229,6 +232,37 @@ function turretList(r: Rec, old: boolean): Turret[] {
   });
 }
 
+const clampLimit = (v: unknown, key: string): number => {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return bad();
+  return Math.min(Math.max(v, LIMITS[key][0]), LIMITS[key][1]);
+};
+
+/** Values are clamped to LIMITS; anything missing or not a number makes `bad`. */
+function sponson(v: unknown): Sponson {
+  const r = rec(v);
+  const g = rec(r.gun);
+  return {
+    side: oneOf(r.side, ['left', 'right'] as const),
+    z: clampLimit(r.z, 'sponsonZ'),
+    y: clampLimit(r.y, 'sponsonY'),
+    bulge: clampLimit(r.bulge, 'sponsonBulge'),
+    gun: { caliber: clampLimit(g.caliber, 'caliber'), length: clampLimit(g.length, 'gunLength'), mantlet: clampLimit(g.mantlet, 'mantlet') },
+    armor: clampLimit(r.armor, 'armor'),
+  };
+}
+
+/** Saves from before sponsons have none; entries with an unknown side or a bad value are dropped. */
+function sponsonList(v: unknown): Sponson[] {
+  if (!Array.isArray(v)) return [];
+  return v.slice(0, MAX_SPONSONS).flatMap((e) => {
+    try {
+      return [sponson(e)];
+    } catch {
+      return [];
+    }
+  });
+}
+
 /** A clean copy of a design, or null if `data` is not a complete, in-range version 2 or 3 design. Version 2 is migrated. */
 export function parseDesign(data: unknown): Design | null {
   try {
@@ -265,6 +299,8 @@ export function parseDesign(data: unknown): Design | null {
       nets: r.nets === undefined ? 'none' : oneOf(r.nets, ['none', 'hull', 'turret', 'both'] as const),
       smoke: r.smoke === undefined ? 'none' : oneOf(r.smoke, typesOf(SMOKE_SPECS)),
     };
+    const sponsons = sponsonList(r.sponsons);
+    if (sponsons.length) design.sponsons = sponsons;
     design.parts = listed ? listed.map((p) => part(p, seen, turretIds, old)) : defaultParts(design);
     design.foliage = bunches.map((f) => foliage(f, seen, turretIds, old));
     return design;
