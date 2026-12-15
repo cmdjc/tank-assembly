@@ -1,5 +1,6 @@
 // Helpers for a design's turrets. A turret stands on the hull deck (parent null) or on another turret.
-import type { Design, Gun, GunSlot, PartBody, Turret } from './types';
+import { hullSolids, topAt, topOfSolids, turretSolidById } from './geometry';
+import type { Design, Gun, GunSlot, PartBody, Turret, V3 } from './types';
 
 export const turretsOf = (d: Design): readonly Turret[] => d.turrets;
 
@@ -22,6 +23,37 @@ export function parentChain(d: Design, id: string): Turret[] {
     t = t.parent === null ? undefined : turretById(d, t.parent);
   }
   return chain;
+}
+
+export interface TurretFrame {
+  turret: Turret;
+  /** The turret's ring centre in the hull frame (turret yaw is not applied). */
+  origin: V3;
+}
+
+const finiteOr = (v: number | undefined, fallback: number): number => (v !== undefined && Number.isFinite(v) ? v : fallback);
+
+/**
+ * The frames of the turret `id` and the turrets under it, root first. A turret stands on its parent's
+ * roof at its own ringZ (parent yaw 0); the root stands on the hull deck. A missing roof counts as y 0.
+ */
+export function turretFrameChain(d: Design, id: string): TurretFrame[] {
+  const frames: TurretFrame[] = [];
+  let base: V3 = [0, 0, 0];
+  parentChain(d, id).forEach((turret, i) => {
+    const z = finiteOr(turret.ringZ, 0);
+    const roof = i === 0 ? topOfSolids(hullSolids(d), z) : topAt(turretSolidById(d, frames[i - 1].turret.id) ?? { faces: [], volume: 0 }, z);
+    const origin: V3 = [base[0], base[1] + finiteOr(roof?.y, 0), base[2] + z];
+    frames.push({ turret, origin });
+    base = origin;
+  });
+  return frames;
+}
+
+/** The turret's ring centre in the hull frame; [0, 0, 0] for an unknown id. */
+export function turretOriginOf(d: Design, id: string): V3 {
+  const chain = turretFrameChain(d, id);
+  return chain.length ? chain[chain.length - 1].origin : [0, 0, 0];
 }
 
 /** The id given to a design's first turret, and to the one the builder adds to a turretless tank. */

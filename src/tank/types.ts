@@ -167,6 +167,9 @@ export interface Design {
 }
 
 /** Inclusive [min, max] for every adjustable design value. */
+/** The most turrets a design may have. */
+export const MAX_TURRETS = 4;
+
 export const LIMITS: Record<string, [number, number]> = {
   wheelCount: [3, 8],
   wheelRadius: [0.2, 0.55],
