@@ -1,6 +1,6 @@
 import { GUN } from '../sim/combat';
 import { HP, PART_HP, type DamageState, type TankStatus } from '../tank/damage';
-import { isTurretSlot, turretsOf } from '../tank/turrets';
+import { isSponsonSlot, isTurretSlot, sponsonSlot, sponsonsOf, turretsOf } from '../tank/turrets';
 import { partLabel } from '../tank/partHit';
 import { fuelSpec } from '../tank/parts';
 import type { Design, GunSlot, Part, SmokeType } from '../tank/types';
@@ -10,7 +10,7 @@ export type CompState = 'ok' | 'damaged' | 'destroyed';
 export type PartRowId = 'viewport' | 'cupola' | 'turretSight' | 'casemateSight' | `turretSight:${string}`;
 
 export interface CompRow {
-  id: 'engine' | 'fuel' | 'ammo' | 'leftTrack' | 'rightTrack' | 'turretGun' | 'casemateGun' | `turretGun:${string}` | PartRowId;
+  id: 'engine' | 'fuel' | 'ammo' | 'leftTrack' | 'rightTrack' | 'turretGun' | 'casemateGun' | `turretGun:${string}` | `sponsonGun:${'left' | 'right'}` | PartRowId;
   label: string;
   state: CompState;
   /** Remaining hp over full hp, 0..1. */
@@ -36,17 +36,28 @@ export const gunWorks = (s: DamageState, slot: GunSlot): boolean => gunHp(s, slo
 /** True when the gun in `slot` can fire now, by the tank's status. */
 export const canFireSlot = (st: Pick<TankStatus, 'canFire'>, slot: GunSlot): boolean => (st.canFire[slot] ?? false);
 
-/** Every gun of a design: the turret guns in turret order, then the hull gun. */
-export const gunSlots = (d: Design): GunSlot[] => [...turretsOf(d).map((t) => t.id), ...(d.casemate ? ['casemate'] : [])];
+/** Every gun of a design: the turret guns in turret order, then the hull gun, then the sponson guns. */
+export const gunSlots = (d: Design): GunSlot[] => [
+  ...turretsOf(d).map((t) => t.id),
+  ...(d.casemate ? ['casemate'] : []),
+  ...sponsonsOf(d).map((s) => sponsonSlot(s.side)),
+];
 
 const several = (d: Design): boolean => turretsOf(d).length > 1;
 
-/** The HUD's name of a gun: "Turret gun" and "Hull gun", with the turret's id when there are several turrets. */
-export const gunLabel = (d: Design, slot: GunSlot): string => (!isTurretSlot(slot) ? 'Hull gun' : several(d) ? `Turret ${slot} gun` : 'Turret gun');
+/** "Left sponson" or "Right sponson". */
+const sponsonName = (slot: GunSlot): string => (slot === sponsonSlot('left') ? 'Left sponson' : 'Right sponson');
 
+/** The HUD's name of a gun: "Turret gun" and "Hull gun", with the turret's id when there are several turrets. */
+export const gunLabel = (d: Design, slot: GunSlot): string =>
+  isSponsonSlot(slot) ? sponsonName(slot) + ' gun' : !isTurretSlot(slot) ? 'Hull gun' : several(d) ? `Turret ${slot} gun` : 'Turret gun';
+
+/** The landing ring colour of the sponson guns. */
+export const SPONSON_RING = 0x60e0a0;
 const RING_COLOURS = [0xffa030, 0xff5a8a, 0xb070ff, 0xc8e040];
 /** The colour of a gun's landing ring: blue for the hull gun, one of a set for each turret. */
 export function ringColor(d: Design, slot: GunSlot): number {
+  if (isSponsonSlot(slot)) return SPONSON_RING;
   if (!isTurretSlot(slot)) return 0x40d0ff;
   return RING_COLOURS[Math.max(0, turretsOf(d).findIndex((t) => t.id === slot)) % RING_COLOURS.length];
 }
@@ -67,15 +78,20 @@ export function aimLimit(
   checked.sort((a, b) => Number(b.slot === selected) - Number(a.slot === selected));
   for (const g of checked) {
     if (g.disabled) continue;
-    const text = g.pitch <= GUN.ELEV_MIN ? 'Lower aim limit' : g.pitch >= GUN.ELEV_MAX ? 'Upper aim limit' : g.slot === 'casemate' && Math.abs(g.yaw) >= GUN.CASEMATE_ARC ? 'Side aim limit' : '';
+    const sideLimit = g.slot === 'casemate' ? Math.abs(g.yaw) >= GUN.CASEMATE_ARC : isSponsonSlot(g.slot) && Math.abs(g.yaw - sponsonRestYaw(g.slot)) >= GUN.SPONSON_ARC - 1e-6;
+    const text = g.pitch <= GUN.ELEV_MIN ? 'Lower aim limit' : g.pitch >= GUN.ELEV_MAX ? 'Upper aim limit' : sideLimit ? 'Side aim limit' : '';
     if (!text) continue;
+    if (isSponsonSlot(g.slot)) return `${sponsonName(g.slot)}: ${text.toLowerCase()}`;
     return named && isTurretSlot(g.slot) ? `Turret ${g.slot}: ${text.toLowerCase()}` : text;
   }
   return '';
 }
 
+/** The yaw a sponson gun rests at, relative to the hull. */
+const sponsonRestYaw = (slot: GunSlot): number => (slot === sponsonSlot('left') ? Math.PI / 2 : -Math.PI / 2);
+
 const SIGHT_ROW = (d: Design, slot: GunSlot): PartRowId => (!isTurretSlot(slot) ? 'casemateSight' : slot === turretsOf(d)[0]?.id ? 'turretSight' : `turretSight:${slot}`);
-const gunRow = (d: Design, slot: GunSlot): CompRow['id'] => (!isTurretSlot(slot) ? 'casemateGun' : slot === turretsOf(d)[0]?.id ? 'turretGun' : `turretGun:${slot}`);
+const gunRow = (d: Design, slot: GunSlot): CompRow['id'] => (isSponsonSlot(slot) ? `sponsonGun:${slot === sponsonSlot('left') ? 'left' : 'right'}` : !isTurretSlot(slot) ? 'casemateGun' : slot === turretsOf(d)[0]?.id ? 'turretGun' : `turretGun:${slot}`);
 const isOptic = (id: string): boolean => id === 'viewport' || id === 'cupola' || id.includes('Sight');
 
 /** Per-component status of one tank, in HUD order. Pure. */
