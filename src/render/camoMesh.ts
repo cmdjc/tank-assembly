@@ -335,8 +335,34 @@ export function smokeMuzzles(v: { smoke: THREE.Group | null }): { pos: THREE.Vec
     .map((c) => ({ pos: c.getWorldPosition(new THREE.Vector3()), dir: c.getWorldDirection(new THREE.Vector3()) }));
 }
 
+/** The unditching beam: a log across the roof of these solids, on two short rails. */
+export function beamGroup(solids: Solid[]): THREE.Group | null {
+  if (!solids.length) return null;
+  const boxes = solids.map(bounds);
+  const lo = (a: number): number => Math.min(...boxes.map((b) => b.min[a]));
+  const hi = (a: number): number => Math.max(...boxes.map((b) => b.max[a]));
+  const top = hi(1);
+  const mid = (lo(2) + hi(2)) / 2;
+  const half = Math.max((hi(0) - lo(0)) / 2, 0.3);
+  const group = new THREE.Group();
+  group.name = 'beam';
+  const log = new THREE.Mesh(new THREE.BoxGeometry(half * 2 + 0.3, 0.16, 0.2), new THREE.MeshStandardMaterial({ color: 0x5a4328, roughness: 1 }));
+  log.position.set((lo(0) + hi(0)) / 2, top + 0.2, mid);
+  group.add(log);
+  for (const side of [1, -1]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.2, 0.3), new THREE.MeshStandardMaterial({ color: 0x3a3a3a, roughness: 0.8 }));
+    rail.position.set((lo(0) + hi(0)) / 2 + side * half * 0.6, top + 0.1, mid);
+    group.add(rail);
+  }
+  return group;
+}
+
 /** Hides a knocked-off bunch (by its id) or net ('net-hull', 'net-turret'). */
-export function hideCamo(v: { foliage: Map<string, THREE.Object3D>; nets: Partial<Record<NetPart, THREE.Object3D>>; turretNets?: Map<string, THREE.Object3D> }, id: string): void {
+export function hideCamo(v: { beam?: THREE.Object3D | null; foliage: Map<string, THREE.Object3D>; nets: Partial<Record<NetPart, THREE.Object3D>>; turretNets?: Map<string, THREE.Object3D> }, id: string): void {
+  if (id === 'beam') {
+    if (v.beam) v.beam.visible = false;
+    return;
+  }
   if (id === 'net-turret' && v.turretNets?.size) {
     for (const n of v.turretNets.values()) n.visible = false;
     return;

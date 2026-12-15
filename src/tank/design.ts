@@ -212,6 +212,10 @@ export function computeStats(d: Design): Stats {
   // Launchers count with the hull, wherever they are drawn.
   partKg += SMOKE_SPECS[d.smoke].mass;
   partCost += SMOKE_SPECS[d.smoke].cost;
+  if (d.beam) {
+    partKg += BEAM.mass;
+    partCost += BEAM.cost;
+  }
   const mass = hullArmorKg + turretArmorKg + sponsonArmorKg + runningKg + internalKg + gunKg + partKg;
   const powerToWeight = mass > 0 ? power / mass : 0;
   const topSpeed = Math.min(80 * Math.sqrt(powerToWeight), style.speed);
@@ -357,6 +361,9 @@ function checkParts(errors: string[], d: Design): void {
     if (!onSurface(d, p)) errors.push(`${partName(p)} is not mounted on the armor.`);
   }
 }
+
+/** The unditching beam: kg, credits, and what is left of a stuck time while it is carried. */
+export const BEAM = { mass: 250, cost: 40, stuckFactor: 0.5 } as const;
 
 /** Paint, foliage and nets. Ids are shared with the fitted parts, so those are checked first. */
 function checkCamo(errors: string[], d: Design): void {

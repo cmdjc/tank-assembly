@@ -298,6 +298,7 @@ export function parseDesign(data: unknown): Design | null {
       foliage: [],
       nets: r.nets === undefined ? 'none' : oneOf(r.nets, ['none', 'hull', 'turret', 'both'] as const),
       smoke: r.smoke === undefined ? 'none' : oneOf(r.smoke, typesOf(SMOKE_SPECS)),
+      ...(r.beam === true && { beam: true }),
     };
     const sponsons = sponsonList(r.sponsons);
     if (sponsons.length) design.sponsons = sponsons;

@@ -182,6 +182,8 @@ export interface Design {
   smoke: SmokeType;
   /** At most one per side; absent means none. */
   sponsons?: Sponson[];
+  /** An unditching beam on the roof (design.ts BEAM); absent means none. */
+  beam?: boolean;
 }
 
 /** Inclusive [min, max] for every adjustable design value. */
