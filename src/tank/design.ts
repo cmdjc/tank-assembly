@@ -578,7 +578,7 @@ export function validate(d: Design): string[] {
       errors.push('The hull gun must be mounted on the front of the hull.');
     }
   }
-  if (!turret && !d.casemate) errors.push('The tank needs at least one gun.');
+  if (!turret && !d.casemate && !sponsonsOf(d).length) errors.push('The tank needs at least one gun.');
   checkSponsons(errors, d, solids);
   checkParts(errors, d);
   checkCamo(errors, d);
