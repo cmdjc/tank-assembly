@@ -1,5 +1,6 @@
 // Helpers for a design's turrets. A turret stands on the hull deck (parent null) or on another turret.
-import { hullSolids, topAt, topOfSolids, turretSolidById } from './geometry';
+import { boundsOf, hullSolids, topAt, topOfSolids, turretSolidById } from './geometry';
+import type { Solid } from './geometry';
 import type { Design, Gun, GunSlot, PartBody, Turret, V3 } from './types';
 
 export const turretsOf = (d: Design): readonly Turret[] => d.turrets;
@@ -31,6 +32,8 @@ export interface TurretFrame {
   origin: V3;
 }
 
+const turretSolidList = (d: Design, id: string): Solid[] => [turretSolidById(d, id)].filter((s): s is Solid => s !== null);
+
 const finiteOr = (v: number | undefined, fallback: number): number => (v !== undefined && Number.isFinite(v) ? v : fallback);
 
 /**
@@ -55,6 +58,25 @@ export function turretOriginOf(d: Design, id: string): V3 {
   const chain = turretFrameChain(d, id);
   return chain.length ? chain[chain.length - 1].origin : [0, 0, 0];
 }
+
+/** A turret's roof (its highest point, yaw 0) in the hull frame, with the ring centre it stands on. */
+export interface TurretRoof {
+  id: string;
+  origin: V3;
+  y: number;
+}
+
+/** The roof of every turret; a turret with no buildable solid is left out. */
+export function turretRoofs(d: Design): TurretRoof[] {
+  return d.turrets.flatMap((t) => {
+    const box = boundsOf(turretSolidList(d, t.id));
+    const origin = turretOriginOf(d, t.id);
+    return box ? [{ id: t.id, origin, y: origin[1] + box.max[1] }] : [];
+  });
+}
+
+/** The highest turret roof, or null for a tank without a turret. */
+export const highestRoof = (d: Design): TurretRoof | null => turretRoofs(d).reduce<TurretRoof | null>((best, r) => (!best || r.y > best.y ? r : best), null);
 
 /** The id given to a design's first turret, and to the one the builder adds to a turretless tank. */
 export const FIRST_TURRET_ID = 't1';

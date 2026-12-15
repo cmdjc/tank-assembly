@@ -21,15 +21,16 @@ function partRadius(p: Part): number {
 
 /** 0 (clear) to OBSTRUCTION.MAX: the share of the part's view that the fitted cover takes. */
 export function obstruction(p: Part, { foliage, nets }: Cover): number {
-  // The turret turns; the hull and its upper block are one frame, under one net.
-  const turns = (body: Mount['body']): boolean => isTurretBody(body);
-  let loss = netParts(nets).includes(turns(p.mount.body) ? 'turret' : 'hull') ? OBSTRUCTION.NET : 0;
+  // Each turret turns on its own; the hull and its upper block are one frame, under one net. A turret
+  // net covers every turret.
+  const frame = (body: Mount['body']): string => (body === 'upper' ? 'hull' : body);
+  let loss = netParts(nets).includes(isTurretBody(p.mount.body) ? 'turret' : 'hull') ? OBSTRUCTION.NET : 0;
   const { pos, normal } = p.mount;
   const half = partSpec(p).size.height / 2;
   const middle = pos.map((v, i) => v + normal[i] * half) as V3;
   const reach = partRadius(p);
   for (const f of foliage) {
-    if (turns(f.mount.body) !== turns(p.mount.body)) continue;
+    if (frame(f.mount.body) !== frame(p.mount.body)) continue;
     const { center, radius } = foliageSphere(f);
     const apart = Math.hypot(center[0] - middle[0], center[1] - middle[1], center[2] - middle[2]);
     // Full while the smaller one's middle is inside the larger, none once they no longer touch.
