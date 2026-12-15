@@ -3,7 +3,7 @@
 import { internalBox } from '../tank/design';
 import { turretOriginOf } from '../tank/turrets';
 import { boundsOf, hullSolids, lowerSolid, turretSolidById, upperSolid, type Solid } from '../tank/geometry';
-import { runningLayout } from '../tank/running';
+import { runningLayout, TRACK_THICKNESS, wrapLoop } from '../tank/running';
 import type { Design, Internal, V3 } from '../tank/types';
 import { hullOutline, type BuilderModel } from './builderModel';
 
@@ -120,8 +120,10 @@ export function createInternalsView(
 
     const box = boundsOf(hullSolids(d));
     if (box) {
-      const gear = runningLayout(d.running, box.min, box.max);
-      if (side) {
+      const gear = runningLayout(d.running, box.min, box.max, d.hull.shape);
+      if (side && d.running.style === 'wrap') {
+        polygon(wrapLoop(d.hull.shape, TRACK_THICKNESS / 2).map((q): [number, number] => [q.z, q.y]), 'wheel');
+      } else if (side) {
         for (const z of gear.roadZ) {
           const [x, y] = toPx(z, gear.axleY);
           draw('circle', { class: 'wheel', cx: x, cy: y, r: gear.radius * scale });

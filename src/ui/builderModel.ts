@@ -19,6 +19,7 @@ import {
   type NetCover,
   type PaintPattern,
   type Part,
+  type Running,
   type Shape,
   type ShapePoint,
   type SightType,
@@ -263,6 +264,9 @@ function takeOutTurret(draft: Design, id: string, notes: string[]): void {
   }
   if (!draft.turrets.length) draft.nets = NETS_WITHOUT_TURRET[draft.nets];
 }
+
+/** Wheel count and radius only matter for wheeled running gear. */
+export const wheelControlsActive = (r: Running): boolean => r.style !== 'wrap';
 
 export class BuilderModel {
   private current: Design;
@@ -560,6 +564,14 @@ export class BuilderModel {
     else if (!ringOk(draft, moved)) return false;
     this.commit(draft);
     return true;
+  }
+
+  /** Switches between road wheels and a wrap-around track; other running values are kept. */
+  setRunningStyle(style: 'wheels' | 'wrap'): void {
+    this.update((d) => {
+      if (style === 'wrap') d.running.style = 'wrap';
+      else delete d.running.style; // absent means wheels
+    });
   }
 
   /** Adds a default turret on a level part of the deck, or removes it with what is in and on it. */
