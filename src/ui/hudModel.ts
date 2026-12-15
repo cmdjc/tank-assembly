@@ -1,4 +1,5 @@
 import { HP, PART_HP, type DamageState } from '../tank/damage';
+import { gunKey, turretsOf } from '../tank/turrets';
 import { partLabel } from '../tank/partHit';
 import { fuelSpec } from '../tank/parts';
 import type { Design, Part, SmokeType } from '../tank/types';
@@ -25,7 +26,7 @@ function worst(d: Design, s: DamageState, kind: 'engine' | 'fuel' | 'ammo'): num
   return hps.length ? Math.min(...hps) : 1;
 }
 
-const partRowId = (p: Part): PartRowId => (p.kind === 'driver' ? 'viewport' : p.kind === 'cupola' ? 'cupola' : `${p.gun}Sight`);
+const partRowId = (p: Part): PartRowId => (p.kind === 'driver' ? 'viewport' : p.kind === 'cupola' ? 'cupola' : `${gunKey(p.gun)}Sight`);
 const PART_ROWS: PartRowId[] = ['viewport', 'cupola', 'turretSight', 'casemateSight'];
 
 /** Per-component status of one tank, in HUD order. Pure. */
@@ -48,7 +49,7 @@ export function componentRows(d: Design, s: DamageState): CompRow[] {
   row('ammo', 'Ammo', s.exploded ? 0 : worst(d, s, 'ammo'), `${rounds} rounds`);
   row('leftTrack', 'Left track', s.tracks.left / HP.track);
   row('rightTrack', 'Right track', s.tracks.right / HP.track);
-  if (d.turret) row('turretGun', 'Turret gun', s.guns.turret / HP.gun);
+  if (turretsOf(d)[0]) row('turretGun', 'Turret gun', s.guns.turret / HP.gun);
   if (d.casemate) row('casemateGun', 'Hull gun', s.guns.casemate / HP.gun);
   for (const id of PART_ROWS) {
     const part = d.parts.find((p) => partRowId(p) === id);

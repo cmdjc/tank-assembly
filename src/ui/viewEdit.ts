@@ -1,5 +1,6 @@
 // Direct editing in the 3D preview: hover highlights, then drag a hull edge, a gun barrel or a
 // track end wheel. All design changes go through BuilderModel.
+import { turretsOf } from '../tank/turrets';
 import * as THREE from 'three';
 import type { TankVisual } from '../render/tankMesh';
 import { internalBox } from '../tank/design';
@@ -190,7 +191,7 @@ export function createViewEdit(opts: {
     });
   };
 
-  const gunOf = (d: Design, slot: Slot): Gun | null => (slot === 'turret' ? d.turret?.gun : d.casemate?.gun) ?? null;
+  const gunOf = (d: Design, slot: Slot): Gun | null => (slot === 'turret' ? turretsOf(d)[0]?.gun : d.casemate?.gun) ?? null;
   const gunGroup = (slot: Slot): THREE.Group | null => {
     const v = opts.visual();
     return (slot === 'turret' ? v?.turretGun : v?.casemateGun) ?? null;
@@ -430,7 +431,7 @@ export function createViewEdit(opts: {
     if (![...b.min, ...b.max].every(Number.isFinite)) return;
     const size = new THREE.Vector3(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]).addScalar(0.06);
     const m = new THREE.Mesh(new THREE.BoxGeometry(size.x, size.y, size.z), glow(color, opacity));
-    m.position.copy(world(design(part.mount === 'turret' ? 'turret' : 'hull', [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2])));
+    m.position.copy(world(design(part.mount !== 'hull' ? 'turret' : 'hull', [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2])));
     m.renderOrder = 19;
     overlay.add(m);
   }
@@ -459,7 +460,7 @@ export function createViewEdit(opts: {
       if (!shape) return '';
       const name = { hull: 'Hull', upper: 'Superstructure', turret: 'Turret' }[h.body];
       const cheek = cheekOf(d, h.body);
-      const info = cheekInfo(shape, cheek, h.body === 'turret' ? d.turret!.armor : d.hull.armor);
+      const info = cheekInfo(shape, cheek, h.body === 'turret' ? turretsOf(d)[0].armor : d.hull.armor);
       if (!info) return `${name} front corner · drag inward and back to cut a cheek`;
       const ricochet = info.angle > 70 ? 'shells from ahead ricochet' : `${info.effective.toFixed(0)} mm effective`;
       return `${name} cheek ${cheek.depth.toFixed(2)} m deep, ${cheek.width.toFixed(2)} m wide · ${info.angle.toFixed(0)}° from head-on, ${info.thickness} mm → ${ricochet}`;
@@ -475,10 +476,10 @@ export function createViewEdit(opts: {
             : 'Drag sideways to widen or narrow';
       }
       const armor = d.hull.armor;
-      const parts = plateInfo(shape, h.edge, h.body === 'turret' ? d.turret!.armor : armor).map(
+      const parts = plateInfo(shape, h.edge, h.body === 'turret' ? turretsOf(d)[0].armor : armor).map(
         (p) => `${p.cls} plate ${p.angle.toFixed(0)}° from vertical, ${(p.cls === 'front' ? armor.front : p.cls === 'rear' ? armor.rear : armor.side)} mm`,
       );
-      const eff = plateInfo(shape, h.edge, h.body === 'turret' ? d.turret!.armor : armor).map((p) => `${p.effective.toFixed(0)} mm effective`);
+      const eff = plateInfo(shape, h.edge, h.body === 'turret' ? turretsOf(d)[0].armor : armor).map((p) => `${p.effective.toFixed(0)} mm effective`);
       if (h.edge.kind === 'side') {
         const w = shape[h.edge.points[0]].w;
         return `Width ${(2 * w).toFixed(2)} m`;
@@ -553,7 +554,7 @@ export function createViewEdit(opts: {
     if (h.kind === 'internal') {
       const part = d.internals.find((i) => i.id === h.id);
       if (!part) return null;
-      const off = offsetOf(part.mount === 'turret' ? 'turret' : 'hull');
+      const off = offsetOf(part.mount !== 'hull' ? 'turret' : 'hull');
       const hit = planeHit(ray, new THREE.Plane(new THREE.Vector3(0, 1, 0), -(part.pos[1] + off[1])));
       const y0 = lineParam(ray, new THREE.Vector3(part.pos[0] + off[0], 0, part.pos[2] + off[2]), new THREE.Vector3(0, 1, 0));
       if (!hit) return null;
@@ -626,7 +627,7 @@ export function createViewEdit(opts: {
     } else if (h.kind === 'internal') {
       const part = d.internals.find((i) => i.id === h.id);
       if (!part) return;
-      const off = offsetOf(part.mount === 'turret' ? 'turret' : 'hull');
+      const off = offsetOf(part.mount !== 'hull' ? 'turret' : 'hull');
       const snap5 = (v: number): number => Math.round(v * 20) / 20;
       if (e.shiftKey) {
         const yNow = lineParam(ray, new THREE.Vector3(part.pos[0] + off[0], 0, part.pos[2] + off[2]), new THREE.Vector3(0, 1, 0));

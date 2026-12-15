@@ -1,4 +1,5 @@
 // Where viewports, cupolas, sights and foliage may sit on the armor, and how they stay there. Pure.
+import { firstTurretId, isTurretBody, isTurretSlot, turretSlot, turretsOf } from './turrets';
 import { boundsOf, contains, hullSolids, lowerSolid, topOfSolids, turretSolidOf, upperSolid, type Face, type Solid } from './geometry';
 import type { CupolaType, Design, GunSlot, Mount, Mountable, Part, PartBody, SightType, V3, ViewportType } from './types';
 
@@ -24,7 +25,7 @@ const round = (a: V3): V3 => a.map((v) => Math.round(v * 1e4) / 1e4 + 0) as V3;
 const KIND_NAME: Record<Mountable['kind'], string> = { driver: 'Driver viewport', cupola: 'Cupola', sight: 'Gun sight', foliage: 'Foliage' };
 export const partName = (p: Mountable): string => `${KIND_NAME[p.kind]} "${p.id}"`;
 
-export const hasGun = (d: Design, slot: GunSlot): boolean => (slot === 'turret' ? d.turret : d.casemate) !== null;
+export const hasGun = (d: Design, slot: GunSlot): boolean => (isTurretSlot(slot) ? turretsOf(d)[0] !== undefined : d.casemate !== null);
 
 /** The bodies this part may be bolted to, among those the design has. */
 export function allowedBodies(d: Design, p: Mountable): PartBody[] {
@@ -32,11 +33,11 @@ export function allowedBodies(d: Design, p: Mountable): PartBody[] {
     p.kind === 'driver'
       ? ['hull', 'upper']
       : p.kind === 'cupola' || p.kind === 'foliage'
-        ? ['turret', 'upper', 'hull']
-        : p.gun === 'turret'
-          ? ['turret']
+        ? [firstTurretId(d), 'upper', 'hull']
+        : isTurretSlot(p.gun)
+          ? [firstTurretId(d)]
           : ['hull', 'upper'];
-  return bodies.filter((b) => (b === 'turret' ? d.turret !== null : b !== 'upper' || d.hull.upper !== null));
+  return bodies.filter((b) => (isTurretBody(b) ? turretsOf(d)[0] !== undefined : b !== 'upper' || d.hull.upper !== null));
 }
 
 /** Whether this part can be fitted to a plate of this class and slope. */
@@ -54,19 +55,20 @@ function takes(p: Mountable, f: Face): boolean {
 
 /** Where the turret frame's origin sits on the hull; a turret without a deck sits on top of the hull. */
 function turretOrigin(d: Design): V3 {
-  if (!d.turret) return [0, 0, 0];
+  const turret = turretsOf(d)[0];
+  if (!turret) return [0, 0, 0];
   const solids = hullSolids(d);
-  const deck = topOfSolids(solids, d.turret.ringZ)?.y;
-  return [0, deck !== undefined && Number.isFinite(deck) ? deck : (boundsOf(solids)?.max[1] ?? 0), d.turret.ringZ];
+  const deck = topOfSolids(solids, turret.ringZ)?.y;
+  return [0, deck !== undefined && Number.isFinite(deck) ? deck : (boundsOf(solids)?.max[1] ?? 0), turret.ringZ];
 }
 
-const originOf = (d: Design, body: PartBody): V3 => (body === 'turret' ? turretOrigin(d) : [0, 0, 0]);
+const originOf = (d: Design, body: PartBody): V3 => (isTurretBody(body) ? turretOrigin(d) : [0, 0, 0]);
 
 /** The mount's point in hull coordinates, with the turret facing forward. */
 export const mountPoint = (d: Design, m: Mount): V3 => add(m.pos, originOf(d, m.body));
 
 const solidOf = (d: Design, body: PartBody): Solid | null =>
-  body === 'turret' ? turretSolidOf(d) : body === 'upper' ? upperSolid(d) : lowerSolid(d);
+  isTurretBody(body) ? turretSolidOf(d) : body === 'upper' ? upperSolid(d) : lowerSolid(d);
 
 /** Distance of p, projected onto the face's plane, outside the face's outline. */
 function outside(f: Face, p: V3): number {
@@ -81,9 +83,9 @@ function outside(f: Face, p: V3): number {
 
 /** A test for points of a body that are not hidden: inside another hull block or under the turret ring. */
 function exposure(d: Design, body: PartBody): (p: V3) => boolean {
-  if (body === 'turret') return () => true;
+  if (isTurretBody(body)) return () => true;
   const other = body === 'hull' ? upperSolid(d) : lowerSolid(d);
-  const t = d.turret;
+  const t = turretsOf(d)[0];
   const deck = t && turretOrigin(d)[1];
   return (p) => {
     if (other && contains(other, p, -MOUNT_TOLERANCE)) return false;
@@ -172,9 +174,9 @@ function resnap<T extends Mountable>(d: Design, p: T): T {
   if (onSurface(d, p)) return p;
   const { body, pos, normal } = p.mount;
   // Turret parts stay with the turret; hull and superstructure are one surface.
-  const bodies = allowedBodies(d, p).filter((b) => (b === 'turret') === (body === 'turret'));
+  const bodies = allowedBodies(d, p).filter((b) => isTurretBody(b) === isTurretBody(body));
   let point = mountPoint(d, p.mount);
-  if (body === 'turret' && !d.turret) point = [pos[0], pos[1] + (boundsOf(hullSolids(d))?.max[1] ?? 0), pos[2]];
+  if (isTurretBody(body) && !turretsOf(d)[0]) point = [pos[0], pos[1] + (boundsOf(hullSolids(d))?.max[1] ?? 0), pos[2]];
   const mount = snapAmong(d, p, bodies, point, normal) ?? snapToSurface(d, p, point, normal);
   // With nowhere to go the part stays put, and validation says so.
   return mount ? { ...p, mount } : p;
@@ -239,17 +241,18 @@ export function defaultParts(d: Design, choices: PartChoices = {}): Part[] {
     fit({ id: freeId('cupola'), kind: 'cupola', type: choices.cupola ?? 'slit', scale: 1, mount: blank }, point, UP);
   }
   for (const gun of ['turret', 'casemate'] as const) {
-    if (!hasGun(d, gun)) continue;
+    const slot: GunSlot = gun === 'turret' ? turretSlot(firstTurretId(d)) : 'casemate';
+    if (!hasGun(d, slot)) continue;
     const type = (gun === 'turret' ? choices.turretSight : choices.casemateSight) ?? 'telescopic';
     const onRoof = type === 'periscope' || type === 'rangefinder';
     let point: V3;
     if (gun === 'turret') {
       if (!turretBox) continue;
-      point = add(origin, onRoof ? [0.22, turretBox.max[1], 0.2] : [0.25, d.turret!.gunY, turretBox.max[2]]);
+      point = add(origin, onRoof ? [0.22, turretBox.max[1], 0.2] : [0.25, turretsOf(d)[0].gunY, turretBox.max[2]]);
     } else {
       point = onRoof ? [0.35 * halfWidth, top, 0.4 * front] : [0.35 * halfWidth, d.casemate!.y + 0.2, front];
     }
-    const part: Part = { id: freeId(`sight-${gun}`), kind: 'sight', type, gun, magnification: choices.magnification ?? 4, scale: 1, mount: blank };
+    const part: Part = { id: freeId(`sight-${gun}`), kind: 'sight', type, gun: slot, magnification: choices.magnification ?? 4, scale: 1, mount: blank };
     fit(part, point, onRoof ? UP : FORWARD);
   }
   return parts;

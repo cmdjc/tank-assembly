@@ -144,7 +144,7 @@ export function createInternalsView(
     const errors = model.errors();
     for (const i of d.internals) {
       const b = internalBox(i, d);
-      const off = i.mount === 'turret' ? pivot : [0, 0, 0];
+      const off = i.mount !== 'hull' ? pivot : [0, 0, 0];
       if (!off || ![...b.min, ...b.max].every(Number.isFinite)) continue;
       const a = side ? 1 : 0;
       const [x0, y1] = toPx(b.min[2] + off[2], b.min[a] + off[a]);
@@ -152,7 +152,7 @@ export function createInternalsView(
       const invalid = errors.some((e) => e.includes(`"${i.id}"`));
       const cls = ['internal', `k-${i.kind}`, invalid ? 'bad' : '', i.id === link.selected ? 'sel' : ''].join(' ').replace(/ +/g, ' ').trim();
       draw('rect', { class: cls, x: x0, y: y0, width: Math.max(x1 - x0, 2), height: Math.max(y1 - y0, 2), rx: 4, 'data-testid': `int-${view}-${i.id}` });
-      draw('text', { class: invalid ? 'internal-name bad' : 'internal-name', x: (x0 + x1) / 2, y: (y0 + y1) / 2 + 3, 'text-anchor': 'middle' }, i.mount === 'turret' ? `${i.kind} (turret)` : i.kind);
+      draw('text', { class: invalid ? 'internal-name bad' : 'internal-name', x: (x0 + x1) / 2, y: (y0 + y1) / 2 + 3, 'text-anchor': 'middle' }, i.mount !== 'hull' ? `${i.kind} (turret)` : i.kind);
       hits.push({ id: i.id, x0, y0, x1, y1 });
     }
 

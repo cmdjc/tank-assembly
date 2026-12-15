@@ -1,4 +1,5 @@
 import type { SimTank } from '../sim/world';
+import { turretsOf } from '../tank/turrets';
 import { HP } from '../tank/damage';
 
 export type Finish = 'draw' | 'surrender' | 'enemy-surrender';
@@ -46,7 +47,7 @@ export class LastChance {
     if (self) this.playerUsed = true;
     else this.enemyUsed = true;
     if (target.ammo < 1) target.ammo = 8;
-    if (!canAttack(target)) target.damage.guns[target.design.turret ? 'turret' : 'casemate'] = HP.gun;
+    if (!canAttack(target)) target.damage.guns[turretsOf(target.design)[0] ? 'turret' : 'casemate'] = HP.gun;
     this.recovered = true;
     this.message = self ? 'Second chance!' : 'Enemy used a second chance';
   }
