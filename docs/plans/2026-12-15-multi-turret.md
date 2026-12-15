@@ -3,7 +3,7 @@
 Spec: `docs/specs/2026-12-15-multi-turret-design.md` · Research: `docs/research/2026-12-15-multi-turret.md`
 Branch: `feat/multi-turret`. Status: in progress.
 
-- [ ] Task 1: Data model migration (behaviour-preserving)
+- [x] Task 1: Data model migration (behaviour-preserving)
 - [ ] Task 2: Geometry, design stats and validation for several turrets
 - [ ] Task 3: Mounting, parts, nets and concealment per turret
 - [ ] Task 4: Sim and combat (yaw per turret, fire all, hits through the chain)
@@ -24,6 +24,8 @@ Files: `src/tank/types.ts`, new `src/tank/turrets.ts`, `src/tank/storage.ts`, `s
 - Storage reads v2 (migrates to `t1`) and v3; presets/levels converted.
 - Everywhere else: behaviour is unchanged and uses the first turret (`turretsOf(d)[0]`).
 Tests: storage migration and round trip, helpers, every existing test passes (updated fixtures).
+
+Note (merged 498108c): stopgap helpers in `src/tank/turrets.ts` (`isTurretBody`, `isTurretSlot`, `gunKey`, `firstTurretId`, `slotGun`) treat every turret as "the first turret"; later tasks must replace them. `parentChain` returns root first. Record keys `damage.guns.turret` / `canFire.turret` stay until Task 5. Storage key is still `tank-assembly:v2:design:N`.
 
 ## Task 2: Geometry, design stats and validation
 Files: `geometry.ts`, `design.ts`, tests. Origin of each turret in the hull frame via the parent chain;
