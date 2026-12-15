@@ -10,8 +10,8 @@
 // Moving keeps only MOVING_KEEP of what paint, cover and vegetation hide, and loses `still`. A tank
 // that has just fired has no concealment at all. Pure.
 import { paintColors } from './camo';
-import { turretPivot } from './design';
-import { boundsOf, hullSolids, turretSolidOf } from './geometry';
+import { boundsOf, hullSolids } from './geometry';
+import { highestRoof } from './turrets';
 import { groundColor, linearOfHex, smooth, type RGB } from './groundColor';
 import { TRACK_THICKNESS } from './running';
 import type { Prop } from './scenery';
@@ -159,9 +159,8 @@ function sizeScore(d: Design): number {
   if (score !== undefined) return score;
   const hull = boundsOf(hullSolids(d));
   if (!hull) return 0;
-  const turret = turretSolidOf(d);
-  const pivot = turretPivot(d);
-  const top = turret && pivot ? Math.max(hull.max[1], pivot[1] + boundsOf([turret])!.max[1]) : hull.max[1];
+  const roof = highestRoof(d);
+  const top = roof ? Math.max(hull.max[1], roof.y) : hull.max[1];
   // The hull's lowest plate stands about a wheel's radius and a track off the ground.
   const height = top - hull.min[1] + d.running.wheelRadius + TRACK_THICKNESS;
   const area = (hull.max[2] - hull.min[2]) * 2 * (hull.max[0] + d.running.trackWidth);
