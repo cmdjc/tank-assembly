@@ -46,6 +46,8 @@ Files: `sim/world.ts`, `sim/combat.ts`. `turretYaw` becomes per turret; chain fr
 aim loop turns each turret toward the cursor; fire-all; shells test every turret solid; mass centre
 includes all turrets.
 
+Note (Task 4 merged): `SimTank.turretYaws` (id -> yaw relative to parent), `turretWorldYaw(id)`, `turretRigs`, `fireTurrets()`, `HitEvent.turret?: string`, `slotConfig(design, slot)`, `toTurretChain/fromTurretChain(t, id, p)`, `centreOfMass` exported. `GunState.slot` is the turret id. All turret guns still share `damage.guns.turret` via `gunKey` (Task 5 replaces it). `damage.ts` `enterTank`/`applyShell` still use the first turret's pivot (Task 5). `ui/fight.ts` still poses one turret from `turretYaw` and fires via the old path (Task 7 must use `fireTurrets()` and `turretYaws`). Turrets have no yaw limits (360 degrees).
+
 ## Task 5: Damage and crew
 Files: `damage.ts`, tests. `guns` HP per slot; `hit.solid` names the turret; a turret hit continues into
 its parent turret or hull through the ring; alive while any gun or the drive works.
