@@ -452,6 +452,44 @@ function overlapsTrackLoop(loop: [number, number][], z: [number, number], y: [nu
   return loop.some(([pz, py]) => pz >= z[0] && pz <= z[1] && py >= y[0] && py <= y[1]);
 }
 
+/** Distance from a point to a segment. */
+function distToSegment(pz: number, py: number, [az, ay]: [number, number], [bz, by]: [number, number]): number {
+  const dz = bz - az;
+  const dy = by - ay;
+  const len2 = dz * dz + dy * dy;
+  const t = len2 > 0 ? Math.min(1, Math.max(0, ((pz - az) * dz + (py - ay) * dy) / len2)) : 0;
+  return Math.hypot(pz - (az + t * dz), py - (ay + t * dy));
+}
+
+/** True if segment a-b crosses (or lies in) the rectangle. */
+function segmentHitsRect(a: [number, number], b: [number, number], z: [number, number], y: [number, number]): boolean {
+  const inRect = ([pz, py]: [number, number]) => pz >= z[0] && pz <= z[1] && py >= y[0] && py <= y[1];
+  if (inRect(a) || inRect(b)) return true;
+  const corners: [number, number][] = [[z[0], y[0]], [z[1], y[0]], [z[1], y[1]], [z[0], y[1]]];
+  const cross = (o: [number, number], p: [number, number], q: [number, number]) => (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0]);
+  return corners.some((c, i) => {
+    const d = corners[(i + 1) % 4];
+    const d1 = cross(a, b, c), d2 = cross(a, b, d), d3 = cross(c, d, a), d4 = cross(c, d, b);
+    return d1 * d2 < 0 && d3 * d4 < 0;
+  });
+}
+
+/** True if the box touches the thin band of a wrap track: any loop edge thickened by `thickness`. */
+function overlapsTrackBand(loop: [number, number][], z: [number, number], y: [number, number], thickness: number): boolean {
+  const corners: [number, number][] = [[z[0], y[0]], [z[1], y[0]], [z[1], y[1]], [z[0], y[1]]];
+  return loop.some((a, i) => {
+    const b = loop[(i + 1) % loop.length];
+    return segmentHitsRect(a, b, z, y) ||
+      corners.some(([cz, cy]) => distToSegment(cz, cy, a, b) <= thickness) ||
+      // segment ends near the rectangle
+      [a, b].some(([pz, py]) => {
+        const nz = Math.min(z[1], Math.max(z[0], pz));
+        const ny = Math.min(y[1], Math.max(y[0], py));
+        return Math.hypot(pz - nz, py - ny) <= thickness;
+      });
+  });
+}
+
 /** At most one sponson per side, each on the hull, inside its length and clear of the track. */
 function checkSponsons(errors: string[], d: Design, hull: Solid[]): void {
   const list = sponsonsOf(d);
@@ -484,8 +522,10 @@ function checkSponsons(errors: string[], d: Design, hull: Solid[]): void {
       continue;
     }
     const reach = Math.max(...sponsonSolid(d, s).faces.flatMap((f) => f.verts.map((v) => Math.abs(v[0]))));
-    if (reach > box.max[0] + TRACK_GAP + EPS &&
-      overlapsTrackLoop(loop, [s.z - SPONSON_HALF_LENGTH, s.z + SPONSON_HALF_LENGTH], [s.y - SPONSON_HALF_HEIGHT, s.y + SPONSON_HALF_HEIGHT])) {
+    const zr: [number, number] = [s.z - SPONSON_HALF_LENGTH, s.z + SPONSON_HALF_LENGTH];
+    const yr: [number, number] = [s.y - SPONSON_HALF_HEIGHT, s.y + SPONSON_HALF_HEIGHT];
+    const hits = d.running.style === 'wrap' ? overlapsTrackBand(loop, zr, yr, TRACK_THICKNESS) : overlapsTrackLoop(loop, zr, yr);
+    if (reach > box.max[0] + TRACK_GAP + EPS && hits) {
       errors.push(`${label} bulge overlaps the track.`);
     }
   }

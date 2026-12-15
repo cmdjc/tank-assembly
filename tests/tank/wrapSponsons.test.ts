@@ -21,12 +21,33 @@ const wrapTank = (s: Sponson): Design => {
 const trackErrors = (d: Design) => validate(d).filter((e) => e.includes('overlaps the track'));
 
 describe('sponsons on a wrap track', () => {
-  it('flags a sponson whose height lies inside the loop', () => {
-    expect(trackErrors(wrapTank(sponson()))).toHaveLength(1);
+  it('allows a sponson inside the loop and clear of the track band', () => {
+    expect(trackErrors(wrapTank(sponson()))).toEqual([]);
   });
 
-  it('allows a sponson that does not reach out to the track', () => {
-    expect(trackErrors(wrapTank(sponson({ bulge: 0.01 })))).toEqual([]);
+  it('flags a sponson crossing the belly run of the track', () => {
+    expect(trackErrors(wrapTank(sponson({ y: 0.45 })))).toHaveLength(1);
+  });
+
+  it('lets a Mark V style sponson sit mid-hull inside the rhomboid', () => {
+    const d = leePreset();
+    const shape: Shape = [
+      { z: 4, y: 0.2, w: 1 }, { z: 3, y: 1.9, w: 1 }, { z: -3, y: 1.9, w: 1 },
+      { z: -4, y: 0.2, w: 1 }, { z: -2.5, y: 0, w: 1 }, { z: 2.5, y: 0, w: 1 },
+    ];
+    const mk = (side: 'left' | 'right', y: number, z = 0): Sponson =>
+      ({ side, z, y, bulge: 0.7, gun: { caliber: 57, length: 23, mantlet: 15 }, armor: 12 });
+    const build = (y: number, z = 0): Design => ({
+      ...d, turrets: [], hull: { ...d.hull, shape, upper: null }, running: { ...d.running, style: 'wrap' },
+      sponsons: [mk('left', y, z), mk('right', y, z)],
+    });
+    expect(trackErrors(build(1.0))).toEqual([]);
+    expect(trackErrors(build(1.85)).length).toBeGreaterThan(0);
+    expect(() => validate(build(1.0, 3.6))).not.toThrow();
+    const nose = validate(build(1.0, 3.6));
+    expect(nose.some((e) => e.includes('overlaps the track') || e.includes('within the hull length') || e.includes('length position'))).toBe(true);
+    const bad = { ...build(1.0), hull: { ...d.hull, shape: [{ z: NaN, y: Infinity, w: 1 }, { z: 0, y: 0, w: 1 }] as Shape, upper: null } };
+    expect(() => validate(bad)).not.toThrow();
   });
 
   it('still lets the wheels style judge by its wheel loop', () => {
