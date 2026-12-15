@@ -8,7 +8,7 @@ Branch: `feat/multi-turret`. Status: in progress.
 - [x] Task 3: Mounting, parts, nets and concealment per turret
 - [ ] Task 4: Sim and combat (yaw per turret, fire all, hits through the chain)
 - [ ] Task 5: Damage and crew per turret gun
-- [ ] Task 6: Rendering (meshes, camo)
+- [x] Task 6: Rendering (meshes, camo)
 - [ ] Task 7: Fight UI, HUD, sights and views
 - [ ] Task 8: Builder model and UI (turret list, add/remove/reparent)
 - [ ] Task 9: README, e2e, balance pass

@@ -336,7 +336,11 @@ export function smokeMuzzles(v: { smoke: THREE.Group | null }): { pos: THREE.Vec
 }
 
 /** Hides a knocked-off bunch (by its id) or net ('net-hull', 'net-turret'). */
-export function hideCamo(v: { foliage: Map<string, THREE.Object3D>; nets: Partial<Record<NetPart, THREE.Object3D>> }, id: string): void {
+export function hideCamo(v: { foliage: Map<string, THREE.Object3D>; nets: Partial<Record<NetPart, THREE.Object3D>>; turretNets?: Map<string, THREE.Object3D> }, id: string): void {
+  if (id === 'net-turret' && v.turretNets?.size) {
+    for (const n of v.turretNets.values()) n.visible = false;
+    return;
+  }
   const o = v.foliage.get(id) ?? (id === 'net-hull' ? v.nets.hull : id === 'net-turret' ? v.nets.turret : undefined);
   if (o) o.visible = false;
 }
