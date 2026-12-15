@@ -53,6 +53,8 @@ its parent turret or hull through the ring; alive while any gun or the drive wor
 ## Task 6: Rendering
 Files: `render/tankMesh.ts`, `camoMesh.ts`. One group per turret, nested under its parent's group, yaw per turret.
 
+Note (Task 6 merged): `TankVisual` has `turrets`, `turretGuns`, `turretNets` maps keyed by turret id, plus `setTurretYaw(v, id, yaw)` (relative to parent) and `setTurretPitch(v, id, pitch)`; `v.turret`/`v.turretGun` still mean the first turret. Task 7 (fight.ts) and Task 8 (viewEdit.ts) must switch to the maps. Smoke launchers stay on the first turret.
+
 ## Task 7: Fight UI, HUD, sights
 Files: `ui/fight.ts`, `hudModel.ts`, `views.ts`, `lastChance.ts`. Fire every gun; one landing ring per gun;
 crew views and sights use the gun the part belongs to; movement-limit message names the turret.
