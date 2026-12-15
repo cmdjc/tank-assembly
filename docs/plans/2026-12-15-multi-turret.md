@@ -39,6 +39,8 @@ Files: `mounting.ts`, `concealment.ts`, `camo.ts`, `spotting.ts`, `partHit.ts`, 
 Parts, internals and foliage mount to any turret by id; refitting follows each turret; nets and the
 size/height figures count every turret (the highest roof).
 
+Note (Task 3 merged): `Looker.turretYaws` (optional, each turret's yaw relative to its parent) is how spotting places parts; Task 4 must fill it from the sim. A turret net's mass counts once while it loads every turret. `defaultParts` adds one sight per turret (`sight-turret` for the first, `sight-<id>` for others). `deckY`/`turretPivot` still use the first turret.
+
 ## Task 4: Sim and combat
 Files: `sim/world.ts`, `sim/combat.ts`. `turretYaw` becomes per turret; chain frames compose; the
 aim loop turns each turret toward the cursor; fire-all; shells test every turret solid; mass centre
