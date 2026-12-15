@@ -5,7 +5,7 @@ import { BEAM, maxCaliber } from '../tank/design';
 import { boundsOf, hullSolids, plateThickness } from '../tank/geometry';
 import { CUPOLA_SPECS, DRIVER_SPECS, SIGHT_SPECS, type PartSpec } from '../tank/optics';
 import { ammoSpec, engineSpec, fuelSpec, gunSpec } from '../tank/parts';
-import { casematePreset, leePreset, scoutPreset } from '../tank/presets';
+import { casematePreset, leePreset, markVPreset, scoutPreset } from '../tank/presets';
 import { runningLayout } from '../tank/running';
 import { listDesigns, loadDesign, saveDesign, SLOT_COUNT } from '../tank/storage';
 import { MAX_FOLIAGE, MAX_PAINT_COLORS, netParts, SMOKE_SPECS } from '../tank/camo';
@@ -112,6 +112,7 @@ const PRESETS = [
   { id: 'scout', label: 'Scout', make: scoutPreset },
   { id: 'casemate', label: 'Assault gun', make: casematePreset },
   { id: 'lee', label: 'Lee', make: leePreset },
+  { id: 'markv', label: 'Mark V', make: markVPreset },
 ];
 
 /** The places a part can be fitted, with the types that go in each. */
