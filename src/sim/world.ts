@@ -1,4 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat';
+import { firstTurretId, turretsOf } from '../tank/turrets';
 import { coverLeft, SMOKE_SPECS } from '../tank/camo';
 import { concealment, type Concealment } from '../tank/concealment';
 import { computeStats, maxCaliber, turretPivot, type Stats } from '../tank/design';
@@ -179,14 +180,15 @@ function centreOfMass(d: Design, hull: Solid[], stats: Stats): V3 {
       [0, 0, 0],
     ),
   );
-  if (d.turret) {
-    plates(turretSolidOf(d), d.turret.armor, pivot);
-    put(gunSpec(d.turret.gun).mass, add(pivot, [0, d.turret.gunY, 0]));
+  const turret = turretsOf(d)[0];
+  if (turret) {
+    plates(turretSolidOf(d), turret.armor, pivot);
+    put(gunSpec(turret.gun).mass, add(pivot, [0, turret.gunY, 0]));
   }
   if (d.casemate) put(gunSpec(d.casemate.gun).mass, [0, d.casemate.y, max[2]]);
   for (const i of d.internals) {
     const spec = i.kind === 'engine' ? engineSpec(i) : i.kind === 'fuel' ? fuelSpec(i) : ammoSpec(i, maxCaliber(d));
-    put(spec.mass, i.mount === 'turret' ? add(i.pos, pivot) : i.pos);
+    put(spec.mass, i.mount !== 'hull' ? add(i.pos, pivot) : i.pos);
   }
   // What is left of the total is the running gear, level with the wheel centres.
   put(Math.max(0, stats.mass - total), [0, min[1], (min[2] + max[2]) / 2]);
@@ -326,7 +328,7 @@ export class SimTank {
     this.turretTurnRate = this.stats.turretTurnRate;
     this.hullSolids = solids;
     this.turretSolid = turretSolidOf(design);
-    this.turretOrigin = mountPoint(design, { body: 'turret', pos: [0, 0, 0], normal: [0, 0, 1] });
+    this.turretOrigin = mountPoint(design, { body: firstTurretId(design), pos: [0, 0, 0], normal: [0, 0, 1] });
     this.sightPoints = samplePoints(design, this.turretOrigin);
     this.burn = design.internals.reduce((sum, i) => sum + (i.kind === 'engine' ? engineSpec(i).burn : 0), 0);
 
@@ -471,7 +473,7 @@ export class SimTank {
 
   /** The way the launchers fire, as a ground-plane heading: the turret's, or the hull's without one. */
   smokeHeading(): number {
-    const yaw = this.design.turret ? this.turretYaw : 0;
+    const yaw = turretsOf(this.design)[0] ? this.turretYaw : 0;
     const [from, to] = [this.toWorld([0, 0, 0]), this.toWorld([Math.sin(yaw), 0, Math.cos(yaw)])];
     return Math.atan2(to[0] - from[0], to[2] - from[2]);
   }

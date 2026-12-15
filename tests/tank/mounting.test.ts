@@ -31,7 +31,7 @@ describe('fitted parts of the stock tanks', () => {
       expect(of(d, 'driver')).toHaveLength(1);
       expect(of(d, 'cupola')).toHaveLength(1);
       expect(of(d, 'sight').map((s) => s.gun).sort()).toEqual(
-        [d.casemate ? 'casemate' : null, d.turret ? 'turret' : null].filter(Boolean),
+        [d.casemate ? 'casemate' : null, d.turrets[0] ? 't1' : null].filter(Boolean),
       );
       for (const p of d.parts) expect(onSurface(d, p), p.id).toBe(true);
       expect(validate(d)).toEqual([]);
@@ -44,7 +44,7 @@ describe('mounting', () => {
     const d = scoutPreset();
     const pivot = turretPivot(d)!;
     const c = cupola(d);
-    expect(c.mount.body).toBe('turret');
+    expect(c.mount.body).toBe('t1');
     expect(mountPoint(d, c.mount)).toEqual(c.mount.pos.map((v, i) => v + pivot[i]));
     expect(mountPoint(d, driver(d).mount)).toEqual(driver(d).mount.pos);
   });
@@ -63,15 +63,15 @@ describe('mounting', () => {
     const d = scoutPreset();
     const pivot = turretPivot(d)!;
     const m = snapToSurface(d, cupola(d), [0, pivot[1] + 2, pivot[2]])!;
-    expect(m.body).toBe('turret');
+    expect(m.body).toBe('t1');
     expect(m.pos[1]).toBeCloseTo(0.55);
     expect(onSurface(d, { ...cupola(d), mount: m })).toBe(true);
   });
 
   it('keeps a turret gun sight on the turret and a hull gun sight on the hull', () => {
     const d = leePreset();
-    const [turretSight, hullSight] = ['turret', 'casemate'].map((g) => of(d, 'sight').find((s) => s.gun === g)!);
-    expect(snapToSurface(d, turretSight, [0, 0, 3])!.body).toBe('turret');
+    const [turretSight, hullSight] = ['t1', 'casemate'].map((g) => of(d, 'sight').find((s) => s.gun === g)!);
+    expect(snapToSurface(d, turretSight, [0, 0, 3])!.body).toBe('t1');
     expect(['hull', 'upper']).toContain(snapToSurface(d, hullSight, [0, 3, 0])!.body);
   });
 
@@ -85,7 +85,7 @@ describe('mounting', () => {
     expect(at([1.5, 0.5, 2])).toBe(false); // beside the plate
     expect(at([0, 0.5, 2], [1, 0, 0])).toBe(false); // wrong way round
     expect(at([0, 0.5, -2], [0, 0, -1])).toBe(false); // a viewport does not look backwards
-    expect(onSurface(d, { ...p, mount: { body: 'turret', pos: [0, 0.5, 2], normal: [0, 0, 1] } })).toBe(false);
+    expect(onSurface(d, { ...p, mount: { body: 't1', pos: [0, 0.5, 2], normal: [0, 0, 1] } })).toBe(false);
   });
 
   it('counts a shallow glacis as a front plate, though the deck is not one', () => {
@@ -114,8 +114,8 @@ describe('mounting', () => {
     // The superstructure roof inside the ring.
     expect(onSurface(d, { ...c, mount: { body: 'upper', pos: [0, 1.45, -0.3], normal: up } })).toBe(false);
     expect(onSurface(d, { ...c, mount: { body: 'upper', pos: [0, 1.45, -1.2], normal: up } })).toBe(true);
-    const snapped = snapToSurface({ ...d, turret: d.turret }, c, [0, 1.45, -0.3], up)!;
-    if (snapped.body !== 'turret') expect(onSurface(d, { ...c, mount: snapped })).toBe(true);
+    const snapped = snapToSurface({ ...d }, c, [0, 1.45, -0.3], up)!;
+    if (snapped.body !== 't1') expect(onSurface(d, { ...c, mount: snapped })).toBe(true);
   });
 });
 
@@ -151,7 +151,7 @@ describe('resnapParts', () => {
       const cheek = { depth: 1.5, width: 0.9 };
       d.hull.cheek = cheek;
       if (d.hull.upper) d.hull.upperCheek = cheek;
-      if (d.turret) d.turret.cheek = { depth: 0.6, width: 0.45 };
+      if (d.turrets[0]) d.turrets[0].cheek = { depth: 0.6, width: 0.45 };
       const out = resnapParts(d);
       for (const p of out.parts) expect(onSurface(out, p), `${d.name} ${p.id}`).toBe(true);
     }
@@ -159,7 +159,7 @@ describe('resnapParts', () => {
 
   it('drops the sight of a removed gun and moves the cupola off a removed turret', () => {
     const d = leePreset();
-    d.turret = null;
+    d.turrets = [];
     const out = resnapParts(d);
     expect(of(out, 'sight').map((s) => s.gun)).toEqual(['casemate']);
     expect(['hull', 'upper']).toContain(cupola(out).mount.body);
@@ -169,7 +169,7 @@ describe('resnapParts', () => {
   it('moves parts off a removed superstructure', () => {
     const d = leePreset();
     d.hull.upper = null;
-    d.turret = null;
+    d.turrets = [];
     d.parts.find((p) => p.kind === 'driver')!.mount = { body: 'upper', pos: [-0.4, 1.1, 1.4], normal: [0, 0.7, 0.7] };
     const out = resnapParts(d);
     expect(driver(out).mount.body).toBe('hull');

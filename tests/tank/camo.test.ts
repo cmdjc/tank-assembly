@@ -107,7 +107,7 @@ describe('foliage mounts', () => {
       expect(onSurface(d, f)).toBe(true);
       expect(f.mount.normal[1]).toBeGreaterThanOrEqual(-0.3);
     }
-    expect(bunch(d, 'f', [0.3, 9, 0], [0, 1, 0]).mount.body).toBe('turret');
+    expect(bunch(d, 'f', [0.3, 9, 0], [0, 1, 0]).mount.body).toBe('t1');
     expect(partName(bunch(d, 'f', [9, 0.6, 0]))).toBe('Foliage "f"');
   });
 
@@ -312,7 +312,7 @@ describe('camouflage in the builder', () => {
     expect(m.design.foliage).toEqual([d.foliage[1]]);
     expect(m.design.nets).toBe('hull');
     m.setTurret(true);
-    expect(m.design.foliage.map((f) => [f.id, f.mount.body])).toEqual([['foliage-2', 'hull'], ['foliage-1', 'turret']]);
+    expect(m.design.foliage.map((f) => [f.id, f.mount.body])).toEqual([['foliage-2', 'hull'], ['foliage-1', 't1']]);
     expect(m.design.foliage.every((f) => onSurface(m.design, f))).toBe(true);
     expect(mountPoint(m.design, m.design.foliage[1].mount)[0]).toBeGreaterThan(0.4);
     expect(m.design.nets).toBe('both');

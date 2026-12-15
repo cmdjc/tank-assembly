@@ -44,11 +44,11 @@ function boxDesign(halfLength: number, height: number): Design {
     { z: -halfLength, y: 0, w: 0.5 },
   ];
   return withParts({
-    version: 2,
+    version: 3,
     name: 'Box',
     hull: { shape, upper: null, armor: { front: 20, side: 15, rear: 15, top: 10 } },
     running: { wheelCount: 3, wheelRadius: 0.2, wheelStyle: 'large', sprocket: 'rear', trackWidth: 0.25, ends: { front: { z: 0, y: 0 }, rear: { z: 0, y: 0 } } },
-    turret: null,
+    turrets: [],
     casemate: { gun: { caliber: 20, length: 20, mantlet: 20 }, y: 0.4 },
     internals: [
       { id: 'engine', kind: 'engine', pos: [0, 0.25, -halfLength + 0.25], axis: 'z', mount: 'hull', cylinders: 2, bore: 100, stroke: 80 },
@@ -213,7 +213,7 @@ describe('SimWorld', () => {
 
   it('thicker turret armor raises the centre of mass', async () => {
     const heavy = scoutPreset();
-    heavy.turret!.armor = { front: 150, side: 150, rear: 150, top: 100 };
+    heavy.turrets[0].armor = { front: 150, side: 150, rear: 150, top: 100 };
     const a = await settled();
     const b = await settled(heavy);
     expect(b.t.toLocal(b.t.centerOfMass())[1]).toBeGreaterThan(a.t.toLocal(a.t.centerOfMass())[1] + 0.1);

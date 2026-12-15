@@ -54,7 +54,8 @@ interface InternalBase {
   /** Centre. */
   pos: V3;
   axis: 'x' | 'z';
-  mount: 'hull' | 'turret';
+  /** 'hull', or the id of the turret it sits in. */
+  mount: 'hull' | string;
 }
 
 export type Internal =
@@ -63,6 +64,10 @@ export type Internal =
   | (InternalBase & { kind: 'ammo'; rounds: number });
 
 export interface Turret {
+  /** Unique among the design's turrets; a gun mounted in it uses this as its slot. */
+  id: string;
+  /** What it stands on: null for the hull deck, else another turret's id. */
+  parent: string | null;
   /** Local coordinates: origin at the ring centre, y = 0 at the base. */
   shape: Shape;
   ringZ: number;
@@ -78,14 +83,15 @@ export interface Casemate {
   y: number;
 }
 
-export type GunSlot = 'turret' | 'casemate';
+/** 'casemate', or the id of the turret that carries the gun. */
+export type GunSlot = 'casemate' | string;
 
 export type ViewportType = 'slit' | 'visor' | 'periscope' | 'block';
 export type CupolaType = 'hatch' | 'slit' | 'periscope' | 'ring' | 'armored';
 export type SightType = 'telescopic' | 'iron' | 'periscope' | 'rangefinder' | 'armored';
 
-/** The body a part is bolted to: lower hull, superstructure or turret. */
-export type PartBody = 'hull' | 'upper' | 'turret';
+/** The body a part is bolted to: lower hull, superstructure, or a turret by id. */
+export type PartBody = 'hull' | 'upper' | string;
 
 export interface Mount {
   body: PartBody;
@@ -145,12 +151,12 @@ export interface Cover {
 }
 
 export interface Design {
-  version: 2;
+  version: 3;
   name: string;
   /** `upper` is an optional superstructure block, in hull coordinates, with the hull's armor. */
   hull: { shape: Shape; upper: Shape | null; armor: Armor; cheek?: Cheek; upperCheek?: Cheek };
   running: Running;
-  turret: Turret | null;
+  turrets: Turret[];
   casemate: Casemate | null;
   internals: Internal[];
   parts: Part[];

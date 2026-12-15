@@ -75,7 +75,7 @@ describe('foliage and nets knocked off by hits', () => {
 
   it('turret bunches turn with the turret', async () => {
     const d = scoutPreset();
-    d.foliage = [{ id: 'side', kind: 'foliage', scale: 1, mount: { body: 'turret', pos: [1.5, 0.3, 0], normal: [1, 0, 0] } }];
+    d.foliage = [{ id: 'side', kind: 'foliage', scale: 1, mount: { body: 't1', pos: [1.5, 0.3, 0], normal: [1, 0, 0] } }];
     const { t } = await setup(d);
     const pivot = t.turretPivotLocal()!;
     const where = (): V3 => foliageSphere(d.foliage[0]).center;

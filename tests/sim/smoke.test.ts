@@ -94,7 +94,7 @@ describe('smoke in the sim', () => {
     expect(w.sees(a, b)).toBe(false);
     expect(w.sees(b, a)).toBe(false);
     expect(a.wouldSee(b, true)).toBe(false);
-    b.fire('turret');
+    b.fire('t1');
     w.shells = [];
     expect(looks(w, a, b)).toBe(false);
     run(w, SMOKE.LIFE - 3);
@@ -113,7 +113,7 @@ describe('smoke in the sim', () => {
     expect(w.sees(a, b)).toBe(false);
     const hits: HitEvent[] = [];
     w.onHit = (e) => hits.push(e);
-    expect(a.fire('turret')).toBe(true);
+    expect(a.fire('t1')).toBe(true);
     run(w, 1);
     expect(hits.map((e) => e.target)).toContain(b.uid);
   });
@@ -124,7 +124,7 @@ describe('smoke in the sim', () => {
     a.aimAt(b.toWorld([0, 0.8, 0]));
     run(w, 2);
     b.ammo = 0;
-    a.fire('turret');
+    a.fire('t1');
     run(w, 1);
     expect(b.sinceHit()).toBeLessThan(1);
     expect(a.sinceHit()).toBe(Infinity);
@@ -191,7 +191,7 @@ describe('enemies and smoke', () => {
     const rounds = e.ammo;
     run(w, 6, [ctl]);
     expect(w.sees(e, p)).toBe(false);
-    expect(w.blocked(e.muzzle('turret')!.pos, p.toWorld([0, 0.8, 0]))).toBe(true);
+    expect(w.blocked(e.muzzle('t1')!.pos, p.toWorld([0, 0.8, 0]))).toBe(true);
     expect(e.ammo).toBe(rounds);
   });
 
