@@ -68,7 +68,7 @@ describe('hit resolution', () => {
 
   it('a barrel hit disables the gun before the armor is touched', async () => {
     const { w, t } = await setup();
-    const m = t.muzzle('turret')!;
+    const m = t.muzzle('t1')!;
     // Shoot down the barrel from the front: the muzzle end is crossed first.
     const start = t.toLocal([m.pos[0] + m.dir[0] * 5, m.pos[1] + m.dir[1] * 5, m.pos[2] + m.dir[2] * 5]);
     const local = t.toLocal([m.pos[0] + m.dir[0] * 4, m.pos[1] + m.dir[1] * 4, m.pos[2] + m.dir[2] * 4]);
@@ -79,7 +79,7 @@ describe('hit resolution', () => {
     expect(t.guns[0].disabled).toBe(false);
     shoot(w, t, start, dir, { damage: 50 });
     expect(t.guns[0].disabled).toBe(true);
-    expect(t.fire('turret')).toBe(false);
+    expect(t.fire('t1')).toBe(false);
     expect(t.status().canFire.turret).toBe(false);
   });
 
@@ -111,7 +111,7 @@ describe('hit resolution', () => {
     expect(hits[0].damaged).toContain('Ammo rack');
     expect(hits[0].killed).toBe(true);
     expect(t.dead).toBe(true);
-    expect(t.fire('turret')).toBe(false);
+    expect(t.fire('t1')).toBe(false);
   });
 
   it('no explosion when the roll is high', async () => {

@@ -5,6 +5,7 @@
 // are solid where their level models are (partShape.ts). A cupola sits over a hole in the roof; the rest
 // are fittings on whole armor. All points here are in the frame of the part's mount (turret parts: turret
 // coordinates).
+import { isTurretSlot, turretsOf } from './turrets';
 import { MOUNT_TOLERANCE } from './mounting';
 import { partSpec, type PartSize } from './optics';
 import { size as scaleOf } from './parts';
@@ -174,6 +175,6 @@ export function openingBelow(p: Part, from: V3, dir: V3): V3 | null {
 export function partLabel(d: Design, p: Part): string {
   if (p.kind === 'driver') return 'Viewport';
   if (p.kind === 'cupola') return 'Cupola';
-  if (!d.turret || !d.casemate) return 'Gun sight';
-  return p.gun === 'turret' ? 'Turret sight' : 'Hull sight';
+  if (!turretsOf(d)[0] || !d.casemate) return 'Gun sight';
+  return isTurretSlot(p.gun) ? 'Turret sight' : 'Hull sight';
 }

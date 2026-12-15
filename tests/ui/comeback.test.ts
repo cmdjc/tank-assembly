@@ -10,7 +10,7 @@ test('a second gun keeps the crew in play and the enemy gets only one comeback',
     const player = world.spawnOnGround(leePreset(), [0, 0, 0], 'player');
     const enemy = world.spawnOnGround(scoutPreset(), [0, 0, 50], 'enemy');
     const rule = new LastChance();
-    player.damage.guns.turret = 0;
+    player.damage.guns.t1 = 0;
     expect(rule.step(player, [enemy], false, 12)).toBeUndefined();
     expect(rule.message).toBe('');
     enemy.ammo = 0;

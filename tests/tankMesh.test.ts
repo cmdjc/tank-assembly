@@ -40,14 +40,14 @@ describe('buildDesignMesh', () => {
     const cheeked = (): Design => {
       const d = leePreset();
       d.hull.cheek = { depth: 0.6, width: 0.4 };
-      d.turret!.cheek = { depth: 0.4, width: 0.3 };
+      d.turrets[0].cheek = { depth: 0.4, width: 0.3 };
       return d;
     };
     for (const preset of [...PRESETS, cheeked]) {
       const d = preset();
       const v = buildDesignMesh(d);
       expectVertsInSolid(mesh(v.root, 'hull'), lowerSolid(d)!);
-      if (d.turret) expectVertsInSolid(mesh(v.turret!, 'turretHull'), turretSolidOf(d)!);
+      if (d.turrets[0]) expectVertsInSolid(mesh(v.turret!, 'turretHull'), turretSolidOf(d)!);
     }
   });
 
@@ -68,7 +68,7 @@ describe('buildDesignMesh', () => {
       expect(g.position.y).toBeCloseTo(y);
       expect(g.position.z).toBeCloseTo(hit.point[2]);
     };
-    check(v.turretGun!, d.turret!.shape, d.turret!.gunY);
+    check(v.turretGun!, d.turrets[0].shape, d.turrets[0].gunY);
     check(v.casemateGun!, d.hull.shape, d.casemate!.y);
     expect(v.turretGun!.parent).toBe(v.turret);
     expect(v.casemateGun!.parent).toBe(v.root);
@@ -78,7 +78,7 @@ describe('buildDesignMesh', () => {
     const d = leePreset();
     const v = buildDesignMesh(d);
     const guns = [
-      [v.turretGun!, d.turret!.gun],
+      [v.turretGun!, d.turrets[0].gun],
       [v.casemateGun!, d.casemate!.gun],
     ] as const;
     for (const [group, gun] of guns) {
@@ -142,7 +142,7 @@ describe('buildDesignMesh', () => {
 
   it('adds internals only in x-ray, matching their boxes, with see-through armor', () => {
     const d = scoutPreset();
-    d.internals.push({ id: 'rack', kind: 'ammo', pos: [0, 0.2, -0.3], axis: 'x', mount: 'turret', rounds: 4 });
+    d.internals.push({ id: 'rack', kind: 'ammo', pos: [0, 0.2, -0.3], axis: 'x', mount: 't1', rounds: 4 });
     const closed = buildDesignMesh(d);
     expect(closed.internals.size).toBe(0);
     expect((mesh(closed.root, 'hull').material as THREE.Material).transparent).toBe(false);
@@ -154,7 +154,7 @@ describe('buildDesignMesh', () => {
     }
     for (const i of d.internals) {
       const m = v.internals.get(i.id)!;
-      expect(m.parent).toBe(i.mount === 'turret' ? v.turret : v.root);
+      expect(m.parent).toBe(i.mount !== 'hull' ? v.turret : v.root);
       const b = localBox(m);
       const want = internalBox(i, d);
       b.min.toArray().forEach((n, a) => expect(n).toBeCloseTo(want.min[a], 5));
@@ -185,7 +185,7 @@ describe('buildDesignMesh', () => {
   it('builds invalid designs with finite geometry instead of throwing', () => {
     const broken: Design = leePreset();
     broken.hull.shape = broken.hull.shape.slice(0, 3);
-    broken.turret!.shape = [];
+    broken.turrets[0].shape = [];
     broken.running.wheelCount = Number.NaN;
     broken.running.wheelRadius = Number.NaN;
     broken.casemate!.y = 50;

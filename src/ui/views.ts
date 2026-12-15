@@ -3,7 +3,7 @@
 // +x (left of a tank facing +z), pitch positive up.
 import { obstruction } from '../tank/obstruction';
 import { partSpec, partView, type View } from '../tank/optics';
-import { partLabel } from '../tank/partHit';
+import { gunSlots, sightLabel } from './hudModel';
 import type { Eye } from '../tank/spotting';
 import type { Cover, Design, Part, V3 } from '../tank/types';
 import { lookKeeping, magnification, rayThrough, ZOOM, type Look } from './zoom';
@@ -36,9 +36,8 @@ export const CREW = {
 
 const KEYS: Record<string, ViewName> = { Digit1: 'chase', Digit2: 'driver', Digit3: 'commander', Digit4: 'gunner' };
 
-/** The gun sights, the turret's first. */
-const sightsOf = (d: Design): Part[] =>
-  (['turret', 'casemate'] as const).flatMap((gun) => d.parts.filter((p) => p.kind === 'sight' && p.gun === gun));
+/** The gun sights: each turret's in turret order, then the hull gun's. */
+export const sightsOf = (d: Design): Part[] => gunSlots(d).flatMap((gun) => d.parts.filter((p) => p.kind === 'sight' && p.gun === gun));
 
 /** The view after a key press; `current` itself for keys that do not choose one. */
 export function chooseView(current: ViewChoice, code: string, d: Design): ViewChoice {
@@ -74,7 +73,7 @@ export function station(d: Design, parts: Readonly<Record<string, number>>, open
         : ['Gunner', 'gun sight', sightsOf(d)[choice.sight]];
   if (!part) return { status: 'missing', part: null, view: null, title: position, message: `Nothing to see: no ${fitting} is fitted.`, loss: 0 };
   const name = partSpec(part).name;
-  const gun = part.kind === 'sight' && d.turret && d.casemate ? `, ${partLabel(d, part).toLowerCase()}` : '';
+  const gun = part.kind === 'sight' && gunSlots(d).length > 1 ? `, ${sightLabel(d, part).toLowerCase()}` : '';
   const view = partView(part, open);
   const loss = cover ? obstruction(part, cover) : 0;
   const obstructed = loss > 0 ? ` (${Math.round(loss * 100)}% obstructed)` : '';

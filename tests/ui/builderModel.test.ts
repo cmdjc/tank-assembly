@@ -56,7 +56,7 @@ describe('BuilderModel', () => {
     expect(m.movePoint('hull', 0, { z: 99, w: 0.01 })).toBe(true);
     expect(m.design.hull.shape[0]).toEqual({ z: 4, y: 0, w: 0.5 });
     expect(m.movePoint('turret', 0, { z: 99 })).toBe(true);
-    expect(m.design.turret!.shape[0].z).toBe(2);
+    expect(m.design.turrets[0].shape[0].z).toBe(2);
   });
 
   it('refuses turret edits without a turret', () => {
@@ -192,7 +192,7 @@ describe('superstructure, barrel and track end editing', () => {
   it('sets the gun length clamped, rejects non-finite values and is one undo step', () => {
     const m = new BuilderModel(leePreset());
     expect(m.setGunLength('turret', 1000)).toBe(true);
-    expect(m.design.turret!.gun.length).toBe(70);
+    expect(m.design.turrets[0].gun.length).toBe(70);
     expect(m.setGunLength('casemate', -5)).toBe(true);
     expect(m.design.casemate!.gun.length).toBe(20);
     const before = JSON.stringify(m.design);
@@ -203,7 +203,7 @@ describe('superstructure, barrel and track end editing', () => {
     for (const v of [30, 35, 40]) m.setGunLength('turret', v);
     m.endDrag();
     m.undo();
-    expect(m.design.turret!.gun.length).toBe(70);
+    expect(m.design.turrets[0].gun.length).toBe(70);
     expect(new BuilderModel(casematePreset()).setGunLength('turret', 40)).toBe(false);
   });
 
@@ -269,7 +269,7 @@ describe('BuilderModel cheeks', () => {
     m.setCheek('upper', { depth: 0.5, width: 0.3 });
     m.setCheek('turret', { depth: 0.2, width: 0.2 });
     expect(m.design.hull.upperCheek).toEqual({ depth: 0.5, width: 0.3 });
-    expect(m.design.turret!.cheek).toEqual({ depth: 0.2, width: 0.2 });
+    expect(m.design.turrets[0].cheek).toEqual({ depth: 0.2, width: 0.2 });
     expect(m.design.hull.cheek).toBeUndefined();
   });
 

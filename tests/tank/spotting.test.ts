@@ -25,7 +25,7 @@ const looker = (design: Design, over: Partial<Looker> = {}): Looker => ({
   open: false,
   turretYaw: 0,
   turretOrigin: [0, 1, 0],
-  guns: [{ slot: 'turret', yaw: 0, pitch: 0 }],
+  guns: [{ slot: 't1', yaw: 0, pitch: 0 }],
   toWorld: (p) => p,
   ...over,
 });
@@ -89,7 +89,7 @@ describe('eyesOf', () => {
   it('points a sight along its gun, moving with the turret', () => {
     const d = scoutPreset();
     const sight = part(d, 'sight');
-    const l = looker(d, { turretYaw: Math.PI / 2, guns: [{ slot: 'turret', yaw: Math.PI / 2, pitch: rad(10) }] });
+    const l = looker(d, { turretYaw: Math.PI / 2, guns: [{ slot: 't1', yaw: Math.PI / 2, pitch: rad(10) }] });
     const e = eyesOf(l).find((x) => x.partId === sight.id)!;
     expect(e.forward[0]).toBeCloseTo(Math.cos(rad(10)), 6);
     expect(e.forward[1]).toBeCloseTo(Math.sin(rad(10)), 6);
