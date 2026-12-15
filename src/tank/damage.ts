@@ -29,8 +29,7 @@ export interface DamageState {
   internals: Record<string, number>;
   tracks: { left: number; right: number };
   /**
-   * hp by gun slot: each turret's id, plus 'casemate'. `guns.turret` is a deprecated alias for
-   * the first turret's gun (Task 7 removes its last readers); it is not enumerable.
+   * hp by gun slot: each turret's id, plus 'casemate'.
    */
   guns: Record<string, number>;
   /** Litres left. */
@@ -59,7 +58,7 @@ export interface ShellStats {
 }
 
 export interface Hit {
-  /** 'hull', or the id of the turret struck ('turret' still means the first turret). */
+  /** 'hull', or the id of the turret struck. */
   solid: string;
   face: Face;
   /** In the solid's own frame (turret: turret frame, origin at the ring centre). */
@@ -88,14 +87,6 @@ function gunHpRecord(d: Design): Record<string, number> {
   const guns: Record<string, number> = {};
   for (const t of turretsOf(d)) guns[t.id] = HP.gun;
   guns.casemate = d.casemate ? HP.gun : 0;
-  const first = turretsOf(d)[0]?.id;
-  Object.defineProperty(guns, 'turret', {
-    enumerable: false,
-    get: () => (first !== undefined ? guns[first] : 0),
-    set: (v: number) => {
-      if (first !== undefined) guns[first] = v;
-    },
-  });
   return guns;
 }
 

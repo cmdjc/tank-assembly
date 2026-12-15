@@ -1,7 +1,7 @@
 # Multiple turrets (plan, 2026-12-15)
 
 Spec: `docs/specs/2026-12-15-multi-turret-design.md` · Research: `docs/research/2026-12-15-multi-turret.md`
-Branch: `feat/multi-turret`. Status: in progress.
+Branch: `feat/multi-turret`. Status: complete
 
 - [x] Task 1: Data model migration (behaviour-preserving)
 - [x] Task 2: Geometry, design stats and validation for several turrets
@@ -11,7 +11,7 @@ Branch: `feat/multi-turret`. Status: in progress.
 - [x] Task 6: Rendering (meshes, camo)
 - [x] Task 7: Fight UI, HUD, sights and views
 - [x] Task 8: Builder model and UI (turret list, add/remove/reparent)
-- [ ] Task 9: README, e2e, balance pass
+- [x] Task 9: README, e2e, balance pass
 
 Dependencies: 1 → 2 → 3. After 3: tasks 4, 6 and 8 are independent (4 → 5, 4 → 7). 9 is last.
 Every task keeps `npm run typecheck`, `npm test` and `npm run build` green.
@@ -71,3 +71,5 @@ internals and parts (with a message); all existing turret edits act on the selec
 ## Task 9: Finish
 README (replace the "no multiple turrets" limit, controls, builder), e2e spec for a two-turret tank,
 full suite, build.
+
+Note (Task 9 done): e2e `e2e/multi-turret.spec.ts` builds two side-by-side turrets and a stacked pair through the builder and starts practice level 1 (Quick battle always uses the Scout preset, so the builder route is the one that uses the built design); it checks that one held left click puts both turret guns on reload and spends two rounds. Removed `slotGun` and the `guns.turret` alias; kept `gunKey` (AI fire orders), `isTurretBody`, `isTurretSlot`, `firstTurretId`, `turretSolidOf` (still used by real code).

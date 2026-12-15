@@ -58,12 +58,12 @@ Fight:
 | W / S | Throttle forward / back |
 | A / D | Steer left / right |
 | Mouse | Aim every gun at the 3D point under the cursor (an enemy hull, the ground, a stone or a wall). Ground and cover between the camera and your own tank are ignored |
-| Left click | Fire the turret gun (the hull gun if the tank has no turret) |
+| Left click | Fire every turret gun that is ready (the hull gun if the tank has no turret). Each gun reloads on its own |
 | Right click or Space | Fire the hull gun |
 | 1 | Chase view, from behind and above the tank |
 | 2 | Driver's viewport |
 | 3 | Commander's cupola |
-| 4 | Gunner's sight. With two guns, press 4 again for the other sight |
+| 4 | Gunner's sight. Press 4 again to cycle through the sights, one per gun (each turret's and the hull gun's) |
 | H | Open or close hatches, visors and armoured optics |
 | G or Smoke | Use smoke. Each player gets one use per fight, two with the light upgrade, or three with the heavy upgrade. |
 | White flag | Surrender and count the fight as a loss |
@@ -73,7 +73,7 @@ Fight:
 | M | Toggle sound |
 | Esc | Pause or resume. Select Main menu to leave the match. |
 
-The crosshair follows the cursor. A message appears when the selected gun reaches a movement limit. A ring per gun shows where its shell would land (in the gunner's view the reticle does that; a rangefinder keeps the ring too). A red chevron marks each living enemy your crew can see, since at this range a tank is only a few pixels. In views 1–3, aim follows the cursor immediately. View 4 keeps the simulated turn speed. All views keep the same movement limits. Elevation ranges from -8 to +20 degrees. The turret turns a full circle. The hull gun swings 10 degrees to each side. In a crew view you look through the part itself: the picture pans when the cursor nears the edge of the opening, and a gun sight follows its gun.
+The crosshair follows the cursor. A message appears when the selected gun reaches a movement limit. One landing ring per gun shows where its shell would land (in the gunner's view the reticle does that; a rangefinder keeps the ring too). A red chevron marks each living enemy your crew can see, since at this range a tank is only a few pixels. In views 1–3, aim follows the cursor immediately. View 4 keeps the simulated turn speed. All views keep the same movement limits. Elevation ranges from -8 to +20 degrees. The turret turns a full circle. The hull gun swings 10 degrees to each side. In a crew view you look through the part itself: the picture pans when the cursor nears the edge of the opening, and a gun sight follows its gun.
 
 Builder:
 
@@ -86,11 +86,12 @@ Builder:
   - a viewport, cupola or sight: over the armor. It stays on a plate it can be fitted to, and follows the plate when you reshape the tank.
   - in x-ray (Internals tab): an engine, fuel tank or ammo rack. Shift raises or lowers it.
 - Side and top views at the bottom edit the active shape: drag a point, double-click an edge to add a point (4 to 8 points), right-click a point to remove it. In the top view, the green diamonds cut the cheeks: the one ahead of the nose sets the width, the one beside the hull sets the depth.
+- Turret tab: a tank can carry up to 4 turrets. The list shows one button per turret (select it to edit it); **+ Add turret** puts a new one on the hull deck, or on the selected turret when the deck is full, and **Remove selected turret** deletes it with the parts and internals in it (the turrets standing on it move down to its parent, or are removed if they no longer fit; a message says which). **Mounted on** chooses the hull or another turret as the base, so turrets can be stacked; the ring must fit on the roof below and rings on one base may not overlap. Ring, shape, gun and armor controls act on the selected turret, and a turret that carries others turns more slowly.
 - Optics tab: pick the driver's viewport, the cupola and a sight for each gun, set their size (and the magnification of a telescopic sight), and tick the box to see everything open.
 - Camouflage tab: paint pattern, colours and pattern size; foliage bunches to drag over the armor (select one for its size, or remove it); nets for the hull, turret or both; smoke launchers.
 - Internals tab: add parts, pick one, set its sliders and position, "Turn 90°" lays it along or across the tank; Delete removes the selected part.
 - Ctrl+Z / Ctrl+Y (or the Undo and Redo buttons): one drag or slider gesture is one step.
-- Five save slots (pick a number, then Save or Load) keep designs in localStorage. Preset buttons: Scout, Assault gun (which has hull cheeks), Lee.
+- Five save slots (pick a number, then Save or Load) keep designs in localStorage. Saves are versioned: a design saved before multiple turrets existed loads with its single turret as the first one (`t1`). Preset buttons: Scout, Assault gun (which has hull cheeks), Lee.
 
 ## How building works
 
@@ -99,8 +100,8 @@ Builder:
 - The hull, superstructure and turret can each have cheeks: a vertical plate cut across each front corner, mirrored, set by how far back it goes and how far in from the side (at most to the centreline, so the nose comes to a point, and to the rear). The cut is real everywhere: shells meet the plate at its angle, and internals, the turret ring and the weight follow it. The first size you set on a plain corner gives the other the same (45 degrees). Depth or width at zero means no cheek.
 - Faces are classed front, side, rear, top or bottom from their direction (and cheek for the cut corners), and each class has its own thickness slider (10 to 200 mm; bottom uses the top value, an unset cheek the front value; the superstructure uses the hull's values). The hull and the turret have their own sets. Armor mass, and so cost and speed, follows plate area times thickness.
 - Running gear: 3 to 8 road wheels per side, wheel radius, style (large, bogie, interleaved: they trade mass, speed cap and grip), drive sprocket front or rear, track width (grip against weight), and the track end wheels you can drag. Wheels that do not fit the hull length are rejected.
-- Internals are cylinders that must lie fully inside the solid: exactly one engine (cylinders, bore and stroke set power, size, mass, fuel burn), at least one fuel tank (length, radius; litres set range) and at least one ammo rack (rounds). Ammo racks may also sit in the turret. Parts may not overlap, and shrinking the hull around a part turns the design invalid with a message naming it.
-- Guns: caliber, barrel length (in calibers) and mantlet thickness set penetration, reload, shell speed, mass and cost. The turret gun sits in a turret placed on the deck (the ring must fit the deck). The hull gun (casemate) is fixed in the front plate. At least one gun is required; in view 4, the turret turns more slowly as it gets heavier. Mass and cost of every part follow the formulas in `src/tank/parts.ts` and `src/tank/design.ts`.
+- Internals are cylinders that must lie fully inside the solid: exactly one engine (cylinders, bore and stroke set power, size, mass, fuel burn), at least one fuel tank (length, radius; litres set range) and at least one ammo rack (rounds). Ammo racks may also sit in a turret; a rack in a turret feeds that turret and the turrets stacked on it, a hull rack feeds all. Parts may not overlap, and shrinking the hull around a part turns the design invalid with a message naming it.
+- Guns: caliber, barrel length (in calibers) and mantlet thickness set penetration, reload, shell speed, mass and cost. Each turret gun sits in a turret placed on the deck or on another turret (the ring must fit its base). The hull gun (casemate) is fixed in the front plate. At least one gun is required; in view 4, the turret turns more slowly as it gets heavier. Mass and cost of every part follow the formulas in `src/tank/parts.ts` and `src/tank/design.ts`.
 - The Performance list shows cost against the budget, weight, power, power to weight, top speed, range, effective front, side and rear armor, each gun's penetration and reload, turret turn rate and rounds. Problems appear under Check, and Fight stays disabled while the design is invalid or over budget.
 
 ## Seeing
@@ -193,7 +194,7 @@ docs/           design specs and implementation plans
 
 ## Known limitations
 
-- No curved armor, shell types, individual crew members, night or radios, no multiple turrets or more than one hull gun, and designs saved by the old grid builder are not read.
+- No curved armor, shell types, individual crew members, night or radios, no more than 4 turrets or more than one hull gun, and designs saved by the old grid builder are not read.
 - The AI does not path-find; it drives toward you, so walls and stones are kept off the straight lines from your start to the enemies.
 - The arena ends 480 m from the middle for tanks (a tank that leaves it is put back).
 - Tank-on-tank contact is a soft push on the ground footprint: tanks cannot stack, climb or interlock, and a heavy tank can slowly shove a light one.
