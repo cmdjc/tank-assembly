@@ -59,7 +59,7 @@ Fight:
 | A / D | Steer left / right |
 | Mouse | Aim every gun at the 3D point under the cursor (an enemy hull, the ground, a stone or a wall). Ground and cover between the camera and your own tank are ignored |
 | Left click | Fire every turret gun that is ready (the hull gun if the tank has no turret). Each gun reloads on its own |
-| Right click or Space | Fire the hull gun |
+| Right click or Space | Fire the hull gun and every sponson gun that is ready |
 | 1 | Chase view, from behind and above the tank |
 | 2 | Driver's viewport |
 | 3 | Commander's cupola |
@@ -141,6 +141,16 @@ Concealment shortens the range at which every part of an observer can see a tank
 - Foliage over a viewport, cupola or sight narrows its view and shortens it, and a net over that part of the tank does so a little. The builder says which parts are obstructed.
 - **Smoke launchers** (light: 2 salvos, heavy: 3) lay a cloud about 16 m ahead of the turret, or of the hull without one, when you press **G**. It grows to about 20 m across, blocks sight for about 15 seconds, and stops no shells. A salvo takes 8 seconds to reload. Some enemies carry smoke and use it when they are hit and cannot answer yet.
 - Presets and old saves are plain green with nothing fitted. Enemies wear a plain coat in the colour of the fields.
+
+## Mark V
+
+A heavy, slow tank in the mould of the First World War rhomboids. The builder's **Mark V** button (next to Scout, Assault gun and Lee) loads one: a tall rhomboid hull with wrap tracks, no turret, a raised cab with a cupola, a 57 mm sponson gun on each side, a light 57 mm hull gun on the front plate, thin 10 to 14 mm armor, a 133 kW engine and an unditching beam. It weighs about 12 t and tops out near 30 km/h (the Scout does 44), and a shell that penetrates 12 mm plates takes a lot with it, so it fights best from cover and with its flank to the enemy.
+
+- **Wrap tracks:** in the Running gear tab, Tracks: Wrap. The track runs round the whole side of the hull instead of over road wheels, so the wheel count, radius and style controls are disabled. A wrap track weighs about twice a wheeled one (loop length x width x 2 sides x 250 kg/m2) and the loop follows the hull's side profile.
+- **Sponsons:** in the Hull gun tab, one box on each side of the hull (at most one per side), each with its own gun, position along the hull, height, bulge, caliber, length and armor. A sponson gun can swing 25 degrees either side of straight out sideways, so you must turn the hull to bring a target into that arc. Right click or Space fires them together with the hull gun, and a gun that cannot reach the cursor yet still fires along the edge of its arc. A hit on a sponson damages that gun first.
+- **Unditching beam:** in the Camouflage tab. A log on the roof that halves the time you stay stuck in mud. A hit on the hull knocks it off for the rest of the fight (a hit on a sponson does not).
+- **Raised cab:** the Superstructure tab's block on the roof, rear half of the hull, with the commander's cupola on top. Parts can be mounted on it like on any other armor.
+- A design with sponsons and no turret or hull gun is valid.
 
 ## How damage works
 
