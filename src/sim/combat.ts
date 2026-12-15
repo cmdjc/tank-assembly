@@ -1,5 +1,5 @@
 import { SHELL_GRAVITY, shellDrop } from '../tank/ballistics';
-import { isTurretBody, isTurretSlot, gunKey, slotGun, turretSlot, turretsOf } from '../tank/turrets';
+import { gunKey, turretSlot } from '../tank/turrets';
 import { coverLeft, foliageSphere, netId, netParts, type NetPart } from '../tank/camo';
 import { applyShell, enterTank, HP, hitGun, hitPart, hitTrack, penetrate, type Entry } from '../tank/damage';
 import { raySolid, raySolids, type Face, type Solid } from '../tank/geometry';
@@ -9,7 +9,7 @@ import { gunSpec } from '../tank/parts';
 import type { GunSlot } from '../tank/design';
 import type { Stone } from '../tank/scenery';
 import { GROUND_HALF, type Terrain } from '../tank/terrain';
-import type { FaceClass, Part, V3 } from '../tank/types';
+import type { Design, FaceClass, Gun, Part, V3 } from '../tank/types';
 import type { SimTank, SimTree, StaticBoxInfo } from './world';
 
 export type { GunSlot };
@@ -67,6 +67,8 @@ export interface HitEvent {
   result: 'penetrated' | 'bounced' | 'ricochet' | 'track' | 'gun' | 'clipped';
   damaged: string[];
   killed: boolean;
+  /** The turret (by id) the shell struck, when it struck one. */
+  turret?: string;
   /** World coordinates. */
   point: V3;
   /** Class of the armor plate struck; unset for tracks and barrels. */
@@ -77,9 +79,27 @@ export interface HitEvent {
   knocked?: string[];
 }
 
+/** One turret as the sim sees it: where it stands, its solid and its place in the chain. */
+export interface TurretRig {
+  id: string;
+  parent: string | null;
+  /** Ring centre relative to what it stands on (the hull, or the parent's ring centre), in that frame at yaw 0. */
+  offset: V3;
+  solid: Solid | null;
+  /** rad/s */
+  turnRate: number;
+  /** This turret and the ones under it, root first. */
+  chain: TurretRig[];
+}
+
+/** The gun fitted in a slot: a turret's by id, the casemate's; undefined for an unknown slot. */
+export function slotConfig(d: Design, slot: GunSlot): Gun | undefined {
+  return slot === 'casemate' ? d.casemate?.gun : d.turrets.find((x) => x.id === slot)?.gun;
+}
+
 export interface GunState {
   slot: GunSlot;
-  /** Radians relative to the hull; includes turretYaw for the turret gun. */
+  /** Radians relative to the hull; for a turret gun the turret's world bearing (parent yaws plus its own). */
   yaw: number;
   /** Radians above the hull's horizontal. */
   pitch: number;
@@ -107,7 +127,7 @@ function lineDistance(p: V3, o: V3, d: V3): number {
 
 /** Entry parameter of segment a->b into the barrel of gun g (a box round the tube), or null. */
 function segmentBarrel(t: SimTank, g: GunState, a: V3, b: V3): number | null {
-  const gun = slotGun(t.design, g.slot);
+  const gun = slotConfig(t.design, g.slot);
   if (!gun) return null;
   const o = originLocal(t, g);
   const f = dirLocal(g);
@@ -149,7 +169,7 @@ export function resolveHit(target: SimTank, a: V3, b: V3, shell: Shell, rng: () 
 
   type Pick =
     | { t: number; kind: 'hull'; face: Face; index: number }
-    | { t: number; kind: 'turret'; face: Face }
+    | { t: number; kind: 'turret'; id: string; face: Face }
     | { t: number; kind: 'track'; side: 'left' | 'right' }
     | { t: number; kind: 'gun'; slot: GunSlot }
     | { t: number; kind: 'part'; part: Part; normal: V3 };
@@ -157,16 +177,17 @@ export function resolveHit(target: SimTank, a: V3, b: V3, shell: Shell, rng: () 
 
   const hull = raySolids(target.hullSolids, la, lb);
   if (hull) picks.push({ t: hull.t, kind: 'hull', face: hull.face, index: hull.index });
-  const pivot = target.turretPivotLocal();
-  const yaw = target.turretYaw;
-  let ta: V3 | null = null;
-  let tb: V3 | null = null;
-  if (target.turretSolid && pivot) {
-    ta = toTurretFrame(la, pivot, yaw);
-    tb = toTurretFrame(lb, pivot, yaw);
-    const hit = raySolid(target.turretSolid, ta, tb);
-    if (hit) picks.push({ t: hit.t, kind: 'turret', face: hit.face });
+  // The shell's segment in each turret's own frame (through the chain for a stacked one).
+  const frames = new Map<string, { a: V3; b: V3 }>();
+  for (const rig of target.turretRigs.values()) {
+    if (!rig.solid) continue;
+    const seg = { a: toTurretChain(target, rig.id, la), b: toTurretChain(target, rig.id, lb) };
+    frames.set(rig.id, seg);
+    const hit = raySolid(rig.solid, seg.a, seg.b);
+    if (hit) picks.push({ t: hit.t, kind: 'turret', id: rig.id, face: hit.face });
   }
+  /** The shell's segment in the frame of body `body`: the hull's, or a turret's; null for an unknown body. */
+  const segmentOf = (body: string): { a: V3; b: V3 } | null => (hullBody(body) ? { a: la, b: lb } : frames.get(body) ?? null);
   for (const box of target.trackBoxes) {
     const u = segmentBox(la, lb, box.min, box.max);
     if (u !== null) picks.push({ t: u, kind: 'track', side: box.side });
@@ -177,10 +198,8 @@ export function resolveHit(target: SimTank, a: V3, b: V3, shell: Shell, rng: () 
   }
   for (const part of d.parts) {
     if (isOpening(part)) continue;
-    const turret = isTurretBody(part.mount.body);
-    const from = turret ? ta : la;
-    const to = turret ? tb : lb;
-    const hit = from && to && rayPart(part, from, to);
+    const seg = segmentOf(part.mount.body);
+    const hit = seg && rayPart(part, seg.a, seg.b);
     if (hit) picks.push({ t: hit.t, kind: 'part', part, normal: hit.normal });
   }
   picks.sort((p, q) => p.t - q.t);
@@ -193,16 +212,14 @@ export function resolveHit(target: SimTank, a: V3, b: V3, shell: Shell, rng: () 
   let leavesAt: V3 | undefined;
   for (const f of d.foliage) {
     if (state.knocked.includes(f.id)) continue;
-    const turret = isTurretBody(f.mount.body);
-    const from = turret ? ta : la;
-    const to = turret ? tb : lb;
-    if (!from || !to) continue;
+    const seg = segmentOf(f.mount.body);
+    if (!seg) continue;
     const { center, radius } = foliageSphere(f);
-    const u = segmentSphere(from, to, center, radius);
+    const u = segmentSphere(seg.a, seg.b, center, radius);
     if (u === null || u > reach) continue;
     state.knocked.push(f.id);
     knocked.push(f.id);
-    leavesAt ??= target.toWorld(turret ? fromTurretFrame(center, pivot!, yaw) : center);
+    leavesAt ??= target.toWorld(hullBody(f.mount.body) ? center : fromTurretChain(target, f.mount.body, center));
   }
   if (!struckTank) {
     if (!leavesAt) return null;
@@ -218,6 +235,7 @@ export function resolveHit(target: SimTank, a: V3, b: V3, shell: Shell, rng: () 
   const point = target.toWorld(lerp3(la, lb, picks[0].t));
   const damaged: string[] = [];
   let struck: string | undefined;
+  let struckTurret: string | undefined;
   const event = (result: HitEvent['result'], plate?: FaceClass): HitEvent => ({
     shooter: shell.owner,
     target: target.uid,
@@ -227,6 +245,7 @@ export function resolveHit(target: SimTank, a: V3, b: V3, shell: Shell, rng: () 
     point,
     ...(plate && { plate }),
     ...(struck && { part: struck }),
+    ...(struckTurret && { turret: struckTurret }),
     ...(knocked.length && { knocked }),
   });
   /** A part has been got through: from here on the hit is a penetration, whatever follows. */
@@ -240,15 +259,19 @@ export function resolveHit(target: SimTank, a: V3, b: V3, shell: Shell, rng: () 
       return event(through ? 'penetrated' : 'track');
     }
     if (pick.kind === 'gun') {
+      if (target.turretRigs.has(pick.slot)) struckTurret = pick.slot;
       damaged.push(...hitGun(state, pick.slot, shell));
       return event(through ? 'penetrated' : 'gun');
     }
 
-    const onTurret = pick.kind === 'turret' || (pick.kind === 'part' && isTurretBody(pick.part.mount.body));
+    const body = pick.kind === 'turret' ? pick.id : pick.kind === 'part' ? pick.part.mount.body : 'hull';
+    const onTurret = !hullBody(body);
+    const seg = segmentOf(body) ?? { a: la, b: lb };
     strikeNet(onTurret ? 'turret' : 'hull');
-    const at = onTurret ? lerp3(ta!, tb!, pick.t) : local;
-    const dir = onTurret ? sub3(tb!, ta!) : sub3(lb, la);
-    const entry: Entry = { solid: onTurret ? 'turret' : 'hull', point: at, dir, turretYaw: yaw };
+    const at = onTurret ? lerp3(seg.a, seg.b, pick.t) : local;
+    const dir = sub3(seg.b, seg.a);
+    if (onTurret) struckTurret = body;
+    const entry: Entry = { solid: onTurret ? 'turret' : 'hull', point: at, dir, turretYaw: onTurret ? target.turretWorldYaw(body) : 0 };
 
     if (pick.kind === 'part') {
       const name = partLabel(d, pick.part);
@@ -270,13 +293,13 @@ export function resolveHit(target: SimTank, a: V3, b: V3, shell: Shell, rng: () 
     }
 
     // Mantlet: a front plate near the gun axis counts as the thicker of plate and mantlet.
-    const gun = target.guns.find((g) => (onTurret ? isTurretSlot(g.slot) : g.slot === 'casemate'));
+    const gun = target.guns.find((g) => g.slot === (onTurret ? body : 'casemate'));
     let mantlet: number | undefined;
     if (gun && (pick.face.cls === 'front' || pick.face.cls === 'cheek')) {
-      const cfg = onTurret ? turretsOf(d)[0]?.gun : d.casemate?.gun;
+      const cfg = slotConfig(d, onTurret ? body : 'casemate');
       if (cfg && lineDistance(local, originLocal(target, gun), dirLocal(gun)) <= MANTLET_RADIUS) mantlet = cfg.mantlet;
     }
-    const opening = openingAt(d.parts.filter((p) => isTurretBody(p.mount.body) === onTurret), at, pick.face.normal);
+    const opening = openingAt(d.parts.filter((p) => (onTurret ? p.mount.body === body : hullBody(p.mount.body))), at, pick.face.normal);
     const res = applyShell(
       d,
       state,
@@ -310,6 +333,29 @@ function angleDiff(a: number, b: number): number {
 }
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 const step = (cur: number, diff: number, max: number): number => cur + clamp(diff, -max, max);
+
+const hullBody = (body: string): boolean => body === 'hull' || body === 'upper';
+
+/** A turret's own yaw (relative to what it stands on); 0 if unknown. */
+const ownYaw = (t: SimTank, id: string): number => t.turretYaws[id] ?? 0;
+
+/** Hull-local point -> the frame of the last of `rigs` (root first), each turned by `yawOf`. */
+function toFrames(rigs: readonly TurretRig[], p: V3, yawOf: (id: string) => number): V3 {
+  return rigs.reduce((q, r) => toTurretFrame(q, r.offset, yawOf(r.id)), p);
+}
+function fromFrames(rigs: readonly TurretRig[], p: V3, yawOf: (id: string) => number): V3 {
+  return rigs.reduceRight((q, r) => fromTurretFrame(q, r.offset, yawOf(r.id)), p);
+}
+
+/** Hull-local point -> frame of turret `id`, through its parents; unchanged for an unknown id. */
+export function toTurretChain(t: SimTank, id: string, p: V3): V3 {
+  return toFrames(t.turretRigs.get(id)?.chain ?? [], p, (i) => ownYaw(t, i));
+}
+
+/** Frame of turret `id` -> hull-local point, through its parents; unchanged for an unknown id. */
+export function fromTurretChain(t: SimTank, id: string, p: V3): V3 {
+  return fromFrames(t.turretRigs.get(id)?.chain ?? [], p, (i) => ownYaw(t, i));
+}
 
 /** Hull-local point -> turret frame (origin at the pivot, rotating with yaw). */
 export function toTurretFrame(p: V3, pivot: V3, yaw: number): V3 {
@@ -355,11 +401,11 @@ function gunState(t: SimTank, slot: GunSlot, mount: V3): GunState {
 export function createGuns(t: SimTank): GunState[] {
   const out: GunState[] = [];
   const d = t.design;
-  const pivot = t.turretPivotLocal();
-  const turret = turretsOf(d)[0];
-  if (turret && pivot && t.turretSolid) {
+  for (const turret of d.turrets) {
+    const solid = t.turretRigs.get(turret.id)?.solid;
+    if (!solid || !turret.gun) continue;
     const y = Number.isFinite(turret.gunY) ? turret.gunY : 0;
-    out.push(gunState(t, turretSlot(turret.id), [0, y, frontZ([t.turretSolid], y)]));
+    out.push(gunState(t, turretSlot(turret.id), [0, y, frontZ([solid], y)]));
   }
   if (d.casemate && t.hullSolids.length) {
     const y = Number.isFinite(d.casemate.y) ? d.casemate.y : 0;
@@ -370,8 +416,7 @@ export function createGuns(t: SimTank): GunState[] {
 
 /** Barrel base in hull-local coordinates. */
 function originLocal(t: SimTank, g: GunState): V3 {
-  if (isTurretSlot(g.slot)) return fromTurretFrame(g.mount, t.turretPivotLocal()!, t.turretYaw);
-  return g.mount;
+  return fromTurretChain(t, g.slot, g.mount);
 }
 
 function dirLocal(g: GunState): V3 {
@@ -386,7 +431,8 @@ function gunOf(t: SimTank, slot: GunSlot): GunState | undefined {
 export function muzzleOf(t: SimTank, slot: GunSlot): { pos: V3; dir: V3 } | null {
   const g = gunOf(t, slot);
   if (!g) return null;
-  const gun = slotGun(t.design, slot)!;
+  const gun = slotConfig(t.design, slot);
+  if (!gun) return null;
   const reach = gunSpec(gun).barrel + GUN.MUZZLE_OFFSET;
   const o = originLocal(t, g);
   const d = dirLocal(g);
@@ -407,23 +453,30 @@ export function alignGuns(t: SimTank, h: number | null): void {
   const target = t.aimTarget;
   const at = t.pose().pos;
   const distance = Math.hypot(target[0] - at[0], target[1] - at[1], target[2] - at[2]);
-  for (const g of t.guns) {
+  // Parents turn before the turrets they carry.
+  const order = [...t.guns].sort((p, q) => (t.turretRigs.get(p.slot)?.chain.length ?? 0) - (t.turretRigs.get(q.slot)?.chain.length ?? 0));
+  for (const g of order) {
     if (g.disabled) continue;
     // The gun points above the aim point by as much as its shell drops on the way there.
-    const cfg = slotGun(t.design, g.slot)!;
+    const cfg = slotConfig(t.design, g.slot);
+    if (!cfg) continue;
     const aim = t.toLocal([target[0], target[1] + shellDrop(distance, gunSpec(cfg).shellSpeed), target[2]]);
     let wantYaw: number;
     let wantPitch: number;
     let origin: V3;
-    if (isTurretSlot(g.slot)) {
-      const pivot = t.turretPivotLocal()!;
+    const rig = t.turretRigs.get(g.slot);
+    if (rig) {
+      const parents = rig.chain.slice(0, -1);
+      const parentYaw = parents.reduce((sum, r) => sum + ownYaw(t, r.id), 0);
+      const pivot = fromFrames(parents, rig.offset, (i) => ownYaw(t, i));
       const dx = aim[0] - pivot[0];
       const dz = aim[2] - pivot[2];
       if (Math.hypot(dx, dz) < 1e-4) continue; // aim point on the turret axis: hold
-      wantYaw = Math.atan2(dx, dz);
-      origin = fromTurretFrame(g.mount, pivot, wantYaw);
-      t.turretYaw = h === null ? wantYaw : step(t.turretYaw, angleDiff(wantYaw, t.turretYaw), t.turretTurnRate * h);
-      g.yaw = t.turretYaw;
+      wantYaw = angleDiff(Math.atan2(dx, dz), parentYaw);
+      origin = fromFrames(rig.chain, g.mount, (i) => (i === rig.id ? wantYaw : ownYaw(t, i)));
+      const own = ownYaw(t, rig.id);
+      t.turretYaws[rig.id] = h === null ? wantYaw : step(own, angleDiff(wantYaw, own), rig.turnRate * h);
+      g.yaw = parentYaw + t.turretYaws[rig.id];
     } else {
       const dx = aim[0] - g.mount[0];
       const dz = aim[2] - g.mount[2];
@@ -437,12 +490,20 @@ export function alignGuns(t: SimTank, h: number | null): void {
   }
 }
 
+/** Fires every turret gun that is ready; true if any fired. Each gun reloads on its own. */
+export function fireTurrets(t: SimTank, spawn: (s: Shell) => void): boolean {
+  let fired = false;
+  for (const g of t.guns) if (t.turretRigs.has(g.slot)) fired = fireGun(t, g.slot, spawn) || fired;
+  return fired;
+}
+
 export function fireGun(t: SimTank, slot: GunSlot, spawn: (s: Shell) => void): boolean {
   const g = gunOf(t, slot);
   if (!g || g.disabled || g.reload > 0 || t.ammo < 1) return false;
   const m = muzzleOf(t, slot);
   if (!m) return false;
-  const gun = slotGun(t.design, slot)!;
+  const gun = slotConfig(t.design, slot);
+  if (!gun) return false;
   const spec = gunSpec(gun);
   spawn({
     pos: [...m.pos],
