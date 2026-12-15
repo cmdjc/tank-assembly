@@ -32,6 +32,8 @@ Files: `geometry.ts`, `design.ts`, tests. Origin of each turret in the hull fram
 ring-fit on parent, no overlap between siblings, no cycle, cap 4; mass/cost/armor/turn rate per turret
 (`turretTurnRate` per turret); Check messages naming the turret.
 
+Note (Task 2 merged): `turretFrameChain`/`turretOriginOf` live in `turrets.ts`; `turretSolidById` in `geometry.ts`; `turretTurnRate(d,id)` and `Stats.turretTurnRates` exist (a carrying turret is slower). Camo nets still count as load on the first turret only; Task 3 must fix that. `deckY`, `turretPivot` and the internals/parts/foliage checks still use the first turret.
+
 ## Task 3: Mounting, parts, nets, concealment
 Files: `mounting.ts`, `concealment.ts`, `camo.ts`, `spotting.ts`, `partHit.ts`, `obstruction.ts`.
 Parts, internals and foliage mount to any turret by id; refitting follows each turret; nets and the
