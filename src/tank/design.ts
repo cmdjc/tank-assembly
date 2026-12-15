@@ -9,17 +9,16 @@ import {
   raySolids,
   topOfSolids,
   turretSolidById,
-  turretSolidOf,
   upperSolid,
   type Solid,
 } from './geometry';
 import { foliageSpec, MAX_FOLIAGE, MAX_PAINT_COLORS, NET_SPECS, netParts, SMOKE_SPECS } from './camo';
 import { hasGun, onSurface, partName } from './mounting';
-import { firstTurretId, isTurretBody, isTurretSlot, parentChain, turretById, turretSlot, turretsOf } from './turrets';
+import { isTurretBody, isTurretSlot, parentChain, turretById, turretSlot, turretsOf } from './turrets';
 import { partSpec } from './optics';
 import { endsFit, trackExtra } from './running';
 import { ammoSpec, engineSpec, fuelSpec, gunSpec, size } from './parts';
-import { LIMITS, MAX_TURRETS, type Armor, type Cheek, type Design, type Gun, type GunSlot, type Internal, type Part, type Running, type Shape, type V3 } from './types';
+import { LIMITS, MAX_TURRETS, type Armor, type Cheek, type Design, type Gun, type GunSlot, type Internal, type Mountable, type Part, type Running, type Shape, type V3 } from './types';
 
 const STEEL = 7850; // kg/m3
 const EPS = 1e-6;
@@ -195,7 +194,7 @@ export function computeStats(d: Design): Stats {
     const spec = NET_SPECS[net];
     partKg += spec.mass;
     partCost += spec.cost;
-    if (net === 'turret' && turretsOf(d)[0]) carry(turretsOf(d)[0].id, spec.mass); // a turret net covers the first turret
+    if (net === 'turret') for (const t of turretsOf(d)) carry(t.id, spec.mass); // a turret net covers every turret
   }
   // Launchers count with the hull, wherever they are drawn.
   partKg += SMOKE_SPECS[d.smoke].mass;
@@ -302,7 +301,7 @@ const overlaps = (a: { min: V3; max: V3 }, b: { min: V3; max: V3 }): boolean =>
 export function internalFits(d: Design, i: Internal, solids: Solid[] = hullSolids(d)): boolean {
   let inside = solids;
   if (i.mount !== 'hull') {
-    const turret = turretSolidOf(d);
+    const turret = turretSolidById(d, i.mount);
     if (!turret || i.kind !== 'ammo') return false;
     inside = [turret];
   }
@@ -311,12 +310,20 @@ export function internalFits(d: Design, i: Internal, solids: Solid[] = hullSolid
   return !d.internals.some((o) => o.id !== i.id && o.mount === i.mount && overlaps(box, internalBox(o, d)));
 }
 
+/** Reports a part or bunch mounted on a turret the tank does not have. */
+function missingTurret(errors: string[], d: Design, p: Mountable): boolean {
+  if (!isTurretBody(p.mount.body) || turretById(d, p.mount.body)) return false;
+  errors.push(`${partName(p)} is mounted on turret "${p.mount.body}", which is not a turret of this tank.`);
+  return true;
+}
+
 /** One driver viewport, at most one cupola and one sight per gun, all on the armor. */
 function checkParts(errors: string[], d: Design): void {
   const count = (kind: Part['kind']): number => d.parts.filter((p) => p.kind === kind).length;
   if (count('driver') !== 1) errors.push('The tank needs exactly one driver viewport.');
   if (count('cupola') > 1) errors.push('Only one commander cupola can be fitted.');
-  for (const [slot, gun] of [[turretSlot(firstTurretId(d)), 'turret'], ['casemate', 'hull']] as const) {
+  const slots: [GunSlot, string][] = [...turretsOf(d).map((t): [GunSlot, string] => [turretSlot(t.id), turretsOf(d).length === 1 ? 'turret' : `turret "${t.id}"`]), ['casemate', 'hull']];
+  for (const [slot, gun] of slots) {
     if (d.parts.filter((p) => p.kind === 'sight' && p.gun === slot).length > 1) {
       errors.push(`The ${gun} gun can have only one sight.`);
     }
@@ -329,10 +336,11 @@ function checkParts(errors: string[], d: Design): void {
     if (p.kind === 'sight') {
       checkLimit(errors, `${partName(p)} magnification`, p.magnification, 'magnification');
       if (!hasGun(d, p.gun)) {
-        errors.push(`${partName(p)} is fitted, but the tank has no ${isTurretSlot(p.gun) ? 'turret' : 'hull'} gun.`);
+        errors.push(`${partName(p)} is fitted, but the tank has no ${isTurretSlot(p.gun) ? `turret "${p.gun}"` : 'hull'} gun.`);
         continue;
       }
     }
+    if (missingTurret(errors, d, p)) continue;
     if (!onSurface(d, p)) errors.push(`${partName(p)} is not mounted on the armor.`);
   }
 }
@@ -351,6 +359,7 @@ function checkCamo(errors: string[], d: Design): void {
     if (ids.has(f.id)) errors.push(`Two parts share the id "${f.id}".`);
     ids.add(f.id);
     checkLimit(errors, `${partName(f)} size`, f.scale, 'foliageScale');
+    if (missingTurret(errors, d, f)) continue;
     if (!onSurface(d, f)) errors.push(`${partName(f)} is not mounted on the armor.`);
   }
   if (!turretsOf(d)[0] && netParts(d.nets).includes('turret')) errors.push('A turret net needs a turret.');
@@ -411,7 +420,6 @@ export function validate(d: Design): string[] {
   const hull = lowerSolid(d);
   const solids = hullSolids(d);
   const turret = turretsOf(d)[0];
-  const turretSolid = turretSolidOf(d);
 
   if (!hull) errors.push('The hull shape is not a solid with 4 to 8 corner points.');
   checkPlates(errors, 'Hull', d.hull.shape, d.hull.armor, 'hull');
@@ -478,8 +486,9 @@ export function validate(d: Design): string[] {
 
     if (i.mount !== 'hull') {
       if (i.kind !== 'ammo') errors.push(`${name} cannot go in the turret; only ammo racks can.`);
-      if (!turret) errors.push(`${name} is mounted in a turret but the tank has no turret.`);
+      if (!turretById(d, i.mount)) errors.push(`${name} is mounted in turret "${i.mount}", but the tank has no turret "${i.mount}".`);
     }
+    const turretSolid = i.mount !== 'hull' ? turretSolidById(d, i.mount) : null;
     const inside = i.mount !== 'hull' ? (turretSolid ? [turretSolid] : []) : solids;
     if (inside.length && !insideSolids(inside, boxes[n])) errors.push(`${name} does not fit inside the ${i.mount === 'hull' ? 'hull' : 'turret'}.`);
 
