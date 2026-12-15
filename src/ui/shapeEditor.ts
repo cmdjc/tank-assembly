@@ -1,4 +1,5 @@
 // One SVG view of the active shape: side (z, y) or top (z, half width). Front is to the right.
+import { turretsOf } from '../tank/turrets';
 import { internalBox, deckY } from '../tank/design';
 import { boundsOf, buildSolid, cheekSpan, hullSolids } from '../tank/geometry';
 import { gunSpec } from '../tank/parts';
@@ -202,8 +203,9 @@ export function createShapeEditor(
       draw('text', { class: bad ? 'internal-name bad' : 'internal-name', x, y: y + 3, 'text-anchor': 'middle' }, i.kind);
     }
 
-    if (d.turret && deck !== null && side) {
-      const { ringZ, shape: turretShape, gun, gunY } = d.turret;
+    const turret = turretsOf(d)[0];
+    if (turret && deck !== null && side) {
+      const { ringZ, shape: turretShape, gun, gunY } = turret;
       outlined(turretShape.map((p): XY => [ringZ + p.z, deck + p.y]), 'ghost');
       const front = ringZ + Math.max(...turretShape.map((p) => p.z));
       const [x1, y] = toPx(front, deck + gunY);
@@ -219,7 +221,7 @@ export function createShapeEditor(
   function drawTurretRacks(d: Design): void {
     const errors = model.errors();
     for (const i of d.internals) {
-      if (i.mount !== 'turret') continue;
+      if (i.mount === 'hull') continue;
       const b = internalBox(i, d);
       const a = side ? 1 : 0;
       if (![b.min[a], b.max[a], b.min[2], b.max[2]].every(Number.isFinite)) continue;

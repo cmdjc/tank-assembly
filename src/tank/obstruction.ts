@@ -1,4 +1,5 @@
 // Foliage and nets in front of viewports, cupolas and sights: how much of a part's view they take. Pure.
+import { isTurretBody } from './turrets';
 import { foliageSphere, netParts } from './camo';
 import { partSpec, type View } from './optics';
 import type { Cover, Mount, Part, V3 } from './types';
@@ -21,7 +22,7 @@ function partRadius(p: Part): number {
 /** 0 (clear) to OBSTRUCTION.MAX: the share of the part's view that the fitted cover takes. */
 export function obstruction(p: Part, { foliage, nets }: Cover): number {
   // The turret turns; the hull and its upper block are one frame, under one net.
-  const turns = (body: Mount['body']): boolean => body === 'turret';
+  const turns = (body: Mount['body']): boolean => isTurretBody(body);
   let loss = netParts(nets).includes(turns(p.mount.body) ? 'turret' : 'hull') ? OBSTRUCTION.NET : 0;
   const { pos, normal } = p.mount;
   const half = partSpec(p).size.height / 2;

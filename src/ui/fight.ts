@@ -1,4 +1,5 @@
 import { glass } from './glass';
+import { firstTurretId, gunKey, isTurretSlot, slotGun, turretSlot, turretsOf } from '../tank/turrets';
 import { rubble } from '../render/rubble';
 import { tracks } from '../render/ruts';
 import { puffTexture, tracers } from '../render/tracers';
@@ -695,7 +696,7 @@ export function startFight(
       const m = new THREE.Mesh(
         markerGeo,
         new THREE.MeshBasicMaterial({
-          color: g.slot === 'turret' ? 0xffa030 : 0x40d0ff,
+          color: isTurretSlot(g.slot) ? 0xffa030 : 0x40d0ff,
           transparent: true,
           opacity: 0.95,
           depthTest: false,
@@ -935,7 +936,7 @@ export function startFight(
           choice.name !== 'gunner' ||
           (sight?.status === 'ok' && sight.part?.kind === 'sight' && sight.part.type === 'rangefinder' && sight.part.gun === mk.slot);
         mk.mesh.visible = !!m && !me.dead && predicted;
-        const gun = mk.slot === 'turret' ? me.design.turret?.gun : me.design.casemate?.gun;
+        const gun = slotGun(me.design, mk.slot);
         if (!m || !gun) continue;
         mk.mesh.position.set(...impactPoint(m.pos, m.dir, gunSpec(gun).shellSpeed, shownEnemies(), w));
         mk.mesh.scale.setScalar(mk.mesh.position.distanceTo(camera.position) * scale);
@@ -968,7 +969,7 @@ export function startFight(
       // D steers right. Player-only scale: the raw pivot turn is fast.
       const steer = ((keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0)) * PLAYER_STEER_SCALE;
       me.setInput({ throttle, steer });
-      if (fireMain && !rally) me.fire(me.design.turret ? 'turret' : 'casemate');
+      if (fireMain && !rally) me.fire(turretsOf(me.design)[0] ? turretSlot(firstTurretId(me.design)) : 'casemate');
       if (!rally && hullRequested()) me.fire('casemate');
       hullTap = false;
       for (const c of controllers) c.update(FIXED_DT);
@@ -1081,7 +1082,7 @@ export function startFight(
         vis.root.quaternion.set(...p.quat);
         if (vis.turret) vis.turret.rotation.y = v.tank.turretYaw;
         for (const g of v.tank.guns) {
-          if (g.slot === 'turret' && vis.turretGun) vis.turretGun.rotation.x = -g.pitch;
+          if (isTurretSlot(g.slot) && vis.turretGun) vis.turretGun.rotation.x = -g.pitch;
           if (g.slot === 'casemate' && vis.casemateGun) {
             vis.casemateGun.rotation.y = g.yaw;
             vis.casemateGun.rotation.x = -g.pitch;
@@ -1236,7 +1237,7 @@ export function startFight(
       camera.lookAt(eye.pos[0] + forward[0], eye.pos[1] + forward[1], eye.pos[2] + forward[2]);
       camera.updateMatrixWorld();
       const muzzle = part.kind === 'sight' ? me.muzzle(part.gun) : null;
-      const gun = part.kind === 'sight' ? (part.gun === 'turret' ? me.design.turret?.gun : me.design.casemate?.gun) : undefined;
+      const gun = part.kind === 'sight' ? slotGun(me.design, part.gun) : undefined;
       if (muzzle && gun) {
         // The reticle is where a shot would go now, so it trails the cursor while the gun is still turning.
         const mark = sightMark(eye.pos, muzzle, gunSpec(gun).shellSpeed, shownEnemies(), w);
@@ -1262,16 +1263,16 @@ export function startFight(
     const hudView = (): HudView => {
       const st = me.status();
       const guns = me.guns.map((g) => {
-        const cfg = g.slot === 'turret' ? me.design.turret?.gun : me.design.casemate?.gun;
+        const cfg = slotGun(me.design, g.slot);
         return {
-          label: g.slot === 'turret' ? 'Turret gun' : 'Hull gun',
+          label: isTurretSlot(g.slot) ? 'Turret gun' : 'Hull gun',
           reload: Math.max(0, g.reload),
           reloadTotal: cfg ? gunSpec(cfg).reload : 0,
-          usable: st.canFire[g.slot],
+          usable: st.canFire[gunKey(g.slot)],
         };
       });
       const active = station()?.part;
-      const selected = active?.kind === 'sight' ? active.gun : me.design.turret ? 'turret' : 'casemate';
+      const selected = active?.kind === 'sight' ? active.gun : turretsOf(me.design)[0] ? turretSlot(firstTurretId(me.design)) : 'casemate';
       const aimed = me.guns.find((g) => g.slot === selected);
       let limit = '';
       if (mouseSeen && aimed && !aimed.disabled && !rally) {

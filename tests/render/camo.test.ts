@@ -16,7 +16,7 @@ const painted = (pattern: PaintPattern, preset = leePreset): Design => ({ ...pre
 function kitted(preset = leePreset, bunches = 6): Design {
   const m = new BuilderModel(preset());
   for (let i = 0; i < bunches; i++) m.addFoliage();
-  m.setNets(m.design.turret ? 'both' : 'hull');
+  m.setNets(m.design.turrets[0] ? 'both' : 'hull');
   m.setSmoke('heavy');
   return structuredClone(m.design);
 }
@@ -124,10 +124,10 @@ describe('foliage', () => {
     d.foliage[0].scale = 1.6;
     const v = buildDesignMesh(d);
     expect(v.foliage.size).toBe(d.foliage.length);
-    expect(d.foliage.some((f) => f.mount.body === 'turret') && d.foliage.some((f) => f.mount.body !== 'turret')).toBe(true);
+    expect(d.foliage.some((f) => f.mount.body === 't1') && d.foliage.some((f) => f.mount.body !== 't1')).toBe(true);
     for (const f of d.foliage) {
       const o = v.foliage.get(f.id)!;
-      expect(o.parent, f.id).toBe(f.mount.body === 'turret' ? v.turret : v.root);
+      expect(o.parent, f.id).toBe(f.mount.body === 't1' ? v.turret : v.root);
       const { center, radius } = foliageSphere(f);
       const dist = points(o).map((p) => Math.hypot(p[0] - center[0], p[1] - center[1], p[2] - center[2]));
       expect(Math.max(...dist), f.id).toBeLessThanOrEqual(radius * 1.05);

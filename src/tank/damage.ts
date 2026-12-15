@@ -1,9 +1,10 @@
 // Penetration and internal damage. Pure: no three, no Rapier, no sim.
+import { gunKey, turretsOf } from './turrets';
 import { computeStats, internalBox, turretPivot } from './design';
 import { boundsOf, hullSolids, plateThickness, type Face } from './geometry';
 import { fuelSpec } from './parts';
 import { runningLayout, trackCircles, TRACK_THICKNESS } from './running';
-import type { Design, Internal, V3 } from './types';
+import type { Design, GunSlot, Internal, V3 } from './types';
 
 export const HP = { engine: 100, fuel: 100, ammo: 80, track: 150, gun: 100 } as const;
 /** Internals take this multiple of the shell's damage. */
@@ -80,7 +81,7 @@ export function createDamageState(d: Design): DamageState {
   return {
     internals,
     tracks: { left: HP.track, right: HP.track },
-    guns: { turret: d.turret ? HP.gun : 0, casemate: d.casemate ? HP.gun : 0 },
+    guns: { turret: turretsOf(d)[0] ? HP.gun : 0, casemate: d.casemate ? HP.gun : 0 },
     fuel: stats.fuel,
     ammo: stats.ammo,
     fire: 0,
@@ -158,7 +159,7 @@ export function applyShell(
   shell: ShellStats,
   rng: () => number,
 ): { result: HitResult; damaged: string[] } {
-  const armor = hit.solid === 'hull' ? d.hull.armor : d.turret?.armor;
+  const armor = hit.solid === 'hull' ? d.hull.armor : turretsOf(d)[0]?.armor;
   if (!armor) return { result: 'bounced', damaged: [] };
   let thickness = plateThickness(armor, hit.face.cls);
   const gunPlate = hit.face.cls === 'front' || hit.face.cls === 'cheek';
@@ -200,10 +201,10 @@ export function enterTank(
     turretSeg = [start(hit.point), end(start(hit.point), dir)];
     // A downward path that leaves through the turret base inside the ring continues into the hull.
     const yaw = hit.turretYaw ?? 0;
-    if (pivot && d.turret && dir[1] < -1e-6 && hit.point[1] > 0) {
+    if (pivot && turretsOf(d)[0] && dir[1] < -1e-6 && hit.point[1] > 0) {
       const at = -hit.point[1] / dir[1];
       const base: V3 = [hit.point[0] + dir[0] * at, 0, hit.point[2] + dir[2] * at];
-      if (Math.hypot(base[0], base[2]) <= d.turret.ringRadius) {
+      if (Math.hypot(base[0], base[2]) <= turretsOf(d)[0].ringRadius) {
         const hv = turretToHullVec(dir, yaw);
         const hp = turretToHullVec(base, yaw);
         const p: V3 = [pivot[0] + hp[0], pivot[1], pivot[2] + hp[2]];
@@ -248,9 +249,10 @@ export function hitTrack(s: DamageState, side: 'left' | 'right', shell: ShellSta
 }
 
 /** A shell hit a barrel. */
-export function hitGun(s: DamageState, slot: 'turret' | 'casemate', shell: ShellStats): string[] {
-  s.guns[slot] = Math.max(0, s.guns[slot] - shell.damage * INTERNAL_DAMAGE);
-  return [slot === 'turret' ? 'Turret gun' : 'Hull gun'];
+export function hitGun(s: DamageState, slot: GunSlot, shell: ShellStats): string[] {
+  const key = gunKey(slot);
+  s.guns[key] = Math.max(0, s.guns[key] - shell.damage * INTERNAL_DAMAGE);
+  return [key === 'turret' ? 'Turret gun' : 'Hull gun'];
 }
 
 /** A shell got through a viewport, cupola or sight; at 0 hp it is destroyed and stays so. */
@@ -260,7 +262,7 @@ export function hitPart(s: DamageState, id: string, shell: ShellStats): void {
 
 /** Position of an internal in the hull frame (turret ones with the turret unrotated). */
 function hullPos(i: Internal, pivot: V3 | null): V3 {
-  return i.mount === 'turret' && pivot ? [i.pos[0] + pivot[0], i.pos[1] + pivot[1], i.pos[2] + pivot[2]] : i.pos;
+  return i.mount !== 'hull' && pivot ? [i.pos[0] + pivot[0], i.pos[1] + pivot[1], i.pos[2] + pivot[2]] : i.pos;
 }
 
 /** Leaks drain fuel; a fire burns internals near its source. */
@@ -312,7 +314,7 @@ export function status(d: Design, s: DamageState): TankStatus {
     turret: !s.exploded && hasAmmo && s.guns.turret > 0,
     casemate: !s.exploded && hasAmmo && s.guns.casemate > 0,
   };
-  if (d.turret && s.guns.turret <= 0) reasons.push('Turret gun destroyed');
+  if (turretsOf(d)[0] && s.guns.turret <= 0) reasons.push('Turret gun destroyed');
   if (d.casemate && s.guns.casemate <= 0) reasons.push('Hull gun destroyed');
   return {
     alive: !s.exploded && (canDrive || canFire.turret || canFire.casemate),

@@ -43,7 +43,7 @@ describe('choosing viewports, cupolas and sights', () => {
     m.setPart('cupola', 'ring');
     m.setPart('turret', 'rangefinder');
     expect(partIn(m.design, 'cupola')).toMatchObject({ type: 'ring' });
-    expect(partIn(m.design, 'turret')).toMatchObject({ type: 'rangefinder', gun: 'turret' });
+    expect(partIn(m.design, 'turret')).toMatchObject({ type: 'rangefinder', gun: 't1' });
     allOn(m.design);
     expect(m.errors()).toEqual([]);
   });
@@ -104,7 +104,7 @@ describe('moving a part over the armor', () => {
     const pivot = turretPivot(m.design)!;
     const cupola = partIn(m.design, 'cupola')!.id;
     expect(m.movePart(cupola, [pivot[0] + 0.2, pivot[1] + 1, pivot[2] + 0.1], [0, 1, 0])).toBe(true);
-    expect(partIn(m.design, 'cupola')!.mount).toMatchObject({ body: 'turret', normal: [0, 1, 0] });
+    expect(partIn(m.design, 'cupola')!.mount).toMatchObject({ body: 't1', normal: [0, 1, 0] });
     expect(mountPoint(m.design, partIn(m.design, 'cupola')!.mount)[0]).toBeCloseTo(0.2);
 
     const driver = partIn(m.design, 'driver')!.id;
@@ -167,7 +167,7 @@ describe('sights follow their guns', () => {
   it('adds a sight with a turret or a hull gun', () => {
     const m = new BuilderModel(casematePreset());
     m.setTurret(true);
-    expect(partIn(m.design, 'turret')).toMatchObject({ type: 'telescopic', gun: 'turret' });
+    expect(partIn(m.design, 'turret')).toMatchObject({ type: 'telescopic', gun: 't1' });
     const s = new BuilderModel(scoutPreset());
     s.setCasemate(true);
     expect(partIn(s.design, 'casemate')).toMatchObject({ type: 'telescopic', gun: 'casemate' });

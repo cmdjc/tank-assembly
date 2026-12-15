@@ -28,7 +28,7 @@ function ahead(t: SimTank, dist: number, up = 1.2): V3 {
   return [p[0] + Math.sin(yaw) * dist, up, p[2] + Math.cos(yaw) * dist];
 }
 
-function gun(t: SimTank, slot: 'turret' | 'casemate') {
+function gun(t: SimTank, slot: 't1' | 'casemate') {
   return t.guns.find((g) => g.slot === slot)!;
 }
 
@@ -58,7 +58,7 @@ describe('aiming and shells', () => {
     const target: V3 = ahead(t, 20, 1.5);
     t.aimAt(target);
     combat(w, 3);
-    expect(t.fire('turret')).toBe(true);
+    expect(t.fire('t1')).toBe(true);
     expect(flyPast(w, target)).toBeLessThan(0.3);
   });
 
@@ -66,22 +66,22 @@ describe('aiming and shells', () => {
     const { w, t } = await setup();
     t.aimAt(ahead(t, 20, 3.5));
     combat(w, 3);
-    const mid = gun(t, 'turret').pitch;
+    const mid = gun(t, 't1').pitch;
     expect(mid).toBeGreaterThan(0.02);
     expect(mid).toBeLessThan(GUN.ELEV_MAX);
     t.aimAt(ahead(t, 5, 60));
     combat(w, 5);
-    expect(gun(t, 'turret').pitch).toBeCloseTo(GUN.ELEV_MAX, 5);
+    expect(gun(t, 't1').pitch).toBeCloseTo(GUN.ELEV_MAX, 5);
     t.aimAt(ahead(t, 5, -30));
     combat(w, 5);
-    expect(gun(t, 'turret').pitch).toBeCloseTo(GUN.ELEV_MIN, 5);
+    expect(gun(t, 't1').pitch).toBeCloseTo(GUN.ELEV_MIN, 5);
   });
 
   it('elevates at a limited rate', async () => {
     const { w, t } = await setup();
     t.aimAt(ahead(t, 5, 60));
     combat(w, 0.1);
-    expect(gun(t, 'turret').pitch).toBeLessThan(0.1);
+    expect(gun(t, 't1').pitch).toBeLessThan(0.1);
   });
 
   it('the turret gun traverses to the rear; the casemate stops at its arc', async () => {
@@ -89,7 +89,7 @@ describe('aiming and shells', () => {
     const p = t.pose().pos;
     t.aimAt([p[0], 1.5, p[2] - 20]);
     combat(w, 8);
-    expect(Math.cos(gun(t, 'turret').yaw)).toBeLessThan(-0.999);
+    expect(Math.cos(gun(t, 't1').yaw)).toBeLessThan(-0.999);
     expect(Math.abs(t.turretYaw)).toBeCloseTo(Math.PI, 2);
     expect(Math.abs(gun(t, 'casemate').yaw)).toBeLessThanOrEqual(GUN.CASEMATE_ARC + 1e-9);
     t.aimAt([p[0] + 20, 1.5, p[2]]);
@@ -116,7 +116,7 @@ describe('aiming and shells', () => {
     const target = ahead(t, 20, 1.5);
     t.aimAt(target);
     combat(w, 4);
-    const m = t.muzzle('turret')!;
+    const m = t.muzzle('t1')!;
     const to = [target[0] - m.pos[0], target[1] - m.pos[1], target[2] - m.pos[2]];
     const cos = (m.dir[0] * to[0] + m.dir[1] * to[1] + m.dir[2] * to[2]) / Math.hypot(...to);
     expect(cos).toBeGreaterThan(0.9995);
@@ -124,8 +124,8 @@ describe('aiming and shells', () => {
 
   it('the muzzle sits at the end of the barrel', async () => {
     const { t } = await setup();
-    const d = t.design.turret!;
-    const m = t.muzzle('turret')!;
+    const d = t.design.turrets[0];
+    const m = t.muzzle('t1')!;
     const hull = t.toWorld([0, 0, 0]);
     expect(Math.hypot(m.pos[0] - hull[0], m.pos[2] - hull[2])).toBeGreaterThan(gunSpec(d.gun).barrel * 0.5);
     expect(Math.hypot(...m.dir)).toBeCloseTo(1, 6);
@@ -137,7 +137,7 @@ describe('aiming and shells', () => {
     const target = w.spawnTank(leePreset(), [0, 0.6, 0], 'enemy');
     for (let i = 0; i < 180; i++) w.step(DT);
     target.turretYaw = Math.PI / 2;
-    const solid = buildSolid(target.design.turret!.shape)!;
+    const solid = buildSolid(target.design.turrets[0].shape)!;
     const pivot = target.turretPivotLocal()!;
     // The turret long axis now points along local +x; shoot below the barrel (which would take the hit).
     const aim = target.toWorld([pivot[0] + 0.3, pivot[1] + 0.15, pivot[2]]);
@@ -166,7 +166,7 @@ describe('aiming and shells', () => {
     for (let i = 0; i < 180; i++) w.step(DT);
     a.aimAt([0, 1.2, 30]);
     combat(w, 4);
-    expect(a.fire('turret')).toBe(true);
+    expect(a.fire('t1')).toBe(true);
     const hits = combat(w, 2);
     expect(hits).toHaveLength(1);
     expect(hits[0].target).toBe(c.uid);
@@ -182,7 +182,7 @@ describe('aiming and shells', () => {
     w.onHit = (e) => seen.push(e.target);
     a.aimAt([0, 1.2, 15]);
     combat(w, 3);
-    a.fire('turret');
+    a.fire('t1');
     combat(w, 1);
     expect(seen).toHaveLength(1);
     expect(w.shells).toHaveLength(0);
@@ -195,7 +195,7 @@ describe('aiming and shells', () => {
     for (let i = 0; i < 60; i++) w.step(DT);
     t.aimAt([0, 1.5, 25]);
     combat(w, 3);
-    t.fire('turret');
+    t.fire('t1');
     expect(combat(w, 2)).toHaveLength(0);
     expect(w.shells).toHaveLength(0);
     w.shells.push({ pos: [0, 1, -10], vel: [0, -50, 0], owner: t.uid, team: 'player', penetration: 1, damage: 1, caliber: 1, age: 0 });
@@ -207,29 +207,29 @@ describe('aiming and shells', () => {
     const { w, t } = await setup(leePreset());
     const start = t.ammo;
     expect(start).toBeGreaterThan(1);
-    expect(t.fire('turret')).toBe(true);
+    expect(t.fire('t1')).toBe(true);
     expect(t.ammo).toBe(start - 1);
-    expect(gun(t, 'turret').reload).toBeGreaterThan(0);
-    expect(t.fire('turret')).toBe(false);
+    expect(gun(t, 't1').reload).toBeGreaterThan(0);
+    expect(t.fire('t1')).toBe(false);
     expect(t.fire('casemate')).toBe(true); // its own reload
     combat(w, 10);
-    expect(gun(t, 'turret').reload).toBe(0);
+    expect(gun(t, 't1').reload).toBe(0);
     t.ammo = 0;
-    expect(t.fire('turret')).toBe(false);
+    expect(t.fire('t1')).toBe(false);
     expect(t.fire('casemate')).toBe(false);
   });
 
   it('fire() is false for a missing slot and for a disabled gun', async () => {
     const { t } = await setup(scoutPreset());
     expect(t.fire('casemate')).toBe(false);
-    gun(t, 'turret').disabled = true;
-    expect(t.fire('turret')).toBe(false);
+    gun(t, 't1').disabled = true;
+    expect(t.fire('t1')).toBe(false);
   });
 
   it('ignores non-finite aim points', async () => {
     const { w, t } = await setup();
     t.aimAt([NaN, 1, 5]);
     combat(w, 1);
-    expect(Number.isFinite(gun(t, 'turret').yaw)).toBe(true);
+    expect(Number.isFinite(gun(t, 't1').yaw)).toBe(true);
   });
 });
