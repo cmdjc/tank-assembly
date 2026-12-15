@@ -8,7 +8,7 @@ import { createGuns, fireGun, firstCover, muzzleOf, stepGuns, stepShells, STONE_
 import { ammoSpec, engineSpec, fuelSpec, gunSpec } from '../tank/parts';
 import { runningLayout, TRACK_THICKNESS } from '../tank/running';
 import type { LevelDef } from '../tank/levels';
-import { levelScenery, type Bush, type Stone, type Tree } from '../tank/scenery';
+import { levelScenery, type Bush, type Prop, type Stone, type Tree } from '../tank/scenery';
 import { mountPoint } from '../tank/mounting';
 import { SMOKE, smokeBlocks, type SmokeCloud } from '../tank/smoke';
 import { canSee, eyesOf, flashSeen, samplePoints, SPOTTING, type Eye } from '../tank/spotting';
@@ -23,10 +23,21 @@ export interface TankInput {
 }
 
 export interface StaticBoxInfo {
+  roof?: { rise: number; across: boolean };
   center: V3;
   half: V3;
   yaw: number;
   pitch: number;
+}
+
+export interface SceneryHit {
+  prop: Prop | StaticBoxInfo;
+  kind: 'rock' | 'building' | 'wall' | 'bush';
+  point: V3;
+  remaining: number;
+  total: number;
+  player: boolean;
+  restored: boolean;
 }
 
 export interface SimTree extends Tree {
@@ -193,6 +204,8 @@ interface Ray {
 }
 
 export class SimTank {
+  surface: 'Dry' | 'Ice' | 'Mud' = 'Dry';
+  stuck = 0;
   /** The single source of truth for damage; fuel, ammo, mobility and guns read from it. */
   readonly damage: DamageState;
   /** Hull-frame boxes round the drawn tracks. */
@@ -593,7 +606,8 @@ export class SimTank {
       this.fuel = Math.max(0, this.fuel - this.burn * load * dt);
     }
     // steer > 0 turns toward -x, so the +x track speeds up and the -x track slows down.
-    const top = this.stats.topSpeed;
+    this.stuck = Math.max(0, this.stuck - dt);
+    const top = this.stuck ? 0 : this.stats.topSpeed * (this.surface === 'Mud' ? .64 : 1);
     const turn = steer * Math.min(top, T.TURN_RATE * Math.abs(this.rays[0].local[0]));
     const targetPlus = clamp(top * throttle + turn, -top, top);
     const targetMinus = clamp(top * throttle - turn, -top, top);
@@ -626,7 +640,7 @@ export class SimTank {
       const vs = dot(pv, s);
 
       // Drive.
-      const mu = this.stats.grip;
+      const mu = this.stats.grip * (this.surface === 'Ice' ? .24 : 1);
       const track = ray.side > 0 ? this.mobility.leftTrack : this.mobility.rightTrack;
       let fd: number;
       // What it takes to hold this spring's share of the weight on the grade (zero on flat ground).
@@ -714,6 +728,7 @@ export class SimWorld {
   /** Smoke clouds in the air: they cut sight lines, not shells. */
   smoke: SmokeCloud[] = [];
   private nextCloud = 1;
+  onTrail?: (shell: Shell, from: V3, to: V3, ground: boolean) => void;
   /** Called for every hit stepCombat returns. */
   onHit: ((e: HitEvent) => void) | null = null;
   /** Random source for hit resolution (Task 8); replace for deterministic tests. */
@@ -772,24 +787,56 @@ export class SimWorld {
   }
 
   /** Sets up a level's ground, obstacles, stones, trees and bushes. Must be called before spawning tanks. */
-  loadLevel(level: LevelDef): void {
+  loadLevel(level: LevelDef, include?: (prop: Prop) => boolean): void {
     const scenery = levelScenery(level);
     this.setTerrain(scenery.terrain);
-    for (const o of level.obstacles) this.addStaticBox(o.center, o.half, o.yaw ?? 0, o.kind === 'ramp' ? (o.pitch ?? 0) : 0);
-    for (const s of scenery.stones) this.addStone(s);
-    for (const t of scenery.trees) this.addTree(t);
-    for (const b of scenery.bushes) this.addBush(b);
+    for (const o of level.obstacles) this.addStaticBox(o.center, o.half, o.yaw ?? 0, o.kind === 'ramp' ? (o.pitch ?? 0) : 0, o.roof);
+    for (const s of scenery.stones) if (!include || include(s)) this.addStone(s);
+    for (const t of scenery.trees) if (!include || include(t)) this.addTree(t);
+    for (const b of scenery.bushes) if (!include || include(b)) this.addBush(b);
+  }
+
+  // Keys refer to the original seeded layout, never to a shortened array.
+  private readonly breakables = new Map<Prop | StaticBoxInfo, {
+    key: string; kind: SceneryHit['kind']; total: number; remaining: number; remove(): void;
+  }>();
+  readonly ruins: string[] = [];
+  onSceneryHit?: (event: SceneryHit) => void;
+
+  restoreRuins(keys: readonly string[]) {
+    const removed = new Set(keys);
+    for (const [prop, state] of this.breakables) {
+      if (removed.has(state.key)) this.hitScenery(prop, [0,0,0], false, true);
+    }
+  }
+
+  hitScenery(prop: Prop | StaticBoxInfo, point: V3, player: boolean, restored = false) {
+    const state = this.breakables.get(prop);
+    if (!state) return;
+    const { kind, total } = state;
+    const remaining = state.remaining = restored ? 0 : state.remaining - 1;
+    if (!remaining) {
+      state.remove();
+      this.breakables.delete(prop);
+      if (!restored) this.ruins.push(state.key);
+    }
+    this.onSceneryHit?.({prop, kind, point, total, remaining, restored, player});
   }
 
   addBush(b: Bush): void {
-    this.bushes.push({ ...b });
+    const bush = {...b};
+    this.breakables.set(bush, {
+      key: 'b' + this.bushes.length, kind:'bush', total:1, remaining:1,
+      remove: () => this.bushes.splice(this.bushes.indexOf(bush), 1),
+    });
+    this.bushes.push(bush);
   }
 
   /** Adds a fixed cylinder that blocks tanks and shells; suspension rays pass through it. */
   addStone(s: Stone): void {
     const ground = this.terrain.heightAt(s.x, s.z);
     const half = (s.h + STONE_DEPTH) / 2;
-    this.rapier.createCollider(
+    const collider = this.rapier.createCollider(
       RAPIER.ColliderDesc.cylinder(half, s.r)
         .setTranslation(s.x, ground + s.h - half, s.z)
         .setFriction(0)
@@ -798,7 +845,16 @@ export class SimWorld {
         .setCollisionGroups(STONE_GROUPS),
       this.groundBody,
     );
-    this.stones.push({ ...s });
+    const stone = {...s};
+    const total = s.r < 1 ? 2 : s.r < 1.5 ? 3 : 4;
+    this.breakables.set(stone, {
+      key: 'r' + this.stones.length, kind:'rock', total, remaining:total,
+      remove: () => {
+        this.rapier.removeCollider(collider, true);
+        this.stones.splice(this.stones.indexOf(stone), 1);
+      },
+    });
+    this.stones.push(stone);
   }
 
   /** Adds a standing tree. */
@@ -810,7 +866,7 @@ export class SimWorld {
    * Adds a fixed cuboid (half extents, meters). Rotation is yaw about y applied after pitch;
    * positive pitch raises the +z end (a ramp that a tank facing +z drives up at yaw 0).
    */
-  addStaticBox(center: V3, half: V3, yaw = 0, pitch = 0): void {
+  addStaticBox(center: V3, half: V3, yaw = 0, pitch = 0, roof?: StaticBoxInfo['roof']): void {
     const qy = yawQuat(yaw);
     const sp = Math.sin(-pitch / 2);
     const cp = Math.cos(-pitch / 2);
@@ -829,7 +885,18 @@ export class SimWorld {
         .setCollisionGroups(WORLD_GROUPS),
       body,
     );
-    this.obstacles.push({ center: [...center], half: [...half], yaw, pitch });
+    const box: StaticBoxInfo = { center: [...center], half: [...half], yaw, pitch };
+    if (roof) box.roof = roof;
+    const building = half[1] >= 1.8 && Math.min(half[0], half[2]) >= 4;
+    const total = building ? (half[1] < 5 ? 3 : 5 + Math.floor((half[1] - 5) / 4)) : 2;
+    this.breakables.set(box, {
+      key: 'w' + this.obstacles.length, kind:building ? 'building' : 'wall', total, remaining:total,
+      remove: () => {
+        this.rapier.removeRigidBody(body);
+        this.obstacles.splice(this.obstacles.indexOf(box), 1);
+      },
+    });
+    this.obstacles.push(box);
   }
 
   spawnTank(d: Design, pos: V3, team: 'player' | 'enemy'): SimTank {

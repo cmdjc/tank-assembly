@@ -1,0 +1,448 @@
+:root {
+  --ink: #082328;
+  --paper: #fff1ce;
+  --gold: #ffb438;
+}
+.title,
+#app .app-screen {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(90deg, #001d22ba, transparent 48%),
+    linear-gradient(transparent 76%, #00191dd9),
+    url(../ridge.webp) center/cover;
+  color: var(--paper);
+  font-family: Arial, sans-serif;
+  overflow: hidden;
+}
+.title {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 5vh 6vw;
+}
+.title main {
+  width: min(34vw, 61vh);
+  position: relative;
+}
+.title h1 {
+  margin: 0 0 4vh;
+  transform: skew(-8deg) rotate(-3deg);
+  filter: drop-shadow(0 0.8vh #081d20) drop-shadow(0 4px 14px #03151880);
+}
+.brand,
+.progress,
+.title footer,
+.title button {
+  display: flex;
+  align-items: center;
+}
+.brand,
+.progress {
+  font: bold 13px monospace;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  gap: 8px;
+  text-shadow: 0 2px 4px #001b20;
+}
+.brand i {
+  width: 39px;
+  height: 23px;
+  background: var(--gold);
+  clip-path: polygon(0 100%, 36% 5%, 48% 37%, 64% 0, 100% 100%, 81% 100%, 64% 49%, 48% 87%, 36% 55%, 19% 100%);
+}
+.title nav {
+  width: 88%;
+  display: grid;
+  gap: 1.1vh;
+}
+.title button,
+#app .app-screen button,
+#app .hud-card button {
+  background: #09282de8;
+  color: var(--paper);
+  font:
+    bold clamp(14px, 2.25vh, 23px) Arial,
+    sans-serif;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  cursor: pointer;
+  border: 1px solid #ffe9b869;
+  border-radius: 3px;
+  gap: 16px;
+  padding: 0 22px;
+  height: clamp(39px, 7.4vh, 76px);
+  transition: 0.17s;
+}
+.title nav button {
+  height: clamp(36px, 6.8vh, 68px);
+  transform: skew(-6deg);
+  box-shadow: 0 4px #00191ba6;
+}
+.title button span {
+  margin-left: auto;
+  font-size: 1.6em;
+  line-height: 1;
+}
+.title nav button:first-child,
+#app .hud-card button:first-of-type,
+#app .app-screen button:enabled:hover {
+  background: var(--gold);
+  color: #102326;
+  border-color: #ffdb74;
+}
+.title button:hover,
+.title nav button:first-child:hover,
+#app .hud-card button:enabled:hover {
+  background: var(--paper);
+  color: var(--ink);
+  transform: translateX(5px);
+}
+.title button:focus-visible {
+  outline: 3px solid white;
+  outline-offset: 3px;
+}
+.progress {
+  margin-top: 3vh;
+  font-size: 12px;
+  letter-spacing: 1.3px;
+}
+.title footer {
+  flex-wrap: wrap;
+  gap: 4px 24px;
+  position: relative;
+}
+.title footer button {
+  background: none;
+  border: none;
+  height: 32px;
+  font-size: 12px;
+  gap: 9px;
+  padding: 0;
+  text-shadow: 0 1px 4px black;
+}
+.title footer button:hover {
+  color: var(--gold);
+}
+.title dialog,
+#app .hud-card {
+  background: #09252a;
+  color: var(--paper);
+  border: 1px solid #a99972;
+  border-top: 4px solid var(--gold);
+  max-width: 410px;
+  padding: 24px 32px;
+  line-height: 1.45;
+}
+.title dialog::backdrop,
+#app .hud-overlay {
+  background: #051517b8;
+  backdrop-filter: blur(6px);
+}
+.title h2 {
+  margin: 0;
+  text-transform: uppercase;
+}
+.title dl {
+  display: grid;
+  grid-template-columns: 1fr 3fr;
+  gap: 6px;
+}
+.title dt {
+  font-weight: bold;
+  color: var(--gold);
+}
+.title dd {
+  margin: 0;
+}
+@media (max-aspect-ratio: 1/1) {
+  .title main {
+    width: min(82vw, 52vh);
+  }
+  .title {
+    background-position: 65% center;
+  }
+  .title nav {
+    width: 100%;
+  }
+}
+#app .app-screen {
+  background-image: linear-gradient(#001c20aa, #001c20ed), url(../ridge.webp);
+}
+#app .app-screen button:disabled {
+  opacity: 0.65;
+}
+#app .app-screen .sub {
+  color: #fff1ce;
+}
+#app .app-screen .level button {
+  min-width: min(94vw, 480px);
+}
+#app .tk-wrap {
+  --panel: #11262c;
+  accent-color: var(--gold);
+}
+#app .tk-panel,
+#app .tk-editor {
+  background: var(--panel);
+}
+#app .tk-panel button,
+#app .tk-panel input[type='text'] {
+  background: #203940;
+  border-color: #395259;
+}
+#app .tk-panel button:hover {
+  background: #315057;
+}
+#app .tk-panel button.on,
+#app .tk-panel .tk-go {
+  background: var(--gold);
+  color: var(--ink);
+  border-color: #ffe19a;
+  font-weight: bold;
+}
+#app .tk-slider input {
+  accent-color: var(--gold);
+}
+#app .tk-scroll h3,
+#app .tk-editor-head {
+  color: #ffc360;
+}
+#app .hud-top,
+#app .hud-right,
+#app .hud-comps {
+  background: #061e24d9;
+  border-radius: 3px;
+  border-left: 3px solid var(--gold);
+  padding: 10px 14px;
+  font-family: monospace;
+}
+#app .hud-bar.ready > div,
+#app .hud-comp.ok .s {
+  background: #22846e;
+}
+#app .hud-help {
+  background: #071b20c7;
+  color: white;
+  padding: 5px;
+  left: 300px;
+  width: fit-content;
+  margin-left: auto;
+}
+.racing .hud-enemies,
+.racing .hud-optics,
+.racing .hud-comps,
+.racing .hud-smoke,
+.racing .hud-top,
+.racing .hud-help {
+  display: none;
+}
+.race,
+.racing:after {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #051f26e8;
+  border-bottom: 3px solid var(--gold);
+  color: var(--paper);
+  text-align: center;
+  pointer-events: none;
+  padding: 10px 26px;
+  font: bold 16px/1.5 monospace;
+  white-space: pre;
+}
+.race {
+  top: 0;
+}
+.race strong {
+  font-size: 26px;
+  color: var(--gold);
+}
+.racing:after {
+  content: 'W S   Drive     A D   Steer     R   Restart     Esc   Pause';
+  bottom: 0;
+  font-size: 13px;
+}
+.season {
+  background:
+    linear-gradient(90deg, #051e23fa, #041a2070 62%, transparent),
+    url(../ridge.webp) center/cover;
+  overflow: auto;
+  color: var(--paper);
+}
+.season section {
+  box-sizing: border-box;
+  margin: 4vh 5vw;
+  width: min(500px, 90vw);
+  padding: 28px;
+  background: #092329ee;
+  border-top: 4px solid var(--gold);
+  overflow-wrap: anywhere;
+}
+.season small,
+.season h3 {
+  color: #ffc767;
+  text-transform: uppercase;
+  font: bold 14px monospace;
+  letter-spacing: 1px;
+}
+.season h2 {
+  font-size: 34px;
+  margin: 12px 0;
+}
+.season h3 {
+  margin: 20px 0 4px;
+}
+.season p {
+  line-height: 1.45;
+  color: #d5dfd8;
+  margin: 6px 0 12px;
+  font-size: 15px;
+}
+.season :is(button, input, select) {
+  cursor: pointer;
+  padding: 12px;
+  font: bold 15px Arial;
+  color: var(--paper);
+  background: #17383d;
+  border: 1px solid #456064;
+  margin: 4px 6px 4px 0;
+  max-width: 100%;
+}
+.season .primary,
+.season button[data-testid='create'] {
+  display: block;
+  width: 100%;
+  background: var(--gold);
+  color: var(--ink);
+  font-size: 18px;
+  text-transform: uppercase;
+  margin-top: 16px;
+}
+.season button:hover {
+  background: var(--paper);
+  color: var(--ink);
+}
+.season input {
+  cursor: text;
+}
+.season input::placeholder {
+  color: #bed2d0;
+}
+.notice:not(:empty) {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 9px 18px;
+  background: #07242ae0;
+  color: var(--paper);
+  font: bold 14px monospace;
+  pointer-events: none;
+}
+@media (max-width: 980px) {
+  .title main {
+    width: min(76vw, max(320px, 58vh));
+  }
+  .title {
+    overflow: auto;
+    gap: 16px;
+  }
+  .title nav button {
+    font-size: 14px;
+  }
+  .notice:not(:empty) {
+    top: 106px;
+  }
+  #app .hud-help {
+    display: none;
+  }
+}
+@media (max-height: 540px) {
+  .title {
+    overflow: auto;
+    gap: 12px;
+  }
+  .title main {
+    width: 280px;
+  }
+  .title nav button {
+    height: 36px;
+    font-size: 13px;
+  }
+}
+.hud-right button {
+  display:block;
+  width:100%;
+  margin:8px 0 0;
+  padding:6px 10px;
+  pointer-events:auto;
+  cursor:pointer;
+  color:white;
+  background:#112e39;
+  border:1px solid #719095;
+  font:bold 13px system-ui;
+}
+.hud-right button[hidden]{display:none}
+.hud-right button:hover{background:#305467}
+.hud-right button.hud-smoke{color:#ffe2a9;border-color:#b99453}
+#app .hud-status:not(:empty){background:#142631e8;padding:6px 12px;top:68px}
+
+.title .terrain-picker {
+  width: min(820px, 92vw);
+  max-width: none;
+  box-sizing: border-box;
+  padding: clamp(14px, 3vw, 28px);
+}
+.terrain-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(132px, 100%), 1fr));
+  gap: 10px;
+  margin: 20px 0;
+}
+.title .terrain-options button {
+  display: flex;
+  flex-direction: column;
+  padding: 0 0 14px;
+  gap: 6px;
+  height: auto;
+  font-size: 14px;
+  letter-spacing: 0;
+}
+.terrain-options svg {
+  width: 100%;
+  height: auto;
+  margin-bottom: 6px;
+}
+.terrain-options small {
+  font-weight: normal;
+  text-transform: none;
+}
+.title .terrain-options button:is(:hover, :focus-visible) {
+  color: var(--ink);
+  border-color: var(--gold);
+  background: var(--gold);
+}
+#app .hud-card {
+  max-height: 94vh;
+  box-sizing: border-box;
+  overflow-y: auto;
+}
+
+.title-scene {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  object-fit: cover;
+}
+.title .brand { position: relative; }
+@media (max-aspect-ratio: 1/1) {
+  .title-scene { object-position: 65% center; }
+}
+@media (max-width: 520px) {
+  .title footer { gap: 4px 12px; }
+  .title footer button { font-size: 11px; gap: 4px; }
+  .title footer svg { width: 15px; }
+}

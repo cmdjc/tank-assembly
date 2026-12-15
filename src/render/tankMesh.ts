@@ -191,15 +191,24 @@ function wheel(name: 'roadWheel' | 'sprocket' | 'idler', radius: number, width: 
 function trackBand(circles: Circle[], width: number): THREE.Group {
   const band = new THREE.Group();
   const loop = trackLoop(circles.map((c) => ({ ...c, r: c.r + TRACK_THICKNESS / 2 })));
+  const cleats: THREE.BufferGeometry[] = [];
   const links = loop.map(([z, y], i) => {
     const [z2, y2] = loop[(i + 1) % loop.length];
     const length = Math.hypot(z2 - z, y2 - y);
+    const count = Math.ceil(length / .18);
+    for (let j = 0; j < count; j++) {
+      const u = (j + .5) / count;
+      cleats.push(new THREE.BoxGeometry(width * .92, TRACK_THICKNESS + .028, .055)
+        .rotateX(-Math.atan2(y2 - y, z2 - z))
+        .translate(0, y + u*(y2-y), z + u*(z2-z)));
+    }
     return new THREE.BoxGeometry(width, TRACK_THICKNESS, length + 0.02)
       .rotateX(-Math.atan2(y2 - y, z2 - z))
       .translate(0, (y + y2) / 2, (z + z2) / 2);
   });
   band.add(new THREE.Mesh(mergeGeometries(links), mat(RUBBER)));
-  for (const g of links) g.dispose();
+  band.add(new THREE.Mesh(mergeGeometries(cleats), mat(0x515258)));
+  for (const g of [...links,...cleats]) g.dispose();
   return band;
 }
 

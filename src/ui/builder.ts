@@ -157,6 +157,9 @@ export function mountBuilder(
     store?: Storage;
     budget?: number;
     onFight(d: Design): void;
+    rivalry?: boolean;
+    onMenu?(d: Design): void;
+    onRally?(d: Design): void;
     onTestDrive?(d: Design): void;
   },
 ): { dispose(): void; model: BuilderModel; notify(message: string): void } {
@@ -211,12 +214,28 @@ export function mountBuilder(
   };
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x2b333d);
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x555560, 1.8));
-  const sun = new THREE.DirectionalLight(0xffffff, 1.8);
+  scene.background = new THREE.Color(0x203942);
+  scene.add(new THREE.HemisphereLight(0xfff5dc, 0x90aece, 1.4));
+  const sun = new THREE.DirectionalLight(0xffd69e, 2.55);
   sun.position.set(5, 8, 4);
   scene.add(sun);
-  const grid = new THREE.GridHelper(20, 20, 0x66727e, 0x424b55);
+  const rim = new THREE.DirectionalLight(0x7edfff, 2.3);
+  rim.position.set(-4, 2, -4);
+  scene.add(rim);
+  scene.fog = new THREE.Fog(0x203942, 10, 21);
+  const pad = new THREE.Mesh(new THREE.CylinderGeometry(3.55,3.65,.22,64),new THREE.MeshStandardMaterial({color:0x233337}));
+  pad.position.y = -.125;
+  scene.add(pad);
+  const ring = new THREE.Mesh(new THREE.RingGeometry(3.3,3.34,96),new THREE.MeshBasicMaterial({color:0xffaa43}));
+  ring.rotation.x = -Math.PI/2;
+  ring.position.y=-.01;
+  scene.add(ring);
+  renderer.shadowMap.enabled = true;
+  sun.castShadow = pad.receiveShadow = true;
+  sun.shadow.mapSize.set(1024,1024);
+  sun.shadow.normalBias = .015;
+  const grid = new THREE.GridHelper(20, 20, 0x496776, 0x2e4c54);
+  grid.position.y = -.35;
   scene.add(grid);
 
   const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 100);
@@ -273,6 +292,7 @@ export function mountBuilder(
       tank.position.y = liftY;
       target.y = liftY + (min[1] + max[1]) / 2;
     }
+    tank.traverse(n => { n.castShadow = true; });
     scene.add(tank);
     showOpen();
     tank.updateMatrixWorld(true);
@@ -1176,9 +1196,11 @@ export function mountBuilder(
   errorBox.dataset.testid = 'errors';
 
   const actions = make('div', panel, 'tk-actions');
+  if (opts.onMenu) button(actions,'menu',opts.rivalry?'Cancel':'Menu',()=>opts.onMenu?.(structuredClone(model.design)));
+  const rally = opts.onRally && button(actions,'race-design','Rally',()=>opts.onRally?.(structuredClone(model.design)));
   const drive = button(actions, 'test-drive', 'Test drive', () => opts.onTestDrive?.(structuredClone(model.design)));
   drive.hidden = !opts.onTestDrive;
-  const fight = button(actions, 'fight', 'Fight!', () => opts.onFight(structuredClone(model.design)));
+  const fight = button(actions, 'fight', opts.rivalry?'Save changes':'Fight!', () => opts.onFight(structuredClone(model.design)));
   fight.className = 'tk-go';
 
   // ---- shape editors ----
@@ -1230,6 +1252,7 @@ export function mountBuilder(
       const list = make('ul', errorBox, 'tk-errors');
       for (const e of errors) make('li', list, '', e);
     }
+    if (rally) rally.disabled = errors.length > 0;
     drive.disabled = errors.length > 0;
     fight.disabled = errors.length > 0 || overBudget;
     drive.title = errors[0] ?? 'Drive this tank on open ground';
@@ -1304,6 +1327,9 @@ export function mountBuilder(
       internalViews.forEach((v) => v.dispose());
       edit.dispose();
       if (tank) disposeObject(tank);
+      disposeObject(pad);
+      disposeObject(ring);
+      sun.shadow.dispose();
       grid.geometry.dispose();
       (grid.material as THREE.Material).dispose();
       renderer.dispose();

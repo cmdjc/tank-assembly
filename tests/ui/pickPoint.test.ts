@@ -73,6 +73,12 @@ describe('cursorPoint', () => {
     expect(p[2]).toBeGreaterThan(0);
   });
 
+  it('keeps the aim forward when the cursor crosses the rear deck', () => {
+    for (const z of [-0.4, 0, 0.4]) {
+      expect(cursorPoint(eye, at([0, 0, z]), tank, [], cover())[2]).toBeGreaterThan(1);
+    }
+  });
+
   it('ignores a crest behind the tank that hides the ground beyond', () => {
     const ridge = new Terrain((_x, z) => (z === -10 ? 8 : 0));
     expect(ridge.raycastGround([0, 1.3, 0], [0, 1.3, -20])).not.toBeNull(); // there is a crest behind the tank

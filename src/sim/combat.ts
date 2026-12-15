@@ -396,6 +396,11 @@ export function muzzleOf(t: SimTank, slot: GunSlot): { pos: V3; dir: V3 } | null
 /** Rotates and elevates every gun toward the tank's aim point; all maths is in hull-local space. */
 export function stepGuns(t: SimTank, h: number): void {
   for (const g of t.guns) g.reload = Math.max(0, g.reload - h);
+  alignGuns(t, h);
+}
+
+/** Direct player control skips turn time without advancing reloads or bypassing movement limits. */
+export function alignGuns(t: SimTank, h: number | null): void {
   if (!t.aimTarget) return;
   const target = t.aimTarget;
   const at = t.pose().pos;
@@ -415,7 +420,7 @@ export function stepGuns(t: SimTank, h: number): void {
       if (Math.hypot(dx, dz) < 1e-4) continue; // aim point on the turret axis: hold
       wantYaw = Math.atan2(dx, dz);
       origin = fromTurretFrame(g.mount, pivot, wantYaw);
-      t.turretYaw = step(t.turretYaw, angleDiff(wantYaw, t.turretYaw), t.turretTurnRate * h);
+      t.turretYaw = h === null ? wantYaw : step(t.turretYaw, angleDiff(wantYaw, t.turretYaw), t.turretTurnRate * h);
       g.yaw = t.turretYaw;
     } else {
       const dx = aim[0] - g.mount[0];
@@ -423,10 +428,10 @@ export function stepGuns(t: SimTank, h: number): void {
       if (Math.hypot(dx, dz) < 1e-4) continue;
       wantYaw = clamp(angleDiff(Math.atan2(dx, dz), 0), -GUN.CASEMATE_ARC, GUN.CASEMATE_ARC);
       origin = g.mount;
-      g.yaw = step(g.yaw, wantYaw - g.yaw, GUN.CASEMATE_RATE * h);
+      g.yaw = h === null ? wantYaw : step(g.yaw, wantYaw - g.yaw, GUN.CASEMATE_RATE * h);
     }
     wantPitch = clamp(Math.atan2(aim[1] - origin[1], Math.hypot(aim[0] - origin[0], aim[2] - origin[2])), GUN.ELEV_MIN, GUN.ELEV_MAX);
-    g.pitch = step(g.pitch, wantPitch - g.pitch, GUN.ELEV_RATE * h);
+    g.pitch = h === null ? wantPitch : step(g.pitch, wantPitch - g.pitch, GUN.ELEV_RATE * h);
   }
 }
 
@@ -528,23 +533,40 @@ const nearSegment = (a: V3, b: V3, x: number, z: number, r: number): boolean =>
  * Where segment a->b first meets the ground, a stone or an unrotated box obstacle, as a fraction of its
  * length; null if nothing is in the way.
  */
-export function firstCover(cover: Cover, a: V3, b: V3): number | null {
+export function firstCover(cover: Cover, a: V3, b: V3, hit?: { prop?: Stone | StaticBoxInfo }): number | null {
   let stop = cover.terrain.raycastGround(a, b) ?? Infinity;
   for (const s of cover.stones) {
     if (!nearSegment(a, b, s.x, s.z, s.r)) continue;
     const ground = cover.terrain.heightAt(s.x, s.z);
     const u = segmentCylinder(a, b, s.x, s.z, s.r, ground - STONE_DEPTH, ground + s.h);
-    if (u !== null && u < stop) stop = u;
+    if (u !== null && u < stop) {
+      stop = u;
+      if (hit) hit.prop = s;
+    }
   }
   for (const o of cover.obstacles) {
     if (o.yaw !== 0 || o.pitch !== 0) continue;
-    const u = segmentBox(
+    let u = segmentBox(
       a,
       b,
       [o.center[0] - o.half[0], o.center[1] - o.half[1], o.center[2] - o.half[2]],
       [o.center[0] + o.half[0], o.center[1] + o.half[1], o.center[2] + o.half[2]],
     );
-    if (u !== null && u < stop) stop = u;
+    // Match the stepped gables drawn by settlement(), including hits above the eaves.
+    if (o.roof && Math.max(a[1],b[1]) >= o.center[1]+o.half[1]) {
+      const [x,y,z] = o.center;
+      const [w,h,d] = o.half;
+      for(let row = 0;row<7;row++){
+        const hw = o.roof.across ? w : w*(1-row/7);
+        const hd = o.roof.across ? d*(1-row/7) : d;
+        const r = segmentBox(a,b,[x-hw,y+h,z-hd],[x+hw,y+h+o.roof.rise*(row+1)/7,z+hd]);
+        if(r!==null && (u===null || r<u)) u=r;
+      }
+    }
+    if (u !== null && u < stop) {
+      stop = u;
+      if (hit) hit.prop = o;
+    }
   }
   return stop === Infinity ? null : stop;
 }
@@ -576,7 +598,9 @@ export function stepShells(
   shells: Shell[],
   h: number,
   hits: HitEvent[],
-  world: Cover & { trees: SimTree[] },
+  world: Cover & { trees: SimTree[]; bushes?: readonly Stone[];
+    hitScenery?(prop: Stone | StaticBoxInfo, point: V3, player: boolean): void;
+    onTrail?: (shell: Shell, from: V3, to: V3, ground: boolean) => void },
   rng: () => number,
 ): Shell[] {
   const alive: Shell[] = [];
@@ -588,7 +612,8 @@ export function stepShells(
     if (!p1.every(Number.isFinite)) continue;
 
     // Where cover stops the shell. Tanks are only tested up to there: resolving a hit damages them.
-    const stop = firstCover(world, p0, p1);
+    const hit: { prop?: Stone | StaticBoxInfo } = {};
+    const stop = firstCover(world, p0, p1, hit);
     const end = stop === null ? p1 : lerp3(p0, p1, stop);
 
     let best: HitEvent | null = null;
@@ -608,7 +633,20 @@ export function stepShells(
         best = e;
       }
     }
-    fellTrees(world.trees, world.terrain, p0, best ? best.point : end);
+    world.onTrail?.(s, p0, best ? best.point : end, !best && stop !== null);
+    const finish = best ? best.point : end;
+    fellTrees(world.trees, world.terrain, p0, finish);
+    // Bushes break without stopping flight. Removal shortens the live array.
+    if (world.bushes && world.hitScenery) {
+      for (let i = world.bushes.length - 1; i >= 0; i--) {
+        const b = world.bushes[i];
+        if (!nearSegment(p0, finish, b.x, b.z, b.r)) continue;
+        const y = world.terrain.heightAt(b.x, b.z);
+        const u = segmentCylinder(p0, finish, b.x, b.z, b.r, y, y + b.h);
+        if (u !== null) world.hitScenery(b, lerp3(p0, finish, u), s.team === 'player');
+      }
+    }
+    if (!best && hit.prop) world.hitScenery?.(hit.prop, end, s.team === 'player');
     if (best) {
       hits.push(best);
       continue;
