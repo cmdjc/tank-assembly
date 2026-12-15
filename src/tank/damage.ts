@@ -1,6 +1,6 @@
 // Penetration and internal damage. Pure: no three, no Rapier, no sim.
-import { gunKey, turretsOf } from './turrets';
-import { computeStats, internalBox, turretPivot } from './design';
+import { parentChain, turretById, turretFrameChain, turretOriginOf, turretsOf } from './turrets';
+import { computeStats, internalBox } from './design';
 import { boundsOf, hullSolids, plateThickness, type Face } from './geometry';
 import { fuelSpec } from './parts';
 import { runningLayout, trackCircles, TRACK_THICKNESS } from './running';
@@ -28,7 +28,11 @@ export interface DamageState {
   /** hp by internal id. */
   internals: Record<string, number>;
   tracks: { left: number; right: number };
-  guns: { turret: number; casemate: number };
+  /**
+   * hp by gun slot: each turret's id, plus 'casemate'. `guns.turret` is a deprecated alias for
+   * the first turret's gun (Task 7 removes its last readers); it is not enumerable.
+   */
+  guns: Record<string, number>;
   /** Litres left. */
   fuel: number;
   /** Rounds left. */
@@ -55,7 +59,8 @@ export interface ShellStats {
 }
 
 export interface Hit {
-  solid: 'hull' | 'turret';
+  /** 'hull', or the id of the turret struck ('turret' still means the first turret). */
+  solid: string;
   face: Face;
   /** In the solid's own frame (turret: turret frame, origin at the ring centre). */
   point: V3;
@@ -63,16 +68,36 @@ export interface Hit {
   dir: V3;
   /** Plate thickness override for a mantlet in the way (mm); the thicker one counts. */
   mantlet?: number;
-  /** Turret frame (needed for turret hits to continue into the hull): yaw of the turret. */
+  /**
+   * Each turret's own yaw relative to what it stands on (id -> radians; missing is 0). Needed for a
+   * turret hit to continue through the rings into the parent turret or the hull.
+   */
+  turretYaws?: Record<string, number>;
+  /** Legacy: the struck turret's own yaw, used when `turretYaws` is absent. */
   turretYaw?: number;
   /** Thickness of a slit or visor the shell strikes (mm): it replaces the plate and any mantlet. */
   opening?: number;
 }
 
 /** Where a shell gets into the tank; the fields are those of Hit. */
-export type Entry = Pick<Hit, 'solid' | 'point' | 'dir' | 'turretYaw'>;
+export type Entry = Pick<Hit, 'solid' | 'point' | 'dir' | 'turretYaw' | 'turretYaws'>;
 
 export type HitResult = 'penetrated' | 'bounced' | 'ricochet';
+
+function gunHpRecord(d: Design): Record<string, number> {
+  const guns: Record<string, number> = {};
+  for (const t of turretsOf(d)) guns[t.id] = HP.gun;
+  guns.casemate = d.casemate ? HP.gun : 0;
+  const first = turretsOf(d)[0]?.id;
+  Object.defineProperty(guns, 'turret', {
+    enumerable: false,
+    get: () => (first !== undefined ? guns[first] : 0),
+    set: (v: number) => {
+      if (first !== undefined) guns[first] = v;
+    },
+  });
+  return guns;
+}
 
 export function createDamageState(d: Design): DamageState {
   const stats = computeStats(d);
@@ -81,7 +106,7 @@ export function createDamageState(d: Design): DamageState {
   return {
     internals,
     tracks: { left: HP.track, right: HP.track },
-    guns: { turret: turretsOf(d)[0] ? HP.gun : 0, casemate: d.casemate ? HP.gun : 0 },
+    guns: gunHpRecord(d),
     fuel: stats.fuel,
     ammo: stats.ammo,
     fire: 0,
@@ -98,6 +123,11 @@ export function penetrate(thickness: number, cosAngle: number, pen: number): Hit
   const c = Math.abs(cosAngle);
   if (!(c >= RICOCHET_COS)) return 'ricochet';
   return pen > thickness / c ? 'penetrated' : 'bounced';
+}
+
+/** The turret a hit names; the legacy 'turret' means the first one. Undefined if there is none. */
+function struckTurret(d: Design, solid: string) {
+  return turretById(d, solid) ?? (solid === 'turret' ? turretsOf(d)[0] : undefined);
 }
 
 export function internalName(i: Internal): string {
@@ -126,7 +156,7 @@ function segmentBox(a: V3, b: V3, min: V3, max: V3): number | null {
   return t0;
 }
 
-/** Turret frame vector -> hull frame vector (rotation only). */
+/** Turret frame vector -> parent frame vector (rotation only). */
 function turretToHullVec(p: V3, yaw: number): V3 {
   const c = Math.cos(yaw);
   const s = Math.sin(yaw);
@@ -159,7 +189,7 @@ export function applyShell(
   shell: ShellStats,
   rng: () => number,
 ): { result: HitResult; damaged: string[] } {
-  const armor = hit.solid === 'hull' ? d.hull.armor : turretsOf(d)[0]?.armor;
+  const armor = hit.solid === 'hull' ? d.hull.armor : struckTurret(d, hit.solid)?.armor;
   if (!armor) return { result: 'bounced', damaged: [] };
   let thickness = plateThickness(armor, hit.face.cls);
   const gunPlate = hit.face.cls === 'front' || hit.face.cls === 'cheek';
@@ -186,40 +216,43 @@ export function enterTank(
 ): string[] {
   const len = Math.hypot(...hit.dir) || 1;
   const dir: V3 = [hit.dir[0] / len, hit.dir[1] / len, hit.dir[2] / len];
-  // Candidates: (distance along the path, internal), hull ones in the hull frame, turret ones
-  // in the turret frame.
+  // Candidates: (distance along the path, internal). A shell is followed in the frame of the solid
+  // it is in; a downward path that leaves a turret through its base inside the ring carries on in
+  // the frame of what the turret stands on (parent turret, else the hull).
   const cand: { at: number; i: Internal }[] = [];
-  const start = (p: V3): V3 => [p[0] + dir[0] * 1e-4, p[1] + dir[1] * 1e-4, p[2] + dir[2] * 1e-4];
+  const nudge = (p: V3): V3 => [p[0] + dir[0] * 1e-4, p[1] + dir[1] * 1e-4, p[2] + dir[2] * 1e-4];
   const end = (p: V3, v: V3): V3 => [p[0] + v[0] * PATH, p[1] + v[1] * PATH, p[2] + v[2] * PATH];
-  const pivot = turretPivot(d);
-  let hullFrom = 0;
-  let hullSeg: [V3, V3] | null = null;
-  let turretSeg: [V3, V3] | null = null;
-  if (hit.solid === 'hull') {
-    hullSeg = [start(hit.point), end(start(hit.point), dir)];
-  } else {
-    turretSeg = [start(hit.point), end(start(hit.point), dir)];
-    // A downward path that leaves through the turret base inside the ring continues into the hull.
-    const yaw = hit.turretYaw ?? 0;
-    if (pivot && turretsOf(d)[0] && dir[1] < -1e-6 && hit.point[1] > 0) {
-      const at = -hit.point[1] / dir[1];
-      const base: V3 = [hit.point[0] + dir[0] * at, 0, hit.point[2] + dir[2] * at];
-      if (Math.hypot(base[0], base[2]) <= turretsOf(d)[0].ringRadius) {
-        const hv = turretToHullVec(dir, yaw);
-        const hp = turretToHullVec(base, yaw);
-        const p: V3 = [pivot[0] + hp[0], pivot[1], pivot[2] + hp[2]];
-        hullSeg = [p, end(p, hv)];
-        hullFrom = at;
-      }
-    }
+  let at = 0;
+  let from: V3 = nudge(hit.point);
+  let v: V3 = dir;
+  let cur: string | null = null; // null: the hull
+  if (hit.solid !== 'hull') {
+    const t = struckTurret(d, hit.solid);
+    if (!t) return [];
+    cur = t.id;
   }
-  for (const i of d.internals) {
-    const seg = i.mount === 'hull' ? hullSeg : turretSeg;
-    if (!seg || !(s.internals[i.id] >= 0)) continue;
-    const box = internalBox(i, d);
-    const t = segmentBox(seg[0], seg[1], box.min, box.max);
-    if (t === null) continue;
-    cand.push({ at: (i.mount === 'hull' ? hullFrom : 0) + t * PATH, i });
+  const frames = cur === null ? [] : turretFrameChain(d, cur);
+  for (let depth = cur === null ? -1 : frames.length - 1; ; depth--) {
+    const mount = depth < 0 ? 'hull' : frames[depth].turret.id;
+    const seg: [V3, V3] = [from, end(from, v)];
+    for (const i of d.internals) {
+      if (i.mount !== mount || !(s.internals[i.id] >= 0)) continue;
+      const box = internalBox(i, d);
+      const u = segmentBox(seg[0], seg[1], box.min, box.max);
+      if (u !== null) cand.push({ at: at + u * PATH, i });
+    }
+    if (depth < 0) break;
+    const frame = frames[depth];
+    if (!(v[1] < -1e-6 && from[1] > 0)) break;
+    const down = -from[1] / v[1];
+    const base: V3 = [from[0] + v[0] * down, 0, from[2] + v[2] * down];
+    if (Math.hypot(base[0], base[2]) > frame.turret.ringRadius) break;
+    const yaw = hit.turretYaws?.[frame.turret.id] ?? (depth === frames.length - 1 ? hit.turretYaw ?? 0 : 0);
+    const parentOrigin: V3 = depth > 0 ? frames[depth - 1].origin : [0, 0, 0];
+    const rb = turretToHullVec(base, yaw);
+    from = [rb[0] + frame.origin[0] - parentOrigin[0], frame.origin[1] - parentOrigin[1], rb[2] + frame.origin[2] - parentOrigin[2]];
+    v = turretToHullVec(v, yaw);
+    at += down;
   }
   cand.sort((a, b) => a.at - b.at);
 
@@ -248,21 +281,43 @@ export function hitTrack(s: DamageState, side: 'left' | 'right', shell: ShellSta
   return [side === 'left' ? 'Left track' : 'Right track'];
 }
 
-/** A shell hit a barrel. */
+/** A shell hit a barrel. An unknown slot damages nothing. */
 export function hitGun(s: DamageState, slot: GunSlot, shell: ShellStats): string[] {
-  const key = gunKey(slot);
-  s.guns[key] = Math.max(0, s.guns[key] - shell.damage * INTERNAL_DAMAGE);
-  return [key === 'turret' ? 'Turret gun' : 'Hull gun'];
+  if (!(slot in s.guns)) return [];
+  s.guns[slot] = Math.max(0, s.guns[slot] - shell.damage * INTERNAL_DAMAGE);
+  return [slot === 'casemate' ? 'Hull gun' : slot === 't1' ? 'Turret gun' : `Turret gun (${slot})`];
 }
+
+/** A gun's hp; 0 for an unknown slot. */
+export const gunHp = (s: DamageState, slot: GunSlot): number => s.guns[slot] ?? 0;
+
+/**
+ * Ammo reaches a gun from the hull racks and from racks mounted on its turret or on any turret it
+ * stands on (a rack on a turret feeds that turret and the turrets it carries). A design with no
+ * turret-mounted rack shares one pool, as before.
+ */
+function hasAmmoFor(d: Design, s: DamageState, slot: GunSlot): boolean {
+  if (!(s.ammo >= 1)) return false;
+  const racks = d.internals.filter((i) => i.kind === 'ammo');
+  if (racks.every((r) => r.mount === 'hull')) return true;
+  const feeds = new Set(['hull', ...parentChain(d, slot).map((t) => t.id)]);
+  return racks.some((r) => feeds.has(r.mount) && s.internals[r.id] > 0);
+}
+
+/** True when the gun in `slot` is intact, has ammo that reaches it, and the ammo has not exploded. */
+export const canFire = (d: Design, s: DamageState, slot: GunSlot): boolean =>
+  !s.exploded && gunHp(s, slot) > 0 && hasAmmoFor(d, s, slot);
 
 /** A shell got through a viewport, cupola or sight; at 0 hp it is destroyed and stays so. */
 export function hitPart(s: DamageState, id: string, shell: ShellStats): void {
   s.parts[id] = Math.max(0, (s.parts[id] ?? 0) - shell.damage * INTERNAL_DAMAGE);
 }
 
-/** Position of an internal in the hull frame (turret ones with the turret unrotated). */
-function hullPos(i: Internal, pivot: V3 | null): V3 {
-  return i.mount !== 'hull' && pivot ? [i.pos[0] + pivot[0], i.pos[1] + pivot[1], i.pos[2] + pivot[2]] : i.pos;
+/** Position of an internal in the hull frame (turret ones with their turrets unrotated). */
+function hullPos(d: Design, i: Internal): V3 {
+  if (i.mount === 'hull') return i.pos;
+  const o = turretOriginOf(d, i.mount);
+  return [i.pos[0] + o[0], i.pos[1] + o[1], i.pos[2] + o[2]];
 }
 
 /** Leaks drain fuel; a fire burns internals near its source. */
@@ -271,13 +326,12 @@ export function stepDamage(d: Design, s: DamageState, dt: number): void {
   if (s.leaks.length) s.fuel = Math.max(0, s.fuel - LEAK_RATE * s.leaks.length * dt);
   if (s.fire > 0) {
     const source = d.internals.find((i) => i.id === s.fireAt);
-    const pivot = turretPivot(d);
     const burn = Math.min(dt, s.fire);
     if (source) {
-      const c = hullPos(source, pivot);
+      const c = hullPos(d, source);
       for (const i of d.internals) {
         if (i === source) continue;
-        const p = hullPos(i, pivot);
+        const p = hullPos(d, i);
         if (Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2]) <= FIRE_RADIUS) hurt(d, s, i.id, FIRE_RATE * burn);
       }
     }
@@ -291,7 +345,8 @@ export interface TankStatus {
   canDrive: boolean;
   leftTrack: boolean;
   rightTrack: boolean;
-  canFire: { turret: boolean; casemate: boolean };
+  /** By gun slot (each turret id and 'casemate'); `turret` is true when any turret gun can fire. */
+  canFire: Record<string, boolean>;
   reasons: string[];
 }
 
@@ -310,18 +365,20 @@ export function status(d: Design, s: DamageState): TankStatus {
   const canDrive = !s.exploded && engineOk && hasFuel && (leftTrack || rightTrack);
   const hasAmmo = s.ammo >= 1;
   if (!hasAmmo && !s.exploded) reasons.push('Out of ammo');
-  const canFire = {
-    turret: !s.exploded && hasAmmo && s.guns.turret > 0,
-    casemate: !s.exploded && hasAmmo && s.guns.casemate > 0,
-  };
-  if (turretsOf(d)[0] && s.guns.turret <= 0) reasons.push('Turret gun destroyed');
+  const fire: Record<string, boolean> = {};
+  const turrets = turretsOf(d);
+  for (const t of turrets) fire[t.id] = canFire(d, s, t.id);
+  fire.casemate = canFire(d, s, 'casemate');
+  fire.turret = turrets.some((t) => fire[t.id]);
+  for (const t of turrets) if (s.guns[t.id] <= 0) reasons.push(turrets.length > 1 ? `Turret ${t.id} gun destroyed` : 'Turret gun destroyed');
   if (d.casemate && s.guns.casemate <= 0) reasons.push('Hull gun destroyed');
+  const anyGun = Object.values(fire).some(Boolean);
   return {
-    alive: !s.exploded && (canDrive || canFire.turret || canFire.casemate),
+    alive: !s.exploded && (canDrive || anyGun),
     canDrive,
     leftTrack,
     rightTrack,
-    canFire,
+    canFire: fire,
     reasons,
   };
 }
