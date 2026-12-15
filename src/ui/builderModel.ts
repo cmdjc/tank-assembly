@@ -1,5 +1,5 @@
 // The builder's state and edit rules; no DOM.
-import { FIRST_TURRET_ID, firstTurretId, isTurretBody, parentChain, turretById, turretOriginOf, turretSlot, turretsOf } from '../tank/turrets';
+import { FIRST_TURRET_ID, firstTurretId, isTurretBody, parentChain, sponsonsOf, turretById, turretOriginOf, turretSlot, turretsOf } from '../tank/turrets';
 import { MAX_FOLIAGE, MAX_PAINT_COLORS, netParts } from '../tank/camo';
 import { cloneDesign, computeStats, internalFits, ringFits, validate, type Stats } from '../tank/design';
 import { defaultParts, hasGun, mountPoint, partName, resnapParts, snapToSurface, type PartChoices } from '../tank/mounting';
@@ -24,6 +24,8 @@ import {
   type ShapePoint,
   type SightType,
   type SmokeType,
+  type Gun,
+  type Sponson,
   type Turret,
   type V3,
   type ViewportType,
@@ -563,6 +565,61 @@ export class BuilderModel {
     if (spot) Object.assign(moved, spot);
     else if (!ringOk(draft, moved)) return false;
     this.commit(draft);
+    return true;
+  }
+
+  /**
+   * Adds a default sponson on `side`: a 57 mm gun in a 0.6 m bulge at the middle of the hull's length and
+   * height, moved to the nearest spot where `validate` finds nothing wrong with it. False, and no change,
+   * when that side already has one or no spot fits.
+   */
+  addSponson(side: Sponson['side']): boolean {
+    const d = this.current;
+    if (sponsonsOf(d).some((s) => s.side === side)) return false;
+    const box = boundsOf(hullSolids(d));
+    if (!box) return false;
+    const mid = (box.min[1] + box.max[1]) / 2;
+    const near = (to: number) => (a: number, b: number) => Math.abs(a - to) - Math.abs(b - to);
+    const ys = Array.from({ length: 41 }, (_, k) => Math.round(k * 5) / 100).filter((y) => y >= LIMITS.sponsonY[0] && y <= Math.min(LIMITS.sponsonY[1], box.max[1])).sort(near(mid));
+    const zs = Array.from({ length: 41 }, (_, k) => (k - 20) / 10).sort(near(0));
+    for (const y of ys) {
+      for (const z of zs) {
+        const sponson: Sponson = { side, z, y, bulge: 0.6, gun: { caliber: 57, length: 23, mantlet: 30 }, armor: 12 };
+        const draft = cloneDesign(d);
+        draft.sponsons = [...sponsonsOf(d), sponson];
+        if (validate(draft).some((e) => /sponson/i.test(e))) continue;
+        this.commit(draft);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Takes the sponson on `side` off. False, and no change, when there is none. */
+  removeSponson(side: Sponson['side']): boolean {
+    if (!sponsonsOf(this.current).some((s) => s.side === side)) return false;
+    this.update((d) => {
+      const rest = sponsonsOf(d).filter((s) => s.side !== side);
+      if (rest.length) d.sponsons = rest;
+      else delete d.sponsons;
+    });
+    return true;
+  }
+
+  /**
+   * Changes values of the sponson on `side` (never its side), clamped to the limits. False, and no change,
+   * when there is none or a value is not finite. It may leave the design invalid: `validate` says so.
+   */
+  setSponson(side: Sponson['side'], patch: Partial<Omit<Sponson, 'gun'>> & { gun?: Partial<Gun> }): boolean {
+    if (!sponsonsOf(this.current).some((s) => s.side === side)) return false;
+    const { gun, side: _side, ...own } = patch;
+    if (![...Object.values(own), ...Object.values(gun ?? {})].every((v) => Number.isFinite(v))) return false;
+    this.update((d) => {
+      const s = sponsonsOf(d).find((x) => x.side === side)!;
+      const limits = { z: 'sponsonZ', y: 'sponsonY', bulge: 'sponsonBulge', armor: 'armor' } as const;
+      for (const [key, value] of Object.entries(own) as [keyof typeof limits, number][]) if (key in limits) s[key] = clampTo(value, limits[key]);
+      for (const [key, value] of Object.entries(gun ?? {}) as [keyof Gun, number][]) s.gun[key] = clampTo(value, key === 'length' ? 'gunLength' : key);
+    });
     return true;
   }
 
