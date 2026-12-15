@@ -1,5 +1,5 @@
 // One SVG view of the active shape: side (z, y) or top (z, half width). Front is to the right.
-import { turretsOf } from '../tank/turrets';
+import { turretOriginOf, turretsOf } from '../tank/turrets';
 import { internalBox, deckY } from '../tank/design';
 import { boundsOf, buildSolid, cheekSpan, hullSolids } from '../tank/geometry';
 import { gunSpec } from '../tank/parts';
@@ -83,7 +83,7 @@ export function createShapeEditor(
     if (side || !s.length) return [];
     const front = Math.max(...s.map((p) => p.z));
     const half = Math.max(...s.map((p) => p.w));
-    const { depth, width } = cheekSpan(s, cheekOf(model.design, opts.target())) ?? cheekOf(model.design, opts.target());
+    const { depth, width } = cheekSpan(s, cheekOf(model.design, opts.target(), model.selectedTurretId)) ?? cheekOf(model.design, opts.target(), model.selectedTurretId);
     return ([1, -1] as const).flatMap((mirror) => {
       const w = toPx(front, mirror * (half - Math.min(width, half)));
       const d = toPx(front - depth, mirror * half);
@@ -97,7 +97,7 @@ export function createShapeEditor(
 
   const toPx = (z: number, v: number): XY => [cx + z * scale, cy - v * scale];
   const value = (p: ShapePoint): number => (side ? p.y : p.w);
-  const shape = (): ShapePoint[] => shapeOf(model.design, opts.target()) ?? [];
+  const shape = (): ShapePoint[] => shapeOf(model.design, opts.target(), model.selectedTurretId) ?? [];
 
   function el(name: string, attrs: Record<string, string | number>, text?: string): SVGElement {
     const node = document.createElementNS('http://www.w3.org/2000/svg', name);
@@ -183,7 +183,7 @@ export function createShapeEditor(
     const other = opts.target() === 'upper' ? d.hull.shape : opts.target() === 'hull' ? d.hull.upper : null;
     if (other) {
       const pts = other.flatMap((p) => (side ? [[p.z, p.y]] : [[p.z, p.w], [p.z, -p.w]])) as XY[];
-      const solid = side ? null : buildSolid(other, cheekOf(d, opts.target() === 'upper' ? 'hull' : 'upper'));
+      const solid = side ? null : buildSolid(other, cheekOf(d, opts.target() === 'upper' ? 'hull' : 'upper', model.selectedTurretId));
       const drawn = solid ? (solid.faces.flatMap((f) => f.verts.map((v) => [v[2], v[0]])) as XY[]) : pts;
       polygon(hullOutline(drawn).map((i) => drawn[i]), 'ghost');
     }
@@ -203,12 +203,12 @@ export function createShapeEditor(
       draw('text', { class: bad ? 'internal-name bad' : 'internal-name', x, y: y + 3, 'text-anchor': 'middle' }, i.kind);
     }
 
-    const turret = turretsOf(d)[0];
-    if (turret && deck !== null && side) {
-      const { ringZ, shape: turretShape, gun, gunY } = turret;
-      outlined(turretShape.map((p): XY => [ringZ + p.z, deck + p.y]), 'ghost');
-      const front = ringZ + Math.max(...turretShape.map((p) => p.z));
-      const [x1, y] = toPx(front, deck + gunY);
+    for (const turret of side && deck !== null ? turretsOf(d) : []) {
+      const { shape: turretShape, gun, gunY } = turret;
+      const [, oy, oz] = turretOriginOf(d, turret.id);
+      outlined(turretShape.map((p): XY => [oz + p.z, oy + p.y]), 'ghost');
+      const front = oz + Math.max(...turretShape.map((p) => p.z));
+      const [x1, y] = toPx(front, oy + gunY);
       draw('line', { class: 'barrel', x1, y1: y, x2: toPx(front + gunSpec(gun).barrel, 0)[0], y2: y });
     }
     if (d.casemate && side) {
@@ -221,7 +221,7 @@ export function createShapeEditor(
   function drawTurretRacks(d: Design): void {
     const errors = model.errors();
     for (const i of d.internals) {
-      if (i.mount === 'hull') continue;
+      if (i.mount === 'hull' || i.mount !== model.selectedTurretId) continue;
       const b = internalBox(i, d);
       const a = side ? 1 : 0;
       if (![b.min[a], b.max[a], b.min[2], b.max[2]].every(Number.isFinite)) continue;
@@ -252,7 +252,7 @@ export function createShapeEditor(
     drawGrid();
     if (target !== 'turret') drawContext(model.design);
     else drawTurretRacks(model.design);
-    if (!shapeOf(model.design, target)) {
+    if (!shapeOf(model.design, target, model.selectedTurretId)) {
       const hint = target === 'turret' ? 'This tank has no turret. Add one in the Turret tab.' : 'No superstructure. Add one in its tab.';
       draw('text', { class: 'hint', x: svg.clientWidth / 2, y: svg.clientHeight / 2, 'text-anchor': 'middle' }, hint);
     }
@@ -260,7 +260,7 @@ export function createShapeEditor(
     const s = shape();
     const outline = corners().map((c) => c.at);
     // The top view shows what the cheeks take off; the side profile does not change.
-    const trimmed = !side && cheekSpan(s, cheekOf(model.design, target)) ? buildSolid(s, cheekOf(model.design, target)) : null;
+    const trimmed = !side && cheekSpan(s, cheekOf(model.design, target, model.selectedTurretId)) ? buildSolid(s, cheekOf(model.design, target, model.selectedTurretId)) : null;
     if (trimmed) {
       polygon(outline, 'uncut');
       outlined(trimmed.faces.flatMap((f) => f.verts.map((v): XY => [v[2], v[0]])), 'shape');
@@ -294,7 +294,7 @@ export function createShapeEditor(
     }
 
     const p = link.hover === null ? undefined : s[link.hover];
-    const cheek = cheekOf(model.design, target);
+    const cheek = cheekOf(model.design, target, model.selectedTurretId);
     readout.textContent = hot
       ? `cheek ${cheek.depth.toFixed(2)} m deep, ${cheek.width.toFixed(2)} m wide · drag ${hot.field === 'width' ? 'across' : 'along'} to change its ${hot.field}`
       : p
@@ -335,7 +335,7 @@ export function createShapeEditor(
     const at = local(e);
     const handle = nearestCheek(at);
     if (handle) {
-      cheekDrag = { handle, start: cheekOf(model.design, opts.target()), z: (at[0] - cx) / scale, v: (cy - at[1]) / scale };
+      cheekDrag = { handle, start: cheekOf(model.design, opts.target(), model.selectedTurretId), z: (at[0] - cx) / scale, v: (cy - at[1]) / scale };
       link.dragging = true;
       model.beginDrag();
       svg.setPointerCapture(e.pointerId);
