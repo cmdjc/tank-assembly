@@ -4,7 +4,7 @@ Spec: `docs/specs/2026-12-15-multi-turret-design.md` · Research: `docs/research
 Branch: `feat/multi-turret`. Status: in progress.
 
 - [x] Task 1: Data model migration (behaviour-preserving)
-- [ ] Task 2: Geometry, design stats and validation for several turrets
+- [x] Task 2: Geometry, design stats and validation for several turrets
 - [ ] Task 3: Mounting, parts, nets and concealment per turret
 - [ ] Task 4: Sim and combat (yaw per turret, fire all, hits through the chain)
 - [ ] Task 5: Damage and crew per turret gun
