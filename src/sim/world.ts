@@ -553,7 +553,7 @@ export class SimTank {
 
   /** Where the drawn tracks meet the ground at rest (hull-local), one per road wheel. */
   trackPoints(): V3[] {
-    return runningLayout(this.design.running, this.hullBounds.min, this.hullBounds.max).contacts;
+    return runningLayout(this.design.running, this.hullBounds.min, this.hullBounds.max, this.design.hull.shape).contacts;
   }
 
   setInput(i: TankInput): void {
