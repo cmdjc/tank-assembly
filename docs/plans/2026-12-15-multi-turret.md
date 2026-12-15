@@ -7,7 +7,7 @@ Branch: `feat/multi-turret`. Status: in progress.
 - [x] Task 2: Geometry, design stats and validation for several turrets
 - [x] Task 3: Mounting, parts, nets and concealment per turret
 - [ ] Task 4: Sim and combat (yaw per turret, fire all, hits through the chain)
-- [ ] Task 5: Damage and crew per turret gun
+- [x] Task 5: Damage and crew per turret gun
 - [x] Task 6: Rendering (meshes, camo)
 - [ ] Task 7: Fight UI, HUD, sights and views
 - [ ] Task 8: Builder model and UI (turret list, add/remove/reparent)
@@ -51,6 +51,8 @@ Note (Task 4 merged): `SimTank.turretYaws` (id -> yaw relative to parent), `turr
 ## Task 5: Damage and crew
 Files: `damage.ts`, tests. `guns` HP per slot; `hit.solid` names the turret; a turret hit continues into
 its parent turret or hull through the ring; alive while any gun or the drive works.
+
+Note (Task 5 done): `DamageState.guns` is a record by slot (turret ids + 'casemate'); `gunHp(s, slot)`, `canFire(d, s, slot)`; `status().canFire` is by slot plus aggregate `turret` (any turret gun). `guns.turret` stays as a non-enumerable alias of the first turret's gun until Task 7 stops using it. `Hit.solid`/`Entry.solid` is 'hull' or a turret id; `turretYaws` (own yaws) replaces `turretYaw`. Turret racks feed their turret and the turrets it carries; hull racks feed all.
 
 ## Task 6: Rendering
 Files: `render/tankMesh.ts`, `camoMesh.ts`. One group per turret, nested under its parent's group, yaw per turret.
