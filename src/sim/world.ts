@@ -1,11 +1,11 @@
 import RAPIER from '@dimforge/rapier3d-compat';
-import { firstTurretId, turretsOf } from '../tank/turrets';
+import { firstTurretId, turretFrameChain, turretOriginOf, turretsOf } from '../tank/turrets';
 import { coverLeft, SMOKE_SPECS } from '../tank/camo';
 import { concealment, type Concealment } from '../tank/concealment';
-import { computeStats, maxCaliber, turretPivot, type Stats } from '../tank/design';
-import { boundsOf, buildSolid, hullSolids, plateThickness, turretSolidOf, type Solid } from '../tank/geometry';
+import { computeStats, maxCaliber, turretPivot, turretTurnRate, type Stats } from '../tank/design';
+import { boundsOf, buildSolid, hullSolids, plateThickness, turretSolidById, turretSolidOf, type Solid } from '../tank/geometry';
 import { createDamageState, status as damageStatus, stepDamage, trackBoxes, HP, type DamageState, type TankStatus, type TrackBox } from '../tank/damage';
-import { createGuns, fireGun, firstCover, muzzleOf, stepGuns, stepShells, STONE_DEPTH, type GunSlot, type GunState, type HitEvent, type Shell } from './combat';
+import { createGuns, fireGun, fireTurrets, firstCover, muzzleOf, stepGuns, stepShells, STONE_DEPTH, type GunSlot, type GunState, type HitEvent, type Shell, type TurretRig } from './combat';
 import { ammoSpec, engineSpec, fuelSpec, gunSpec } from '../tank/parts';
 import { runningLayout, TRACK_THICKNESS } from '../tank/running';
 import type { LevelDef } from '../tank/levels';
@@ -156,7 +156,7 @@ function yawQuat(yaw: number): Q4 {
 const xyz = (v: V3) => ({ x: v[0], y: v[1], z: v[2] });
 
 /** Mass-weighted centre of the components, hull-local. */
-function centreOfMass(d: Design, hull: Solid[], stats: Stats): V3 {
+export function centreOfMass(d: Design, hull: Solid[], stats: Stats): V3 {
   const { min, max } = boundsOf(hull)!;
   const pivot = turretPivot(d) ?? [0, max[1], 0];
   let sum: V3 = [0, 0, 0];
@@ -180,19 +180,35 @@ function centreOfMass(d: Design, hull: Solid[], stats: Stats): V3 {
       [0, 0, 0],
     ),
   );
-  const turret = turretsOf(d)[0];
-  if (turret) {
-    plates(turretSolidOf(d), turret.armor, pivot);
-    put(gunSpec(turret.gun).mass, add(pivot, [0, turret.gunY, 0]));
+  for (const turret of turretsOf(d)) {
+    const origin = turretOriginOf(d, turret.id);
+    plates(turretSolidById(d, turret.id), turret.armor, origin);
+    put(gunSpec(turret.gun).mass, add(origin, [0, turret.gunY, 0]));
   }
   if (d.casemate) put(gunSpec(d.casemate.gun).mass, [0, d.casemate.y, max[2]]);
   for (const i of d.internals) {
     const spec = i.kind === 'engine' ? engineSpec(i) : i.kind === 'fuel' ? fuelSpec(i) : ammoSpec(i, maxCaliber(d));
-    put(spec.mass, i.mount !== 'hull' ? add(i.pos, pivot) : i.pos);
+    put(spec.mass, i.mount !== 'hull' ? add(i.pos, turretsOf(d).some((x) => x.id === i.mount) ? turretOriginOf(d, i.mount) : pivot) : i.pos);
   }
   // What is left of the total is the running gear, level with the wheel centres.
   put(Math.max(0, stats.mass - total), [0, min[1], (min[2] + max[2]) / 2]);
   return scale(sum, 1 / total);
+}
+
+/** The chain of frames of every turret; ring centres are relative to what each turret stands on. */
+function buildRigs(d: Design): Map<string, TurretRig> {
+  const rigs = new Map<string, TurretRig>();
+  for (const t of d.turrets) {
+    const frames = turretFrameChain(d, t.id);
+    const origin = frames[frames.length - 1]?.origin ?? [0, 0, 0];
+    const base = frames[frames.length - 2]?.origin ?? [0, 0, 0];
+    rigs.set(t.id, { id: t.id, parent: t.parent, offset: sub(origin, base), solid: turretSolidById(d, t.id), turnRate: turretTurnRate(d, t.id), chain: [] });
+  }
+  for (const rig of rigs.values()) {
+    const ids = turretFrameChain(d, rig.id).map((f) => f.turret.id);
+    rig.chain = ids.map((id) => rigs.get(id)!);
+  }
+  return rigs;
 }
 
 interface Ray {
@@ -237,8 +253,17 @@ export class SimTank {
       },
     };
   })();
-  /** Turret angle relative to the hull (rad); the turret gun's yaw. */
-  turretYaw = 0;
+  /** Each turret's yaw (rad) relative to what it stands on (the hull or its parent turret), by turret id. */
+  readonly turretYaws: Record<string, number> = {};
+  /** The first turret's yaw (rad); 0 without a turret. */
+  get turretYaw(): number {
+    return this.turretYaws[firstTurretId(this.design)] ?? 0;
+  }
+  set turretYaw(v: number) {
+    if (this.design.turrets.length) this.turretYaws[firstTurretId(this.design)] = v;
+  }
+  /** Every turret by id: its place in the chain, solid and turn rate. */
+  readonly turretRigs: ReadonlyMap<string, TurretRig>;
   /** Litres left; no drive at 0. */
   get fuel(): number {
     return this.damage.fuel;
@@ -326,6 +351,8 @@ export class SimTank {
     this.smokeLeft = SMOKE_SPECS[design.smoke].salvos;
     this.trackBoxes = trackBoxes(design);
     this.turretTurnRate = this.stats.turretTurnRate;
+    this.turretRigs = buildRigs(design);
+    for (const t of design.turrets) this.turretYaws[t.id] = 0;
     this.hullSolids = solids;
     this.turretSolid = turretSolidOf(design);
     this.turretOrigin = mountPoint(design, { body: firstTurretId(design), pos: [0, 0, 0], normal: [0, 0, 1] });
@@ -449,6 +476,7 @@ export class SimTank {
       parts: this.damage.parts,
       open,
       turretYaw: this.turretYaw,
+      turretYaws: this.turretYaws,
       turretOrigin: this.turretOrigin,
       guns: this.guns,
       toWorld: (p) => this.toWorld(p),
@@ -466,6 +494,16 @@ export class SimTank {
     return canSee(this.eyes(open), target.visiblePoints(), this.lineBlocked, this.concealmentOf(target));
   }
 
+  /** A turret's bearing relative to the hull: its own yaw plus those of the turrets under it; 0 for an unknown id. */
+  turretWorldYaw(id: string): number {
+    return (this.turretRigs.get(id)?.chain ?? []).reduce((sum, r) => sum + (this.turretYaws[r.id] ?? 0), 0);
+  }
+
+  /** Fires every ready turret gun at once (each reloads on its own); true if any fired. */
+  fireTurrets(): boolean {
+    return fireTurrets(this, this.spawnShell);
+  }
+
   /** Fires one gun if it exists, is ready and there is ammo. */
   fire(slot: GunSlot): boolean {
     return fireGun(this, slot, this.spawnShell);
@@ -473,7 +511,7 @@ export class SimTank {
 
   /** The way the launchers fire, as a ground-plane heading: the turret's, or the hull's without one. */
   smokeHeading(): number {
-    const yaw = turretsOf(this.design)[0] ? this.turretYaw : 0;
+    const yaw = turretsOf(this.design)[0] ? this.turretWorldYaw(firstTurretId(this.design)) : 0;
     const [from, to] = [this.toWorld([0, 0, 0]), this.toWorld([Math.sin(yaw), 0, Math.cos(yaw)])];
     return Math.atan2(to[0] - from[0], to[2] - from[2]);
   }
