@@ -6,11 +6,11 @@ Branch: `feat/multi-turret`. Status: in progress.
 - [x] Task 1: Data model migration (behaviour-preserving)
 - [x] Task 2: Geometry, design stats and validation for several turrets
 - [x] Task 3: Mounting, parts, nets and concealment per turret
-- [ ] Task 4: Sim and combat (yaw per turret, fire all, hits through the chain)
+- [x] Task 4: Sim and combat (yaw per turret, fire all, hits through the chain)
 - [x] Task 5: Damage and crew per turret gun
 - [x] Task 6: Rendering (meshes, camo)
-- [ ] Task 7: Fight UI, HUD, sights and views
-- [ ] Task 8: Builder model and UI (turret list, add/remove/reparent)
+- [x] Task 7: Fight UI, HUD, sights and views
+- [x] Task 8: Builder model and UI (turret list, add/remove/reparent)
 - [ ] Task 9: README, e2e, balance pass
 
 Dependencies: 1 → 2 → 3. After 3: tasks 4, 6 and 8 are independent (4 → 5, 4 → 7). 9 is last.
