@@ -19,7 +19,7 @@ import { foliageSpec, MAX_FOLIAGE, MAX_PAINT_COLORS, NET_SPECS, netParts, SMOKE_
 import { hasGun, onSurface, partName } from './mounting';
 import { isTurretBody, isTurretSlot, parentChain, sponsonSlot, sponsonsOf, turretById, turretSlot, turretsOf } from './turrets';
 import { partSpec } from './optics';
-import { endsFit, runningLayout, trackCircles, trackExtra, trackLoop, TRACK_GAP, TRACK_THICKNESS } from './running';
+import { endsFit, runningLayout, trackCircles, trackExtra, trackLoop, TRACK_GAP, TRACK_THICKNESS, wrapTrackLength } from './running';
 import { ammoSpec, engineSpec, fuelSpec, gunSpec, size } from './parts';
 import { LIMITS, MAX_TURRETS, type Armor, type Cheek, type Design, type Gun, type GunSlot, type Internal, type Mountable, type Part, type Running, type Shape, type Sponson, type V3 } from './types';
 
@@ -155,9 +155,13 @@ export function computeStats(d: Design): Stats {
   const style = STYLE[r.wheelStyle] ?? STYLE.large;
   const box = boundsOf(solids);
   const extra = box ? trackExtra(r, box.min, box.max) : 0;
+  // A wrap track is a full loop round the hull on each side and has no road wheels, only small rollers.
+  const wrapLength = r.style === 'wrap' ? wrapTrackLength(d.hull.shape) : 0;
   const runningKg =
-    size(r.wheelCount) * 2 * size(r.wheelRadius) ** 2 * 600 * style.mass +
-    size(r.trackWidth) * Math.max(hullLength(d) + (Number.isFinite(extra) ? extra : 0), 0) * 2 * 250;
+    r.style === 'wrap'
+      ? size(r.trackWidth) * (Number.isFinite(wrapLength) ? wrapLength : 0) * 2 * 250
+      : size(r.wheelCount) * 2 * size(r.wheelRadius) ** 2 * 600 * style.mass +
+        size(r.trackWidth) * Math.max(hullLength(d) + (Number.isFinite(extra) ? extra : 0), 0) * 2 * 250;
 
   const caliber = maxCaliber(d);
   let internalKg = 0;
@@ -515,7 +519,7 @@ export function validate(d: Design): string[] {
   if (box && !errors.some((e) => e.startsWith('Track ')) && !endsFit(r, box.min, box.max)) {
     errors.push('A track end wheel overlaps a road wheel or hangs below them.');
   }
-  if (r.wheelCount * 2 * r.wheelRadius * overlap > hullLength(d) * 1.1) {
+  if (r.style !== 'wrap' && r.wheelCount * 2 * r.wheelRadius * overlap > hullLength(d) * 1.1) {
     errors.push('The road wheels do not fit along the hull.');
   }
 

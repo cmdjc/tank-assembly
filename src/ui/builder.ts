@@ -11,7 +11,7 @@ import { listDesigns, loadDesign, saveDesign, SLOT_COUNT } from '../tank/storage
 import { MAX_FOLIAGE, MAX_PAINT_COLORS, netParts, SMOKE_SPECS } from '../tank/camo';
 import { LIMITS, MAX_TURRETS, type Armor, type Design, type Internal, type NetCover, type PaintPattern, type Part, type Running, type SmokeType } from '../tank/types';
 import { describeFoliage, describeNets, describeObstruction, describeObstructions, describeSmoke, PAINT_PRESETS, PATTERN_NAMES } from './camoText';
-import { BuilderModel, cheekOf, clampTo, partIn, shapeOf, type PartSlot, type ShapeTarget, type UiGun } from './builderModel';
+import { BuilderModel, cheekOf, clampTo, partIn, shapeOf, wheelControlsActive, type PartSlot, type ShapeTarget, type UiGun } from './builderModel';
 import { createInternalsView, KIND_NAME, type InternalsLink } from './internalsView';
 import { plateName } from './partDrag';
 import { describePart } from './partText';
@@ -146,6 +146,8 @@ interface SliderSpec {
   set(d: Design, value: number): void;
   /** Used instead of `set` when the model has its own rules for the value. */
   apply?(value: number): void;
+  /** True while the slider has no effect and cannot be moved. */
+  disabled?(d: Design): boolean;
   format(value: number, d: Design): string;
 }
 
@@ -473,6 +475,7 @@ export function mountBuilder(
       const v = spec.get(model.design);
       if (spec.max) input.max = String(spec.max(model.design));
       input.value = String(v);
+      input.disabled = spec.disabled?.(model.design) ?? false;
       output.textContent = spec.format(v, model.design);
     };
   }
@@ -1110,7 +1113,18 @@ export function mountBuilder(
       target: 'hull',
       build(body) {
         make('h3', body, '', 'Wheels and tracks');
+        make('div', body, 'tk-label', 'Tracks');
+        const styleRow = make('div', body, 'tk-row');
+        const styleButtons = (['wheels', 'wrap'] as const).map((value) => ({
+          value,
+          b: button(styleRow, `track-style-${value}`, value === 'wheels' ? 'Wheels' : 'Wrap', () => {
+            model.setRunningStyle(value);
+            refresh();
+          }),
+        }));
+        const noWheels = (d: Design): boolean => !wheelControlsActive(d.running);
         return all([
+          () => styleButtons.forEach(({ value, b }) => b.classList.toggle('on', (value === 'wrap') === !wheelControlsActive(model.design.running))),
           slider(body, {
             id: 'wheel-count',
             label: 'Road wheels per side',
@@ -1118,6 +1132,7 @@ export function mountBuilder(
             step: 1,
             get: (d) => d.running.wheelCount,
             set: (d, v) => void (d.running.wheelCount = v),
+            disabled: noWheels,
             format: String,
           }),
           slider(body, {
@@ -1127,6 +1142,7 @@ export function mountBuilder(
             step: 0.01,
             get: (d) => d.running.wheelRadius,
             set: (d, v) => void (d.running.wheelRadius = v),
+            disabled: noWheels,
             format: metres,
           }),
           slider(body, {

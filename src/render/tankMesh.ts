@@ -5,7 +5,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { deckY, internalBox } from '../tank/design';
 import { boundsOf, hullSolids, lowerSolid, raySolids, turretSolidById, upperSolid, type Solid } from '../tank/geometry';
 import { gunSpec, size } from '../tank/parts';
-import { runningLayout, trackLoop, TRACK_THICKNESS, type Circle } from '../tank/running';
+import { runningLayout, trackLoop, TRACK_THICKNESS, wrapLoop, type Circle, type RunningLayout } from '../tank/running';
 import { partGroup, setOpenState } from './partMesh';
 import { beamGroup, foliageMesh, launcherGroup, netGroup } from './camoMesh';
 import { isPlain, PaintMaterial, shadeOf, tintOf } from './paint';
@@ -210,8 +210,12 @@ function wheel(name: 'roadWheel' | 'sprocket' | 'idler', radius: number, width: 
  * of links, far too many to draw one by one for tanks that are a few pixels across.
  */
 function trackBand(circles: Circle[], width: number): THREE.Group {
+  return bandAround(trackLoop(circles.map((c) => ({ ...c, r: c.r + TRACK_THICKNESS / 2 }))), width);
+}
+
+/** The same box strip along any closed outline (z, y). */
+function bandAround(loop: readonly (readonly [number, number])[], width: number): THREE.Group {
   const band = new THREE.Group();
-  const loop = trackLoop(circles.map((c) => ({ ...c, r: c.r + TRACK_THICKNESS / 2 })));
   const cleats: THREE.BufferGeometry[] = [];
   const links = loop.map(([z, y], i) => {
     const [z2, y2] = loop[(i + 1) % loop.length];
@@ -233,10 +237,29 @@ function trackBand(circles: Circle[], width: number): THREE.Group {
   return band;
 }
 
+/** A track hugging the hull profile, with small rollers along the belly instead of road wheels. */
+function addWrapGear(root: THREE.Group, layout: RunningLayout, shape: Shape): THREE.Mesh[] {
+  const loop = wrapLoop(shape, TRACK_THICKNESS / 2).map((p): [number, number] => [p.z, p.y]);
+  const rollerR = 0.07;
+  for (const side of [1, -1]) {
+    const x = side * layout.x;
+    const band = named(bandAround(loop, layout.trackWidth), 'track');
+    band.position.x = x;
+    root.add(band);
+    for (const c of layout.contacts.filter((c) => Math.sign(c[0]) === side)) {
+      const roller = disc(rollerR, layout.trackWidth * 0.8, METAL, 8);
+      roller.position.set(x, c[1] + TRACK_THICKNESS + rollerR, c[2]);
+      root.add(named(roller, 'roller'));
+    }
+  }
+  return [];
+}
+
 /** Wheels and tracks beside the hull, placed by tank/running.ts. */
-function addRunningGear(root: THREE.Group, running: Running, box: { min: V3; max: V3 } | null, face: number): THREE.Mesh[] {
+function addRunningGear(root: THREE.Group, running: Running, box: { min: V3; max: V3 } | null, face: number, shape?: Shape): THREE.Mesh[] {
   const { min, max } = box ?? { min: [-1, 0, -2] as V3, max: [1, 1, 2] as V3 };
-  const layout = runningLayout(running, min, max);
+  const layout = runningLayout(running, min, max, shape);
+  if (running.style === 'wrap' && shape) return addWrapGear(root, layout, shape);
   const { radius: r, trackWidth: width, roadZ, pitch, axleY } = layout;
   const interleaved = running.wheelStyle === 'interleaved';
   const count = roadZ.length;
@@ -321,7 +344,7 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
   root.add(named(solidMesh(hull, xray, paint), 'hull'));
   if (upper) root.add(named(solidMesh({ ...upper, faces: upper.faces.filter((f) => f.cls !== 'bottom') }, xray, paint), 'upper'));
   const gearStart = root.children.length;
-  const wheels = addRunningGear(root, d.running, boundsOf(solids), painted ? tintOf(paint, WHEEL) : WHEEL);
+  const wheels = addRunningGear(root, d.running, boundsOf(solids), painted ? tintOf(paint, WHEEL) : WHEEL, d.hull.shape);
   if (xray) {
     // Fade the running gear too, so internals can be seen from the side.
     for (const part of root.children.slice(gearStart)) fade(part);
