@@ -397,6 +397,7 @@ function checkTurrets(errors: string[], d: Design, hull: Solid[]): void {
   const seen = new Set<string>();
   for (const t of turrets) {
     if (seen.has(t.id)) errors.push(`Turret "${t.id}" shares its id with another turret.`);
+    if (t.id.startsWith('sponson-')) errors.push(`Turret id "${t.id}" is reserved for sponson guns.`);
     seen.add(t.id);
   }
   const reported = new Set<string>();
