@@ -52,6 +52,14 @@ function hillHeight(x: number, z: number): number {
   return y;
 }
 
+// Tree-covered shoulders flank a shallow pass. Taper into the existing hills.
+function valleyHeight(x: number, z: number) {
+  const shoulder = Math.max(0, 1 - Math.abs(Math.abs(x) - 78) / 72);
+  const crest = 0.5 - 0.5 * Math.cos(Math.PI * shoulder);
+  const fade = Math.max(0, Math.min(1, (310 - Math.abs(z)) / 100));
+  return hillHeight(x,z) + fade * crest * (20 + 6 * Math.sin(z / 28 + Math.sign(x)) + 3 * Math.cos(z / 15));
+}
+
 /** Props stay this far inside the middle of the map, within reach of the tanks. */
 const SPREAD = GROUND_HALF - 30;
 /** Where the two sides fight: some rock clusters are put here. */
@@ -105,6 +113,10 @@ function obstacleDist(x: number, z: number, o: ObstacleSpec): number {
   return Math.hypot(Math.max(0, Math.abs(dx * c - dz * s) - o.half[0]), Math.max(0, Math.abs(dx * s + dz * c) - o.half[2]));
 }
 
+export function villageLane(z: number) {
+  return 4.8 * Math.sin(z * 0.047) + 2.1 * Math.sin(z * 0.081);
+}
+
 export function levelScenery(level: LevelDef): Scenery {
   const rng = mulberry32(level.seed);
   const between = (lo: number, hi: number): number => lo + (hi - lo) * rng();
@@ -133,6 +145,7 @@ export function levelScenery(level: LevelDef): Scenery {
    * metres off the lines from the start to the enemies (the AI drives straight and cannot path-find).
    */
   const put = (list: Prop[], p: Prop, gap: number, lane: number): boolean => {
+    if (level.terrain === 'village' && Math.abs(p.x-villageLane(p.z)) < p.r + 3.4) return false;
     if (Math.abs(p.x) > SPREAD || Math.abs(p.z) > SPREAD) return false;
     if (![start, ...enemies].every(([x, z]) => Math.hypot(p.x - x, p.z - z) >= SPAWN_CLEAR + p.r)) return false;
     if (!enemies.every((e) => segmentDist(p.x, p.z, start, e) >= lane + p.r) || !free(p, gap)) return false;
@@ -182,8 +195,18 @@ export function levelScenery(level: LevelDef): Scenery {
   }
   for (let i = 0; i < LONE_TREES; i++) tree(between(-SPREAD, SPREAD), between(-SPREAD, SPREAD));
 
+  // Plant the valley last to keep existing rivalry tree IDs stable.
+  if (level.terrain === 'wooded') {
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 1150; i++) {
+        const z = between(-210, 210);
+        const x = side * (between(11, 101) + 6 * Math.sin(z / 19));
+        put(trees, { x, z, r: between(0.24, 0.38), h: between(6, 12) }, 2.1, 9);
+      }
+    }
+  }
   const bushes = growBushes(level, start, enemies, free);
-  return { terrain: new Terrain(level.terrain === 'hills' ? hillHeight : undefined), stones, trees, bushes };
+  return { terrain: new Terrain(level.terrain === 'wooded' ? valleyHeight : level.terrain === 'hills' ? hillHeight : undefined), stones, trees, bushes };
 }
 
 /**
@@ -195,6 +218,7 @@ function growBushes(level: LevelDef, start: P, enemies: P[], free: (p: Prop, gap
   const between = (lo: number, hi: number): number => lo + (hi - lo) * rng();
   const bushes: Bush[] = [];
   const fits = (b: Bush): boolean =>
+    (level.terrain !== 'village' || Math.abs(b.x-villageLane(b.z)) >= b.r+3.4) &&
     Math.max(Math.abs(b.x), Math.abs(b.z)) <= SPREAD &&
     [start, ...enemies].every(([x, z]) => Math.hypot(b.x - x, b.z - z) >= BUSH_SPAWN_CLEAR + b.r) &&
     enemies.every((e) => segmentDist(b.x, b.z, start, e) >= BUSH_LANE + b.r) &&

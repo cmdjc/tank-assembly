@@ -1,6 +1,15 @@
+import { glass } from './glass';
+import { rubble } from '../render/rubble';
+import { tracks } from '../render/ruts';
+import { puffTexture, tracers } from '../render/tracers';
+import { LastChance, type Finish } from './lastChance';
+import { precipitation, shadow } from '../render/effects';
+import { detail, type Profile, type Region } from '../rivalry';
+import { createRally, offCourse } from './rally';
+import { audio, soundtrack } from './sound';
 import * as THREE from 'three';
 import { createWorld, type SimTank, type SimWorld } from '../sim/world';
-import { firstCover, toTurretFrame, type Cover, type HitEvent } from '../sim/combat';
+import { GUN, alignGuns, firstCover, toTurretFrame, type Cover, type HitEvent } from '../sim/combat';
 import { EnemyController } from '../sim/enemyController';
 import { buildDesignMesh, disposeObject, setPartsOpen, type TankVisual } from '../render/tankMesh';
 import { buildScenery, VIEW_DISTANCE } from '../render/scenery';
@@ -26,7 +35,7 @@ const FIXED_DT = 1 / 60;
 const END_DELAY = 1.5;
 /** Player steer input is scaled by this (AI tanks are not). */
 const PLAYER_STEER_SCALE = 0.6;
-const MAX_SHELL_MESHES = 64;
+
 const MAX_PARTICLES = 400;
 const FEED_LINES = 6;
 const FEED_SECONDS = 7;
@@ -45,6 +54,7 @@ const VIEW_NAMES: Record<views.ViewName, string> = { chase: 'Chase', driver: 'Dr
 const LOOK_AHEAD = 20;
 
 export interface FightState {
+  finish?: Finish;
   /** null while the fight is running. */
   won: boolean | null;
   playerAlive: boolean;
@@ -75,6 +85,7 @@ export interface FightHandle {
 
 interface Particle {
   mesh: THREE.Mesh;
+  streak: boolean;
   /** Diameter now, before any drawing bigger than life. */
   size: number;
   vel: THREE.Vector3;
@@ -122,9 +133,7 @@ function coverAround(cover: Cover, p: V3): Cover | null {
   if (p[1] <= cover.terrain.heightAt(p[0], p[2])) return null;
   return {
     terrain: cover.terrain,
-    stones: cover.stones.filter(
-      (s) => Math.hypot(p[0] - s.x, p[2] - s.z) > s.r || p[1] > cover.terrain.heightAt(s.x, s.z) + s.h,
-    ),
+    stones: cover.stones.filter((s) => Math.hypot(p[0] - s.x, p[2] - s.z) > s.r || p[1] > cover.terrain.heightAt(s.x, s.z) + s.h),
     obstacles: cover.obstacles.filter((o) => p.some((v, i) => Math.abs(v - o.center[i]) > o.half[i])),
   };
 }
@@ -179,14 +188,30 @@ export function impactPoint(pos: V3, dir: V3, speed: number, targets: SimTank[],
  */
 export function cursorPoint(eye: V3, dir: V3, tank: V3, targets: SimTank[], cover: Cover): V3 {
   const near = (tank[0] - eye[0]) * dir[0] + (tank[1] - eye[1]) * dir[1] + (tank[2] - eye[2]) * dir[2];
-  return pickPoint(eye, dir, targets, cover, FAR, Math.max(0, near));
+  // A steep ray can hit the ground under the rear deck even past the
+  // closest 3D point. Start beyond the tank's footprint in the top view.
+  const dx = tank[0] - eye[0],
+    dz = tank[2] - eye[2];
+  const flat = dir[0] ** 2 + dir[2] ** 2;
+  const along = dx * dir[0] + dz * dir[2];
+  const lateralSq = (dx * dir[2] - dz * dir[0]) ** 2;
+  const radius = 2;
+  const exit =
+    flat > 1e-6 && along > 0 && lateralSq <= radius ** 2 * flat ? (along + Math.sqrt(radius ** 2 * flat - lateralSq)) / flat : 0;
+  return pickPoint(eye, dir, targets, cover, FAR, Math.max(0, near, exit));
 }
 
 /**
  * What a gun sight at `eye` marks: where a shell fired from `muzzle` as it is now laid would land, and how
  * far that is from the sight; a point far along its path and no range for open sky.
  */
-export function sightMark(eye: V3, muzzle: { pos: V3; dir: V3 }, speed: number, targets: SimTank[], cover: Cover): { point: V3; range: number | null } {
+export function sightMark(
+  eye: V3,
+  muzzle: { pos: V3; dir: V3 },
+  speed: number,
+  targets: SimTank[],
+  cover: Cover,
+): { point: V3; range: number | null } {
   const { point, struck } = followShell(muzzle.pos, muzzle.dir, speed, targets, cover);
   return { point, range: struck ? Math.hypot(point[0] - eye[0], point[1] - eye[1], point[2] - eye[2]) : null };
 }
@@ -201,17 +226,17 @@ export function cameraFloor(cover: Cover, x: number, z: number): number {
   }
   for (const o of cover.obstacles) {
     if (Math.abs(x - o.center[0]) < o.half[0] + 0.3 && Math.abs(z - o.center[2]) < o.half[2] + 0.3) {
-      floor = Math.max(floor, o.center[1] + o.half[1] + 0.5);
+      floor = Math.max(floor, o.center[1] + o.half[1] + (o.roof?.rise ?? 0) + 0.5);
     }
   }
   return floor;
 }
 
 /** Where the chase camera wants to be: behind and above the tank, higher if something would hide it. */
-export function chasePosition(tank: V3, yaw: number, cover: Cover): V3 {
+export function chasePosition(tank: V3, yaw: number, cover: Cover, distance = 10): V3 {
   const centre: V3 = [tank[0], tank[1] + 1.3, tank[2]];
-  const x = centre[0] - Math.sin(yaw) * 10;
-  const z = centre[2] - Math.cos(yaw) * 10;
+  const x = centre[0] - Math.sin(yaw) * distance;
+  const z = centre[2] - Math.cos(yaw) * distance;
   const at: V3 = [x, Math.max(centre[1] + 4.5, cameraFloor(cover, x, z)), z];
   const highest = at[1] + 7;
   while (at[1] < highest && firstCover(cover, centre, at) !== null) at[1] += 0.5;
@@ -253,7 +278,21 @@ export function startFight(
   opts: {
     design: Design;
     level: LevelDef;
-    onEnd(result: { won: boolean }): void;
+    rally?: boolean;
+    store?: Storage;
+    profile?: Profile;
+    region?: Region;
+    onMenu(): void;
+    restart?(): void;
+    onEnd(result: {
+      won: boolean;
+      finish?: Finish;
+      summary?: string;
+      seen: number;
+      otherSeen: number;
+      ruins: string[];
+      fallen: number[];
+    }): void;
     onExit(): void;
   },
 ): FightHandle {
@@ -263,7 +302,8 @@ export function startFight(
   const loading = document.createElement('div');
   loading.textContent = 'Loading...';
   loading.dataset.testid = 'loading';
-  loading.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font:24px sans-serif;color:#ddd';
+  loading.style.cssText =
+    'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font:24px sans-serif;color:#ddd';
   container.appendChild(loading);
 
   let world: SimWorld | null = null;
@@ -271,6 +311,8 @@ export function startFight(
   const enemies: SimTank[] = [];
   let disposed = false;
   let won: boolean | null = null;
+  let finish: Finish | undefined;
+  const lastChance = new LastChance();
   let paused = false;
   let simTime = 0;
   let cleanup: () => void = () => {};
@@ -297,6 +339,7 @@ export function startFight(
     state() {
       return {
         won,
+        finish,
         playerAlive: player ? !player.dead : true,
         playerHpFraction: player ? (player.dead ? 0 : healthFraction(player.design, player.damage)) : 1,
         enemiesAlive: enemies.filter((t) => !t.dead).length,
@@ -343,14 +386,53 @@ export function startFight(
 
     const scene = new THREE.Scene();
     // Ground, obstacles, stones and trees in the simulation, then everything that draws them.
-    w.loadLevel(level);
-    const scenery = buildScenery(w);
+    const { profile } = opts;
+    const region = profile?.region ?? opts.region;
+    const sound = soundtrack();
+    let seen = 0,
+      otherSeen = 0;
+    const feed: (HudFeedLine & { at: number })[] = [];
+    const report = (side: HudFeedLine['side'], text: string) => {
+      feed.push({ text, side, at: simTime });
+      if (feed.length > FEED_LINES) feed.shift();
+    };
+    const notice = document.createElement('div');
+    notice.className = 'notice';
+    container.append(notice);
+    let until = 0;
+    const flash = (message: string) => {
+      notice.textContent = message;
+      until = simTime + 1.7;
+    };
+    w.loadLevel(level, opts.rally ? offCourse : undefined);
+    if (region === 'Desert' || region === 'Dense urban') {
+      w.trees.length = 0;
+      w.bushes.length = 0;
+    }
+    const cleared = new Set(profile?.clearings.flat());
+    const forest = w.trees.slice();
+    if (cleared.size) {
+      w.trees.length = 0;
+      forest.forEach((tree, i) => {
+        if (!cleared.has(i)) w.trees.push(tree);
+      });
+    }
+    const rally = opts.rally ? createRally(container, scene, w.terrain, opts.store) : null;
+    const scenery = buildScenery(
+      w,
+      7,
+      profile ?? (region ? { region, weather: 'Clear', surface: 'Dry', wins: 0, losses: 0, draws: 0 } : undefined),
+    );
     scenery.apply(scene);
+    const rain = profile && profile.weather !== 'Clear' ? precipitation(scene, profile.weather) : null;
+    const shade = shadow(scene, w.terrain);
 
     // Tanks.
     const models: Model[] = [];
     const addTank = (design: Design, pos: V3, team: 'player' | 'enemy', yaw = 0): SimTank => {
       const tank = w.spawnOnGround(design, pos, team, yaw);
+      const kit = team === 'player' ? profile?.kit : profile?.rivalKit;
+      if (profile && kit !== 'Marsh skis') tank.surface = profile.surface;
       const visual = buildDesignMesh(tank.design);
       scene.add(visual.root);
       const model: Model = { tank, visual, wrecked: false, exploded: false, smokeTimer: 0, open: false, hidden: 0 };
@@ -360,23 +442,40 @@ export function startFight(
       tank.spawnSmoke = (at) => {
         spawnSmoke(at);
         if (team !== 'player' && !shown(tank)) return;
+        report(team === 'player' ? 'dealt' : 'taken', 'Smoke deployed');
         model.visual.root.updateMatrixWorld(true);
         for (const m of smokeMuzzles(model.visual)) {
-          spawn(m.pos, { color: 0xd8d8d2, size: 0.3, life: 0.7, grow: 4, vel: m.dir.clone().multiplyScalar(14), gravity: 9, opacity: 0.9 });
+          spawn(m.pos, {
+            color: 0xd8d8d2,
+            size: 0.3,
+            life: 0.7,
+            grow: 4,
+            vel: m.dir.clone().multiplyScalar(14),
+            gravity: 9,
+            opacity: 0.9,
+          });
         }
       };
       // A flash at the muzzle, which shows where an unseen gun is.
       const spawnShell = tank.spawnShell;
       tank.spawnShell = (s) => {
+        if (profile && kit !== 'Lucky dice' && Math.random() < 0.055) {
+          if (team === 'player') flash('Misfire');
+          return;
+        }
         spawnShell(s);
+        sound.boom(s.caliber, team !== 'player');
+        if (team === 'player' && !reduced) kick = Math.min(0.12, 0.055 + s.caliber * 0.0005);
         // Behind optics your own flash would fill the picture; from outside it is a small one.
         if (team !== 'player') muzzleFlash(new THREE.Vector3(...s.pos), 1);
-        else if (choice.name === 'chase') muzzleFlash(new THREE.Vector3(...s.pos), 0.4);
+        else if (choice.name === 'chase') muzzleFlash(new THREE.Vector3(...s.pos), 0.86);
       };
       return tank;
     };
     const me = addTank(opts.design, level.playerStart, 'player');
     player = me;
+    const prints = tracks(scene, w.terrain, me.trackPoints()[0][0], me.design.running.trackWidth, profile?.surface);
+    if (!opts.rally && !me.smokeLeft) me.smokeLeft = 1;
     const controllers: EnemyController[] = [];
     for (const e of level.enemies) {
       const t = addTank(e.design, e.pos, 'enemy', e.yaw ?? Math.PI);
@@ -387,43 +486,148 @@ export function startFight(
     const smokeView = createSmokeView();
     scene.add(smokeView.group);
 
-    // Shells.
-    // A tracer streak trailing behind the shell, long enough to be followed at range.
-    const shellGeo = new THREE.BoxGeometry(0.14, 0.14, 6).translate(0, 0, -3);
-    const shellMats = { player: new THREE.MeshBasicMaterial({ color: 0xffee66 }), enemy: new THREE.MeshBasicMaterial({ color: 0xff7a4a }) };
-    const shellMeshes: THREE.Mesh[] = [];
-    for (let i = 0; i < MAX_SHELL_MESHES; i++) {
-      const m = new THREE.Mesh(shellGeo, shellMats.player);
-      m.visible = false;
-      scene.add(m);
-      shellMeshes.push(m);
-    }
-
-    // Particles: puffs, sparks, smoke, fire, explosions.
-    const particleGeo = new THREE.SphereGeometry(0.5, 8, 6);
+    const trails = tracers(scene);
+    const smokeMap = puffTexture(false),
+      glowMap = puffTexture(true);
+    const particleGeo = new THREE.PlaneGeometry(1, 1);
+    const streakGeo = new THREE.OctahedronGeometry(0.5);
+    const light = new THREE.PointLight(0xffa43c, 0, 18);
+    scene.add(light);
+    let kick = 0,
+      shock = 0;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const illuminate = (at: THREE.Vector3, power: number) => {
+      light.position.copy(at);
+      light.intensity = power;
+    };
     const particles: Particle[] = [];
     const spawn = (
       at: THREE.Vector3,
-      o: { color: number; size: number; life: number; grow?: number; vel?: THREE.Vector3; opacity?: number; gravity?: number },
+      o: {
+        streak?: boolean;
+        glow?: boolean;
+        color: number;
+        size: number;
+        life: number;
+        grow?: number;
+        vel?: THREE.Vector3;
+        opacity?: number;
+        gravity?: number;
+      },
     ): void => {
       if (particles.length >= MAX_PARTICLES) return;
       const opacity = o.opacity ?? 0.9;
-      const mesh = new THREE.Mesh(particleGeo, new THREE.MeshBasicMaterial({ color: o.color, transparent: true, opacity, depthWrite: false }));
+      const mesh = new THREE.Mesh(
+        o.streak ? streakGeo : particleGeo,
+        new THREE.MeshBasicMaterial({
+          color: o.color,
+          map: o.streak ? null : o.glow ? glowMap : smokeMap,
+          blending: o.glow ? THREE.AdditiveBlending : THREE.NormalBlending,
+          transparent: true,
+          opacity,
+          depthWrite: false,
+        }),
+      );
       mesh.position.copy(at);
       mesh.scale.setScalar(o.size * boost(mesh.position));
       scene.add(mesh);
-      particles.push({ mesh, size: o.size, vel: o.vel ?? new THREE.Vector3(), age: 0, life: o.life, grow: o.grow ?? 1, opacity, gravity: o.gravity ?? 0 });
+      particles.push({
+        mesh,
+        streak: !!o.streak,
+        size: o.size,
+        vel: o.vel ?? new THREE.Vector3(),
+        age: 0,
+        life: o.life,
+        grow: o.grow ?? 1,
+        opacity,
+        gravity: o.gravity ?? 0,
+      });
     };
     /** Worked out each frame, so that a puff does not swell when the view zooms in on it. */
     const boost = (at: THREE.Vector3): number => particleBoost(camera.position.distanceTo(at), THREE.MathUtils.degToRad(camera.fov));
     const rnd = (s: number): number => (Math.random() - 0.5) * 2 * s;
     const sparks = (at: THREE.Vector3, n: number, color: number, speed: number): void => {
       for (let i = 0; i < n; i++) {
-        spawn(at, { color, size: 0.06, life: 0.35, vel: new THREE.Vector3(rnd(speed), Math.random() * speed, rnd(speed)), gravity: 9, opacity: 1 });
+        spawn(at, {
+          color,
+          streak: true,
+          size: 0.085,
+          life: 0.34 + Math.random() * 0.47,
+          vel: new THREE.Vector3(rnd(speed), Math.random() * speed, rnd(speed)),
+          gravity: 14,
+          opacity: 1,
+        });
       }
+    };
+    const fragments = rubble(scene, w.terrain);
+    w.onSceneryHit = (hit) => {
+      scenery.damage(hit);
+      fragments.scatter(hit);
+      if (hit.restored) return;
+      const { kind, remaining, prop } = hit;
+      const at = new THREE.Vector3(...hit.point);
+      if (kind === 'bush') {
+        sparks(at, 8, 0x8f9e4c, 3);
+        return;
+      }
+      if (hit.player) {
+        const label = kind === 'building' ? 'Building' : kind === 'rock' ? 'Rock' : 'Wall';
+        report(
+          'dealt',
+          remaining ? label + ' · ' + remaining + ' hit' + (remaining === 1 ? '' : 's') + ' left' : label + ' destroyed',
+        );
+      }
+      if (remaining) return;
+      const large = 'center' in prop;
+      sound.impact(large ? 'wreck' : 'earth', at.distanceTo(camera.position));
+      const width = large ? prop.half[0] : prop.r;
+      const depth = large ? prop.half[2] : prop.r;
+      const x = large ? prop.center[0] : prop.x;
+      const z = large ? prop.center[2] : prop.z;
+      for (let i = 0; i < (large ? 30 : 10); i++) {
+        const point = new THREE.Vector3(x + rnd(width), w.terrain.heightAt(x, z) + 0.5, z + rnd(depth));
+        spawn(point, {
+          color: i % 2 ? 0xb49c7c : 0x85796c,
+          size: large ? 4 : 1.1,
+          life: 1.25 + Math.random(),
+          grow: 2.7,
+          vel: new THREE.Vector3(rnd(2), 1 + Math.random() * (large ? 6 : 2), rnd(2)),
+          gravity: 1.7,
+          opacity: 0.84,
+        });
+      }
+    };
+    if (profile?.ruins) w.restoreRuins(profile.ruins.flat());
+    w.onTrail = (shell, from, to, ground) => {
+      trails.trace(shell, from, to);
+      if (!ground) return;
+      const point = new THREE.Vector3(...to);
+      sound.impact('earth', point.distanceTo(camera.position));
+      spawn(point, { glow: true, color: 0xffb142, size: 3, life: 0.32, grow: 2 });
+      sparks(point, 14, 0xe9af62, 7);
+      for (let i = 0; i < 9; i++)
+        spawn(point, {
+          color: i % 2 ? 0x947560 : 0xccab80,
+          size: 1.2,
+          life: 0.8 + Math.random(),
+          grow: 3,
+          vel: new THREE.Vector3(rnd(2), 1 + Math.random() * 5, rnd(2)),
+          gravity: 3,
+          opacity: 0.77,
+        });
     };
     const hitEffect = (e: HitEvent): void => {
       const at = new THREE.Vector3(...e.point);
+      if (e.result !== 'clipped') {
+        sound.impact('metal', at.distanceTo(camera.position));
+        if (e.target === me.uid) {
+          const strong = e.result === 'penetrated' || e.killed || e.damaged.length > 0;
+          lens.impact(strong);
+          if (!reduced) shock = strong ? 0.43 : 0.18;
+        }
+        spawn(at, { color: 0xffd87a, glow: true, size: 5, life: 0.34, grow: 2, opacity: 1 });
+        sparks(at, 20, 0xffac3e, 10);
+      }
       // Leaves and cord flying.
       if (e.knocked) for (let i = 0; i < 4; i++) sparks(at, 3, i % 2 ? 0x567f33 : 0x6b5a36, 3);
       switch (e.result) {
@@ -447,12 +651,28 @@ export function startFight(
       }
     };
     const muzzleFlash = (at: THREE.Vector3, size: number): void => {
-      spawn(at, { color: 0xffc038, size: 3.4 * size, life: 0.3, grow: 1.5, opacity: 1 });
+      illuminate(at, 190 * size);
+      spawn(at, { glow: true, color: 0xff9626, size: 6 * size, life: 0.31, grow: 1.4, opacity: 1 });
+      spawn(at, { glow: true, color: 0xffffce, size: 3.2 * size, life: 0.23, grow: 1.4, opacity: 1 });
+      sparks(at, 14, 0xffc044, 6);
+      for (let i = 0; i < 6; i++)
+        spawn(at, {
+          color: 0xcfc3ab,
+          size: 0.85 * size,
+          life: 0.85 + Math.random(),
+          grow: 2.3,
+          vel: new THREE.Vector3(rnd(2.6), Math.random() * 1.4, rnd(1)),
+          opacity: 0.5,
+        });
       spawn(at, { color: 0xd8d4c8, size: 1.6 * size, life: 2.5, grow: 2.5, vel: new THREE.Vector3(0, 0.8, 0), opacity: 0.65 });
     };
     const shown = (t: SimTank): boolean => enemyShown(t.dead, w.contact(me, t));
     const shownEnemies = (): SimTank[] => enemies.filter(shown);
     const explosion = (at: THREE.Vector3): void => {
+      sound.impact('wreck', at.distanceTo(camera.position));
+      illuminate(at, 440);
+      sparks(at, 54, 0xffb639, 14);
+      spawn(at, { glow: true, color: 0xff8830, size: 11, life: 0.64, grow: 1.6, opacity: 1 });
       spawn(at, { color: 0xffe9a0, size: 0.9, life: 0.3, grow: 3, opacity: 0.8 });
       spawn(at, { color: 0xff7a1a, size: 1.0, life: 0.8, grow: 3, opacity: 0.7 });
       for (let i = 0; i < 14; i++) {
@@ -517,13 +737,35 @@ export function startFight(
     });
 
     const camera = new THREE.PerspectiveCamera(ZOOM.FOV, size().w / size().h, 0.5, VIEW_DISTANCE);
+    const lens = glass(container, reduced);
     const overlay = createViewOverlay(container);
+    const smokeAction = () => {
+      if (paused || won !== null || rally) return;
+      sound.resume();
+      if (me.fireSmoke()) {
+        flash('Your smoke can block your view too');
+        sound.hiss();
+      } else flash(!me.smokeLeft ? 'Smoke used up' : 'Smoke ready in ' + Math.ceil(me.smokeCooldown) + ' s');
+    };
     const hud = createHud(container, {
+      onPause: () => setPaused(true),
+      onSmoke: rally ? undefined : smokeAction,
+      onSurrender: rally
+        ? undefined
+        : () => {
+            if (won !== null) return;
+            setPaused(false);
+            finish = 'surrender';
+            won = false;
+          },
+      daily: !!profile,
       onResume: () => setPaused(false),
       onQuit: () => opts.onExit(),
+      onMenu: opts.onMenu,
     });
     const setPaused = (p: boolean): void => {
       if (won !== null) return;
+      if (p) onBlur();
       paused = p;
       hud.setPaused(p);
     };
@@ -532,35 +774,65 @@ export function startFight(
     const keys = new Set<string>();
     let fireMain = false;
     let fireHull = false;
+    // Keep short taps until one simulation step, even if release arrives first.
+    let hullTap = false;
+    const hullRequested = () => hullTap || fireHull || keys.has('Space');
     const mouse = new THREE.Vector2(0, 0);
     let mouseSeen = false;
     const onKeyDown = (e: KeyboardEvent): void => {
+      sound.resume();
+      if (!e.repeat && e.code === 'KeyM') flash(audio.toggle() ? 'Sound on' : 'Sound off');
+      if (rally && !e.repeat && e.code === 'KeyR' && !paused && won === null) {
+        opts.restart?.();
+        return;
+      }
       if (e.code === 'Escape') {
         if (!e.repeat) setPaused(!paused);
         return;
       }
-      if (e.code === 'Space') e.preventDefault();
+      if (paused || won !== null) return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        if (!e.repeat && !rally) hullTap = true;
+      }
       keys.add(e.code);
-      if (e.repeat || paused || won !== null) return;
+      if (e.repeat) return;
+      if (e.code === 'KeyV') {
+        lens.wipe();
+        flash('Glass wiped');
+        return;
+      }
+      if (rally) return;
       if (e.code === 'KeyH') me.toggleOpen();
-      else if (e.code === 'KeyG') me.fireSmoke();
+      else if (e.code === 'KeyG') smokeAction();
       else setView(views.chooseView(choice, e.code, me.design));
     };
     const onKeyUp = (e: KeyboardEvent): void => void keys.delete(e.code);
     const onBlur = (): void => {
       keys.clear();
       fireMain = false;
-      fireHull = false;
+      fireHull = hullTap = false;
     };
     const canvas = renderer.domElement;
-    const onMove = (e: MouseEvent): void => {
+    // The system cursor moves independently of the WebGL frame rate.
+    if (!rally) canvas.style.cursor = 'crosshair';
+    const pointer = new THREE.Vector2();
+    const positionMouse = (): void => {
       const r = canvas.getBoundingClientRect();
-      mouse.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+      mouse.set(((pointer.x - r.left) / r.width) * 2 - 1, -((pointer.y - r.top) / r.height) * 2 + 1);
+    };
+    const onMove = (e: MouseEvent): void => {
+      if (paused || rally || won !== null) return;
+      pointer.set(e.clientX, e.clientY);
+      positionMouse();
       mouseSeen = true;
     };
     const onDown = (e: MouseEvent): void => {
+      sound.resume();
+      if (rally || paused || won !== null) return;
+      onMove(e);
       if (e.button === 0) fireMain = true;
-      else if (e.button === 2) fireHull = true;
+      else if (e.button === 2) fireHull = hullTap = true;
     };
     const onUp = (e: MouseEvent): void => {
       if (e.button === 0) fireMain = false;
@@ -574,6 +846,7 @@ export function startFight(
     const onResize = (): void => {
       const s = size();
       renderer.setSize(s.w, s.h);
+      if (mouseSeen) positionMouse();
       camera.aspect = s.w / s.h;
       camera.updateProjectionMatrix();
     };
@@ -581,7 +854,8 @@ export function startFight(
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onBlur);
     window.addEventListener('resize', onResize);
-    canvas.addEventListener('mousemove', onMove);
+    // Track across HUD controls, but only accept fire clicks on the canvas.
+    container.addEventListener('pointermove', onMove, true);
     canvas.addEventListener('mousedown', onDown);
     canvas.addEventListener('contextmenu', onContext);
     canvas.addEventListener('wheel', onWheel, { passive: false });
@@ -609,19 +883,16 @@ export function startFight(
       zoom.held = limits.held;
       // The chase camera jumps back behind the tank instead of sweeping there.
       firstFrame = true;
-      canvas.style.cursor = choice.name === 'chase' ? '' : 'crosshair';
     };
     /** What the current crew position looks through; null in the chase view. */
     const station = (): views.Station | null => (choice.name === 'chase' ? null : stationOf(me, choice));
 
     const raycaster = new THREE.Raycaster();
-    const aimPoint: V3 = [0, 0, 0];
-    let haveAim = false;
     /** Picks the 3D point under the cursor and hands it to every gun. */
     const updateAim = (): void => {
       const st = station();
       // With nothing to see through there is nothing to point at: the guns stay as they were laid.
-      if (!mouseSeen || (st && st.status !== 'ok')) return;
+      if (paused || won !== null || !mouseSeen || (st && st.status !== 'ok')) return;
       raycaster.setFromCamera(mouse, camera);
       const o = raycaster.ray.origin;
       const d = raycaster.ray.direction;
@@ -630,11 +901,8 @@ export function startFight(
       const p = st
         ? pickPoint([o.x, o.y, o.z], [d.x, d.y, d.z], shownEnemies(), w)
         : cursorPoint([o.x, o.y, o.z], [d.x, d.y, d.z], [x, y + 1.3, z], shownEnemies(), w);
-      aimPoint[0] = p[0];
-      aimPoint[1] = p[1];
-      aimPoint[2] = p[2];
-      haveAim = true;
-      if (won === null && !paused) me.aimAt(aimPoint);
+      me.aimAt(p);
+      if (choice.name !== 'gunner') alignGuns(me, null);
     };
 
     const updateMarkers = (): void => {
@@ -675,14 +943,12 @@ export function startFight(
       }
     };
 
-    const feed: (HudFeedLine & { at: number })[] = [];
     const onHits = (hits: HitEvent[]): void => {
       for (const e of hits) {
         hitEffect(e);
-        if (e.shooter === me.uid) feed.push({ text: hitMessage(e), side: 'dealt', at: simTime });
-        else if (e.target === me.uid) feed.push({ text: hitMessage(e), side: 'taken', at: simTime });
+        if (e.shooter === me.uid) report('dealt', hitMessage(e));
+        else if (e.target === me.uid) report('taken', hitMessage(e));
       }
-      while (feed.length > FEED_LINES) feed.shift();
     };
 
     let endTimer = 0;
@@ -691,9 +957,10 @@ export function startFight(
       if (won !== null) {
         // Fight is over: freeze the simulation (no AI, no combat, no physics); only rendering continues.
         endTimer += FIXED_DT;
-        if (endTimer >= END_DELAY && !endNotified) {
+        if ((finish || endTimer >= END_DELAY) && !endNotified) {
           endNotified = true;
-          opts.onEnd({ won });
+          const fallen = profile ? forest.flatMap((tree, i) => (tree.fallen ? [i] : [])) : [];
+          opts.onEnd({ won, finish, seen, otherSeen, fallen, ruins: w.ruins, summary: won ? rally?.finish() : undefined });
         }
         return;
       }
@@ -701,14 +968,45 @@ export function startFight(
       // D steers right. Player-only scale: the raw pivot turn is fast.
       const steer = ((keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0)) * PLAYER_STEER_SCALE;
       me.setInput({ throttle, steer });
-      if (fireMain) me.fire(me.design.turret ? 'turret' : 'casemate');
-      if (fireHull || keys.has('Space')) me.fire('casemate');
+      if (fireMain && !rally) me.fire(me.design.turret ? 'turret' : 'casemate');
+      if (!rally && hullRequested()) me.fire('casemate');
+      hullTap = false;
       for (const c of controllers) c.update(FIXED_DT);
       w.step(FIXED_DT);
       onHits(w.stepCombat(FIXED_DT));
       simTime += FIXED_DT;
+      if (profile) {
+        const foe = enemies[0];
+        const [x, , z] = me.pose().pos,
+          [fx, , fz] = foe.pose().pos;
+        const dist = Math.hypot(x - fx, z - fz);
+        if (w.contact(me, foe)?.visible) seen = Math.max(seen, detail(me.design, profile.kit, dist));
+        if (w.contact(foe, me)?.visible) otherSeen = Math.max(otherSeen, detail(foe.design, profile.rivalKit, dist));
+        for (const t of [me, foe]) {
+          if (t.surface === 'Mud' && !t.stuck && Math.abs(t.speed()) > 1 && Math.random() < FIXED_DT * 0.07) {
+            t.stuck = 1.4;
+            if (t === me) flash('Stuck in mud');
+          }
+        }
+      }
       if (me.dead) won = false;
-      else if (enemies.every((t) => t.dead)) won = true;
+      else if (rally) {
+        const [x, , z] = me.pose().pos;
+        if (rally.race.step(x, z, !!(throttle || steer), FIXED_DT)) {
+          sound.chime(rally.race.done ? 6 : 2);
+          if (rally.race.done) won = true;
+        }
+      } else if (enemies.every((t) => t.dead)) won = true;
+      else {
+        finish = lastChance.step(me, enemies, w.shells.length > 0, FIXED_DT);
+        if (finish) won = finish === 'enemy-surrender';
+        if (lastChance.recovered) flash(lastChance.message);
+      }
+      if (won === null && profile && simTime >= 150) {
+        const rival = enemies[0];
+        const difference = healthFraction(me.design, me.damage) - healthFraction(rival.design, rival.damage);
+        won = difference === 0 ? me.pose().pos[2] >= -rival.pose().pos[2] : difference > 0;
+      }
     };
 
     const camPos = new THREE.Vector3();
@@ -728,7 +1026,48 @@ export function startFight(
       });
     };
 
+    let dust = 0,
+      debris = 0;
     const sync = (dt: number): void => {
+      debris -= dt;
+      if (dt && debris <= 0 && choice.name === 'chase' && !reduced && won === null) {
+        debris = 0.22 + Math.random() * 0.34;
+        const at = new THREE.Vector3(...me.toWorld([rnd(10), 0, 5 + Math.random() * 14]));
+        at.y = w.terrain.heightAt(at.x, at.z) + 0.14;
+        const sand = region === 'Desert';
+        spawn(at, {
+          color: sand ? 0xffc67c : 0xc4924e,
+          size: sand ? 0.48 : 0.11,
+          life: 2.1,
+          opacity: sand ? 0.48 : 0.92,
+          streak: !sand,
+          vel: new THREE.Vector3(1.6 + rnd(0.6), 1 + rnd(0.25), 0.35),
+          gravity: 1,
+        });
+      }
+      dust -= dt;
+      if (dt && dust <= 0 && Math.abs(me.speed()) > 2 && choice.name === 'chase' && won === null) {
+        dust = 0.075;
+        for (const side of [-1, 1]) {
+          const at = new THREE.Vector3(...me.toWorld([side, 0, -1.5]));
+          spawn(at, {
+            color: profile?.surface === 'Mud' ? 0x695039 : 0xffda97,
+            size: 0.46,
+            life: 0.85,
+            grow: 1.8,
+            opacity: 0.35,
+            vel: new THREE.Vector3(side * 0.4, 0.55, 0),
+          });
+          spawn(at, {
+            color: profile?.surface === 'Mud' ? 0x432918 : 0x847354,
+            streak: true,
+            size: 0.073,
+            life: 0.54,
+            vel: new THREE.Vector3(rnd(2), 1.85 + rnd(0.7), rnd(1.8)),
+            gravity: 9,
+          });
+        }
+      }
       for (const v of models) {
         if (v.tank.damage.open !== v.open) {
           v.open = v.tank.damage.open;
@@ -771,24 +1110,23 @@ export function startFight(
           if (v.smokeTimer <= 0) {
             v.smokeTimer = burning ? 0.07 : 0.2;
             const at = centre.clone().add(new THREE.Vector3(rnd(0.5), 0.4, rnd(0.5)));
-            if (burning) spawn(at, { color: 0xff8a1a, size: 0.35, life: 0.5, grow: 0.4, vel: new THREE.Vector3(0, 2, 0), opacity: 0.85 });
-            spawn(at, { color: burning ? 0x222222 : 0x3a3a3a, size: 0.5, life: 2, grow: 3.5, vel: new THREE.Vector3(rnd(0.3), 2.2, rnd(0.3)), opacity: 0.55 });
+            if (burning)
+              spawn(at, { color: 0xff8a1a, size: 0.35, life: 0.5, grow: 0.4, vel: new THREE.Vector3(0, 2, 0), opacity: 0.85 });
+            spawn(at, {
+              color: burning ? 0x222222 : 0x3a3a3a,
+              size: 0.5,
+              life: 2,
+              grow: 3.5,
+              vel: new THREE.Vector3(rnd(0.3), 2.2, rnd(0.3)),
+              opacity: 0.55,
+            });
           }
         }
       }
-      scenery.update(dt, camera.position);
+
       smokeView.update(w.smoke);
-      // Shells.
-      for (let i = 0; i < shellMeshes.length; i++) {
-        const s = w.shells[i];
-        const m = shellMeshes[i];
-        m.visible = !!s;
-        if (s) {
-          m.position.set(...s.pos);
-          m.material = s.team === 'player' ? shellMats.player : shellMats.enemy;
-          m.lookAt(s.pos[0] + s.vel[0], s.pos[1] + s.vel[1], s.pos[2] + s.vel[2]);
-        }
-      }
+      trails.update(dt, camera);
+      light.intensity *= Math.exp(-dt * 9);
       // Particles.
       for (let i = particles.length - 1; i >= 0; i--) {
         const f = particles[i];
@@ -802,8 +1140,12 @@ export function startFight(
         }
         f.vel.y -= f.gravity * dt;
         f.mesh.position.addScaledVector(f.vel, dt);
-        if (f.grow !== 1) f.size *= 1 + (f.grow - 1) * (dt / f.life);
-        f.mesh.scale.setScalar(f.size * boost(f.mesh.position));
+        const width = f.size * (1 + (f.grow - 1) * k) * boost(f.mesh.position);
+        f.mesh.scale.setScalar(width);
+        if (f.streak) {
+          f.mesh.lookAt(tmp.copy(f.mesh.position).add(f.vel));
+          f.mesh.scale.z *= Math.max(1.4, f.vel.length() * 0.78);
+        } else f.mesh.quaternion.copy(camera.quaternion);
         (f.mesh.material as THREE.MeshBasicMaterial).opacity = f.opacity * (1 - k);
       }
     };
@@ -817,7 +1159,7 @@ export function startFight(
     const chaseCamera = (dt: number): void => {
       const yaw = me.headingYaw();
       const pos = me.pose().pos;
-      const target = tmp.set(...chasePosition(pos, yaw, w));
+      const target = tmp.set(...chasePosition(pos, yaw, w, 11.8));
       if (firstFrame) camPos.copy(target);
       else camPos.lerp(target, 1 - Math.exp(-4 * dt));
       firstFrame = false;
@@ -872,7 +1214,8 @@ export function startFight(
         if (fresh || !mouseSeen) look = gun;
         else if (turning) {
           // A telescope zooms far enough to lose the target, and the aim with it, unless it closes in on the cursor.
-          if (part.type === 'telescopic' && fov !== lookFov) look = views.zoomAbout(look, lookFov, fov, camera.aspect, mouse.x, mouse.y);
+          if (part.type === 'telescopic' && fov !== lookFov)
+            look = views.zoomAbout(look, lookFov, fov, camera.aspect, mouse.x, mouse.y);
           look = views.pan(look, mouse.x, mouse.y, frame, camera.aspect, fov, dt);
         }
         lookFov = fov;
@@ -907,7 +1250,9 @@ export function startFight(
     const updateCamera = (dt: number): void => {
       const st = station();
       if (!st) chaseCamera(dt);
-      overlay.update(st && crewView(dt, st));
+      const frame = st && crewView(dt, st);
+      overlay.update(frame);
+      lens.update(paused || won !== null ? 0 : dt, profile?.surface === 'Mud' ? Math.abs(me.speed()) : 0, frame?.window);
     };
 
     const telescope = (): boolean => {
@@ -925,6 +1270,15 @@ export function startFight(
           usable: st.canFire[g.slot],
         };
       });
+      const active = station()?.part;
+      const selected = active?.kind === 'sight' ? active.gun : me.design.turret ? 'turret' : 'casemate';
+      const aimed = me.guns.find((g) => g.slot === selected);
+      let limit = '';
+      if (mouseSeen && aimed && !aimed.disabled && !rally) {
+        if (aimed.pitch <= GUN.ELEV_MIN) limit = 'Lower aim limit';
+        else if (aimed.pitch >= GUN.ELEV_MAX) limit = 'Upper aim limit';
+        else if (selected === 'casemate' && Math.abs(aimed.yaw) >= GUN.CASEMATE_ARC) limit = 'Side aim limit';
+      }
       const reasons = st.reasons.filter((r) => !/gun destroyed|track destroyed/i.test(r));
       return {
         guns,
@@ -933,19 +1287,25 @@ export function startFight(
         enemiesTotal: enemies.length,
         rows: componentRows(me.design, me.damage),
         feed: feed.filter((f) => simTime - f.at < FEED_SECONDS),
-        status: reasons.join(' | '),
+        status: lastChance.message || reasons.join(' | ') || limit,
         // The telescopic sight shows its own figure in the picture.
         zoom: choice.name === 'gunner' && telescope() ? 1 : zoom.level,
         view: VIEW_NAMES[choice.name],
         open: me.damage.open,
-        smoke: smokeStatus(me.design.smoke, me.smokeLeft, me.smokeCooldown),
+        smoke:
+          me.design.smoke === 'none'
+            ? me.smokeLeft
+              ? 'Smoke · 1 use (G)'
+              : 'Smoke used up'
+            : smokeStatus(me.design.smoke, me.smokeLeft, me.smokeCooldown),
       };
     };
 
     renderer.setAnimationLoop((now) => {
       const dt = Math.min((now - last) / 1000, 0.1);
       last = now;
-      updateAim();
+      // A click uses the picture that was on screen when the player clicked.
+      if (!rally && (choice.name === 'gunner' || fireMain || hullRequested())) updateAim();
       if (!paused) {
         acc += dt;
         while (acc >= FIXED_DT) {
@@ -955,9 +1315,48 @@ export function startFight(
       }
       // Losing the tank brings the view back outside, to see it.
       if (me.dead) setView({ name: 'chase', sight: 0 });
-      sync(paused ? 0 : dt);
       updateCamera(dt);
-      updateMarkers();
+      // Re-pick after movement, panning and zoom, before drawing the tank and rings.
+      if (!rally && choice.name !== 'gunner') updateAim();
+      sync(paused ? 0 : dt);
+      if (!paused && kick > 0.001 && choice.name === 'chase') {
+        camera.position.y += kick * Math.sin(kick * 74);
+        camera.translateZ(kick * 2);
+        camera.updateMatrixWorld();
+      }
+      if (!paused) kick *= Math.exp(-dt * 10);
+      fragments.update(paused ? 0 : dt);
+      scenery.update(paused ? 0 : dt, camera.position, zoom.level);
+      if (shock > 0) {
+        if (!paused) shock = Math.max(0, shock - dt);
+        const strength = (shock * shock) / Math.max(1, zoom.level);
+        camera.rotateZ(strength * 0.14 * Math.sin(shock * 65));
+        camera.rotateX(strength * 0.105 * Math.sin(shock * 87));
+        camera.updateMatrixWorld();
+      }
+      rain?.update(paused ? 0 : dt, camera.position);
+      const [px, , pz] = me.pose().pos;
+      prints.stamp(px, pz, me.headingYaw());
+      shade.update(px, pz, me.headingYaw(), choice.name === 'chase');
+      if (!rally) updateMarkers();
+      else {
+        for (const m of markers) m.mesh.visible = false;
+        const [x, , z] = me.pose().pos;
+        rally.update(x, z, me.headingYaw());
+      }
+      sound.drive(Math.abs(me.speed()), paused || won !== null, keys.has('KeyA') !== keys.has('KeyD'));
+      if (simTime >= until)
+        notice.textContent = profile
+          ? 'Day ' +
+            (profile.wins + profile.losses + profile.draws + 1) +
+            '   /   ' +
+            profile.surface +
+            '   /   Intel ' +
+            seen +
+            '/3   /   ' +
+            Math.max(0, Math.ceil(150 - simTime)) +
+            ' s'
+          : '';
       hud.update(hudView());
       renderer.render(scene, camera);
     });
@@ -969,16 +1368,25 @@ export function startFight(
       window.removeEventListener('blur', onBlur);
       window.removeEventListener('resize', onResize);
       window.removeEventListener('mouseup', onUp);
+      container.removeEventListener('pointermove', onMove, true);
       canvas.removeEventListener('wheel', onWheel);
+      rain?.dispose();
+      fragments.dispose();
+      prints.dispose();
+      shade.dispose();
+      sound.dispose();
+      rally?.dispose();
       hud.dispose();
+      lens.dispose();
       overlay.dispose();
       ghostGeo.dispose();
       ghostTexture.dispose();
       for (const g of ghosts) g.mesh.material.dispose();
       for (const v of models) disposeObject(v.visual.root);
-      shellGeo.dispose();
-      shellMats.player.dispose();
-      shellMats.enemy.dispose();
+      trails.dispose();
+      smokeMap.dispose();
+      glowMap.dispose();
+      streakGeo.dispose();
       particleGeo.dispose();
       markerGeo.dispose();
       tagGeo.dispose();

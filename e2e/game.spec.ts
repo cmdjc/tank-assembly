@@ -6,6 +6,7 @@ const SLOT_KEY = (i: number): string => `tank-assembly:v2:design:${i}`;
 /** Subset of the in-page hook used here (see src/app.ts and src/ui/fight.ts). */
 type V3 = [number, number, number];
 interface HookTank {
+  fire(): boolean;
   pose(): { pos: V3 };
   toWorld(l: V3): V3;
   design: { internals: { kind: string; pos: number[] }[] };
@@ -535,10 +536,10 @@ test.describe('tank assembly', () => {
     const w = watchErrors(page);
     await seedStorage(page, { [PROGRESS_KEY]: '{"levelsCompleted":1}' });
     await startLevelByUi(page, 2);
-    // This is about driving, so the enemies are disarmed: a lucky shell must not stop the tank.
+    // This is about driving, so suppress enemy fire without triggering a comeback: a lucky shell must not stop the tank.
     await page.evaluate(() => {
       const f = (window as W).__game!.fight!;
-      for (const e of f.enemies) e.ammo = 0;
+      for (const e of f.enemies) e.fire = () => false;
       f.world!.shells.length = 0;
     });
     const ground = await game(page, (g) => {
@@ -665,6 +666,30 @@ test.describe('fight views', () => {
     expect(w.errors).toEqual([]);
   });
 
+  test('a quick right-click fires only the hull gun and suppresses the browser menu', async ({ page }) => {
+    await seedStorage(page, { [PROGRESS_KEY]: '{"levelsCompleted":2}' });
+    await openBuilder(page);
+    await page.getByTestId('preset-lee').click();
+    await page.getByTestId('fight').click();
+    await page.getByTestId('level-3').click();
+    await page.getByTestId('hud').waitFor();
+    const ammo = await page.evaluate(() => {
+      const fight = (window as W).__game!.fight!;
+      for (const e of fight.enemies) e.fire = () => false;
+      window.addEventListener('contextmenu', e => {
+        document.body.dataset.menuBlocked = String(e.defaultPrevented);
+      }, { once: true });
+      return fight.player!.ammo;
+    });
+    await page.mouse.click(640, 340, { button: 'right' });
+    await expect(page.locator('body')).toHaveAttribute('data-menu-blocked', 'true');
+    await expect.poll(() => game(page, g => g.fight!.player!.ammo)).toBe(ammo - 1);
+    expect(await page.evaluate(() => {
+      const player = (window as W).__game!.fight!.player! as HookTank & { guns: { slot: string; reload: number }[] };
+      return player.guns.filter(g => g.reload > 0).map(g => g.slot);
+    })).toEqual(['casemate']);
+  });
+
   test('two guns: 4 moves between the sights, the hull sight fires its gun, H shows enemies the shut optics miss', async ({ page }) => {
     const w = watchErrors(page);
     await seedStorage(page, { [PROGRESS_KEY]: '{"levelsCompleted":2}' });
@@ -678,7 +703,7 @@ test.describe('fight views', () => {
     await page.waitForFunction(() => (window as W).__game?.fight?.world != null);
     await page.evaluate(() => (window as W).__game!.fight!.ready);
     await page.evaluate(() => {
-      for (const e of (window as W).__game!.fight!.enemies) e.ammo = 0;
+      for (const e of (window as W).__game!.fight!.enemies) e.fire = () => false;
     });
     const seen = (): Promise<number> =>
       page.evaluate(() => ((window as W).__game!.fight as ViewHook).sighting().filter((s) => s.shown).length);
@@ -719,7 +744,7 @@ test.describe('fight views', () => {
     await page.waitForFunction(() => (window as W).__game?.fight?.world != null);
     await page.evaluate(() => (window as W).__game!.fight!.ready);
     await page.evaluate(() => {
-      (window as W).__game!.fight!.enemies[0].ammo = 0;
+      (window as W).__game!.fight!.enemies[0].fire = () => false;
     });
     const smoke = page.getByTestId('hud-smoke');
     const sighting = (): Promise<{ shown: boolean; marker: boolean }> =>
@@ -741,7 +766,7 @@ test.describe('fight views', () => {
     // Blind the crew: the enemy vanishes and its last place is marked for a few seconds.
     await page.evaluate(() => {
       const f = (window as W).__game!.fight as ViewHook;
-      f.enemies[0].ammo = 0; // a shot would give it away
+      f.enemies[0].fire = () => false; // a shot would give it away
       for (const id in f.player.damage.parts) f.player.damage.parts[id] = 0;
     });
     await expect.poll(sighting).toEqual({ shown: false, marker: true });
