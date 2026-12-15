@@ -1,9 +1,9 @@
 // Low-poly mesh of a parametric design, in design coordinates (+z forward, +y up).
-import { turretFrameChain, turretsOf } from '../tank/turrets';
+import { sponsonSlot, sponsonsOf, turretFrameChain, turretsOf } from '../tank/turrets';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { deckY, internalBox } from '../tank/design';
-import { boundsOf, hullSolids, lowerSolid, raySolids, turretSolidById, upperSolid, type Solid } from '../tank/geometry';
+import { boundsOf, hullSolids, lowerSolid, raySolids, sponsonSolid, turretSolidById, upperSolid, type Solid } from '../tank/geometry';
 import { gunSpec, size } from '../tank/parts';
 import { runningLayout, trackLoop, TRACK_THICKNESS, wrapLoop, type Circle, type RunningLayout } from '../tank/running';
 import { partGroup, setOpenState } from './partMesh';
@@ -25,6 +25,8 @@ export interface TankVisual {
   /** The turret net of each turret by id (the 'turret' net covers every turret); empty without that net. */
   turretNets: Map<string, THREE.Group>;
   casemateGun: THREE.Group | null;
+  /** Each sponson's gun by gun slot ('sponson-left' / 'sponson-right'), a child of the root; origin where the barrel leaves the bulge. Rotate .y to the hull-relative yaw, pitch .x (setSponsonAim). */
+  sponsonGuns: Map<string, THREE.Group>;
   /**
    * 2 * wheelCount meshes named 'roadWheel', then a 'sprocket' and an 'idler' per side
    * (2 * wheelCount + 4 in all). Spin with rotation.x; userData.radius is the rolling radius.
@@ -53,6 +55,14 @@ export function setTurretYaw(v: Pick<TankVisual, 'turrets'>, id: string, yaw: nu
 export function setTurretPitch(v: Pick<TankVisual, 'turretGuns'>, id: string, pitch: number): void {
   const g = v.turretGuns.get(id);
   if (g) g.rotation.x = -pitch;
+}
+
+/** Lays the sponson gun in `slot` at `yaw` (relative to the hull; the rest is +-pi/2) and `pitch` (positive = up); an unknown slot does nothing. */
+export function setSponsonAim(v: Pick<TankVisual, 'sponsonGuns'>, slot: string, yaw: number, pitch: number): void {
+  const g = v.sponsonGuns.get(slot);
+  if (!g) return;
+  g.rotation.y = yaw;
+  g.rotation.x = -pitch;
 }
 
 /** Shows parts opened or closed (those that cannot open do not change): all of them, or one. */
@@ -388,6 +398,25 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
     root.add(casemateGun);
   }
 
+  // A sponson is a box on the hull side with a gun at its outer face; paint treats it as hull.
+  const sponsonGuns = new Map<string, THREE.Group>();
+  for (const sp of sponsonsOf(d)) {
+    const solid = sponsonSolid(d, sp);
+    const box = boundsOf([solid]);
+    if (!box) continue;
+    const slot = sponsonSlot(sp.side);
+    const group = named(new THREE.Group(), 'sponson');
+    group.userData.side = sp.side;
+    group.add(named(solidMesh(solid, xray, paint), 'sponsonHull'));
+    const gun = gunGroup(sp.gun, sp.y, [], paint);
+    const sign = sp.side === 'left' ? 1 : -1;
+    gun.position.set(sign * Math.max(Math.abs(box.min[0]), Math.abs(box.max[0])), (box.min[1] + box.max[1]) / 2, (box.min[2] + box.max[2]) / 2);
+    gun.rotation.y = (sign * Math.PI) / 2;
+    group.add(gun);
+    root.add(group);
+    sponsonGuns.set(slot, gun);
+  }
+
   const internals = new Map<string, THREE.Mesh>();
   if (xray) {
     for (const i of d.internals) {
@@ -455,5 +484,5 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
     root.add(beam);
   }
 
-  return { root, turret, turretGun, turrets, turretGuns, turretNets, casemateGun, wheels, internals, parts, foliage, nets, beam, smoke };
+  return { root, turret, turretGun, turrets, turretGuns, turretNets, casemateGun, sponsonGuns, wheels, internals, parts, foliage, nets, beam, smoke };
 }
