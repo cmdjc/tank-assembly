@@ -1,5 +1,5 @@
 import { glass } from './glass';
-import { firstTurretId, gunKey, isTurretSlot, slotGun, turretSlot, turretsOf } from '../tank/turrets';
+import { isTurretSlot } from '../tank/turrets';
 import { rubble } from '../render/rubble';
 import { tracks } from '../render/ruts';
 import { puffTexture, tracers } from '../render/tracers';
@@ -10,9 +10,9 @@ import { createRally, offCourse } from './rally';
 import { audio, soundtrack } from './sound';
 import * as THREE from 'three';
 import { createWorld, type SimTank, type SimWorld } from '../sim/world';
-import { GUN, alignGuns, firstCover, toTurretFrame, type Cover, type HitEvent } from '../sim/combat';
+import { alignGuns, firstCover, slotConfig, toTurretChain, type Cover, type HitEvent } from '../sim/combat';
 import { EnemyController } from '../sim/enemyController';
-import { buildDesignMesh, disposeObject, setPartsOpen, type TankVisual } from '../render/tankMesh';
+import { buildDesignMesh, disposeObject, setPartsOpen, setTurretPitch, setTurretYaw, type TankVisual } from '../render/tankMesh';
 import { buildScenery, VIEW_DISTANCE } from '../render/scenery';
 import { hideCamo, smokeMuzzles } from '../render/camoMesh';
 import { createSmokeView } from '../render/smokeMesh';
@@ -28,7 +28,7 @@ import { gunSpec } from '../tank/parts';
 import type { LevelDef } from '../tank/levels';
 import type { Design, V3 } from '../tank/types';
 import { createHud, type HudFeedLine, type HudView } from './hud';
-import { componentRows, healthFraction, smokeStatus } from './hudModel';
+import { aimLimit, canFireSlot, componentRows, gunLabel, gunSlots, healthFraction, leftClickFires, ringColor, smokeStatus } from './hudModel';
 import { hitMessage } from './hitMessage';
 import { errMsg, showError } from './fatal';
 
@@ -121,9 +121,9 @@ function rayTank(t: SimTank, a: V3, b: V3): number | null {
   let best: number | null = null;
   const hull = raySolids(t.hullSolids, la, lb);
   if (hull) best = hull.t;
-  const pivot = t.turretPivotLocal();
-  if (t.turretSolid && pivot) {
-    const hit = raySolid(t.turretSolid, toTurretFrame(la, pivot, t.turretYaw), toTurretFrame(lb, pivot, t.turretYaw));
+  for (const rig of t.turretRigs.values()) {
+    if (!rig.solid) continue;
+    const hit = raySolid(rig.solid, toTurretChain(t, rig.id, la), toTurretChain(t, rig.id, lb));
     if (hit && (best === null || hit.t < best)) best = hit.t;
   }
   return best;
@@ -696,7 +696,7 @@ export function startFight(
       const m = new THREE.Mesh(
         markerGeo,
         new THREE.MeshBasicMaterial({
-          color: isTurretSlot(g.slot) ? 0xffa030 : 0x40d0ff,
+          color: ringColor(me.design, g.slot),
           transparent: true,
           opacity: 0.95,
           depthTest: false,
@@ -936,7 +936,7 @@ export function startFight(
           choice.name !== 'gunner' ||
           (sight?.status === 'ok' && sight.part?.kind === 'sight' && sight.part.type === 'rangefinder' && sight.part.gun === mk.slot);
         mk.mesh.visible = !!m && !me.dead && predicted;
-        const gun = slotGun(me.design, mk.slot);
+        const gun = slotConfig(me.design, mk.slot);
         if (!m || !gun) continue;
         mk.mesh.position.set(...impactPoint(m.pos, m.dir, gunSpec(gun).shellSpeed, shownEnemies(), w));
         mk.mesh.scale.setScalar(mk.mesh.position.distanceTo(camera.position) * scale);
@@ -969,7 +969,10 @@ export function startFight(
       // D steers right. Player-only scale: the raw pivot turn is fast.
       const steer = ((keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0)) * PLAYER_STEER_SCALE;
       me.setInput({ throttle, steer });
-      if (fireMain && !rally) me.fire(turretsOf(me.design)[0] ? turretSlot(firstTurretId(me.design)) : 'casemate');
+      if (fireMain && !rally) {
+        if (leftClickFires(me.design) === 'turrets') me.fireTurrets();
+        else me.fire('casemate');
+      }
       if (!rally && hullRequested()) me.fire('casemate');
       hullTap = false;
       for (const c of controllers) c.update(FIXED_DT);
@@ -1080,9 +1083,9 @@ export function startFight(
         const vis = v.visual;
         vis.root.position.set(...p.pos);
         vis.root.quaternion.set(...p.quat);
-        if (vis.turret) vis.turret.rotation.y = v.tank.turretYaw;
+        for (const [id, yaw] of Object.entries(v.tank.turretYaws)) setTurretYaw(vis, id, yaw);
         for (const g of v.tank.guns) {
-          if (isTurretSlot(g.slot) && vis.turretGun) vis.turretGun.rotation.x = -g.pitch;
+          if (isTurretSlot(g.slot)) setTurretPitch(vis, g.slot, g.pitch);
           if (g.slot === 'casemate' && vis.casemateGun) {
             vis.casemateGun.rotation.y = g.yaw;
             vis.casemateGun.rotation.x = -g.pitch;
@@ -1237,7 +1240,7 @@ export function startFight(
       camera.lookAt(eye.pos[0] + forward[0], eye.pos[1] + forward[1], eye.pos[2] + forward[2]);
       camera.updateMatrixWorld();
       const muzzle = part.kind === 'sight' ? me.muzzle(part.gun) : null;
-      const gun = part.kind === 'sight' ? slotGun(me.design, part.gun) : undefined;
+      const gun = part.kind === 'sight' ? slotConfig(me.design, part.gun) : undefined;
       if (muzzle && gun) {
         // The reticle is where a shot would go now, so it trails the cursor while the gun is still turning.
         const mark = sightMark(eye.pos, muzzle, gunSpec(gun).shellSpeed, shownEnemies(), w);
@@ -1263,23 +1266,17 @@ export function startFight(
     const hudView = (): HudView => {
       const st = me.status();
       const guns = me.guns.map((g) => {
-        const cfg = slotGun(me.design, g.slot);
+        const cfg = slotConfig(me.design, g.slot);
         return {
-          label: isTurretSlot(g.slot) ? 'Turret gun' : 'Hull gun',
+          label: gunLabel(me.design, g.slot),
           reload: Math.max(0, g.reload),
           reloadTotal: cfg ? gunSpec(cfg).reload : 0,
-          usable: st.canFire[gunKey(g.slot)],
+          usable: canFireSlot(st, g.slot),
         };
       });
       const active = station()?.part;
-      const selected = active?.kind === 'sight' ? active.gun : turretsOf(me.design)[0] ? turretSlot(firstTurretId(me.design)) : 'casemate';
-      const aimed = me.guns.find((g) => g.slot === selected);
-      let limit = '';
-      if (mouseSeen && aimed && !aimed.disabled && !rally) {
-        if (aimed.pitch <= GUN.ELEV_MIN) limit = 'Lower aim limit';
-        else if (aimed.pitch >= GUN.ELEV_MAX) limit = 'Upper aim limit';
-        else if (selected === 'casemate' && Math.abs(aimed.yaw) >= GUN.CASEMATE_ARC) limit = 'Side aim limit';
-      }
+      const selected = active?.kind === 'sight' ? active.gun : gunSlots(me.design)[0] ?? 'casemate';
+      const limit = mouseSeen && !rally ? aimLimit(me.design, me.guns, selected, active?.kind !== 'sight') : '';
       const reasons = st.reasons.filter((r) => !/gun destroyed|track destroyed/i.test(r));
       return {
         guns,
