@@ -255,7 +255,7 @@ export class EnemyController {
     const c = hullCentre(target);
     tank.aimAt([c[0] + this.offset[0], c[1] + this.offset[1], c[2] + this.offset[2]]);
     if (a.fire.turret) tank.fireTurrets();
-    if (a.fire.casemate) tank.fire('casemate');
+    if (a.fire.casemate) tank.fireHull();
   }
 
   private seek(dt: number, seeker: Seeker, last: Sighting | null): void {
