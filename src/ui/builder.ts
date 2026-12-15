@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { isTurretSlot, parentChain, turretsOf } from '../tank/turrets';
+import { isTurretSlot, parentChain, sponsonsOf, turretsOf } from '../tank/turrets';
 import { buildDesignMesh, disposeObject, setPartsOpen, type TankVisual } from '../render/tankMesh';
 import { BEAM, maxCaliber } from '../tank/design';
 import { boundsOf, hullSolids, plateThickness } from '../tank/geometry';
@@ -9,7 +9,7 @@ import { casematePreset, leePreset, scoutPreset } from '../tank/presets';
 import { runningLayout } from '../tank/running';
 import { listDesigns, loadDesign, saveDesign, SLOT_COUNT } from '../tank/storage';
 import { MAX_FOLIAGE, MAX_PAINT_COLORS, netParts, SMOKE_SPECS } from '../tank/camo';
-import { LIMITS, MAX_TURRETS, type Armor, type Design, type Internal, type NetCover, type PaintPattern, type Part, type Running, type SmokeType } from '../tank/types';
+import { LIMITS, MAX_TURRETS, type Armor, type Design, type Internal, type NetCover, type PaintPattern, type Part, type Running, type Sponson, type SmokeType } from '../tank/types';
 import { describeFoliage, describeNets, describeObstruction, describeObstructions, describeSmoke, PAINT_PRESETS, PATTERN_NAMES } from './camoText';
 import { BuilderModel, cheekOf, clampTo, partIn, shapeOf, wheelControlsActive, type PartSlot, type ShapeTarget, type UiGun } from './builderModel';
 import { createInternalsView, KIND_NAME, type InternalsLink } from './internalsView';
@@ -542,6 +542,54 @@ export function mountBuilder(
       const spec = gunSpec(gun(model.design));
       note.textContent = `Penetrates ${spec.penetration.toFixed(0)} mm of armor · reload ${spec.reload.toFixed(1)} s · shell speed ${spec.shellSpeed.toFixed(0)} m/s · gun weighs ${spec.mass.toFixed(0)} kg`;
     };
+  }
+
+  /** Sponsons: a side gun in a box on each side of the hull, with its own sliders. */
+  function buildSponsons(body: HTMLElement): () => void {
+    make('h3', body, '', 'Sponsons');
+    make('p', body, 'tk-note', 'A gun in a box on the side of the hull, fixed to swing about 25 degrees. It fires with the hull gun button. One per side.');
+    const sides = (['left', 'right'] as const).map((side) => {
+      const name = side === 'left' ? 'Left' : 'Right';
+      const section = make('div', body);
+      const head = make('div', section, 'tk-row');
+      const add = button(head, `sponson-add-${side}`, `Add ${side} sponson`, () => {
+        if (!model.addSponson(side)) notify(`There is no room for a ${side} sponson on this hull.`);
+        refresh();
+      });
+      const remove = button(head, `sponson-remove-${side}`, `Remove ${side} sponson`, () => {
+        model.removeSponson(side);
+        refresh();
+      });
+      const controls = make('div', section);
+      const of = (d: Design) => sponsonsOf(d).find((s) => s.side === side);
+      const one = (id: string, label: string, range: [number, number], step: number, get: (s: Sponson) => number, patch: (v: number) => Parameters<BuilderModel['setSponson']>[1], format: (v: number, s: Sponson) => string) =>
+        slider(controls, {
+          id: `sponson-${side}-${id}`,
+          label: `${name} sponson: ${label}`,
+          range,
+          step,
+          get: (d) => { const s = of(d); return s ? get(s) : range[0]; },
+          set: () => {},
+          apply: (v) => void model.setSponson(side, patch(v)),
+          format: (v, d) => { const s = of(d); return s ? format(v, s) : ''; },
+        });
+      const updates = [
+        one('z', 'position along the hull', LIMITS.sponsonZ, 0.05, (s) => s.z, (v) => ({ z: v }), (v) => metres(v)),
+        one('y', 'height', LIMITS.sponsonY, 0.05, (s) => s.y, (v) => ({ y: v }), (v) => metres(v)),
+        one('bulge', 'bulge', LIMITS.sponsonBulge, 0.05, (s) => s.bulge, (v) => ({ bulge: v }), (v) => metres(v)),
+        one('caliber', 'caliber', LIMITS.caliber, 1, (s) => s.gun.caliber, (v) => ({ gun: { caliber: v } }), (v) => mm(v)),
+        one('length', 'barrel length', LIMITS.gunLength, 1, (s) => s.gun.length, (v) => ({ gun: { length: v } }), (v, s) => `${v} calibers, ${((v * s.gun.caliber) / 1000).toFixed(2)} m`),
+        one('armor', 'armor', LIMITS.armor, 1, (s) => s.armor, (v) => ({ armor: v }), (v) => mm(v)),
+      ];
+      return () => {
+        const on = of(model.design) !== undefined;
+        add.hidden = on;
+        remove.hidden = !on;
+        controls.hidden = !on;
+        if (on) updates.forEach((u) => u());
+      };
+    });
+    return all(sides);
   }
 
   /** Depth and width sliders for one body's cheeks. */
@@ -1303,12 +1351,14 @@ export function mountBuilder(
           set: (d, v) => void (d.casemate!.y = v),
           format: metres,
         });
+        const sponsons = buildSponsons(body);
         return () => {
           const on = model.design.casemate !== null;
           toggle.textContent = on ? 'Remove hull gun' : 'Add a hull gun';
           toggle.classList.toggle('on', on);
           section.hidden = !on;
           if (on) [gun, height].forEach((u) => u());
+          sponsons();
         };
       },
     },

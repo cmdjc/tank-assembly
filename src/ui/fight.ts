@@ -1,5 +1,5 @@
 import { glass } from './glass';
-import { isTurretSlot } from '../tank/turrets';
+import { isSponsonSlot, isTurretSlot } from '../tank/turrets';
 import { rubble } from '../render/rubble';
 import { tracks } from '../render/ruts';
 import { puffTexture, tracers } from '../render/tracers';
@@ -12,7 +12,7 @@ import * as THREE from 'three';
 import { createWorld, type SimTank, type SimWorld } from '../sim/world';
 import { alignGuns, firstCover, slotConfig, toTurretChain, type Cover, type HitEvent } from '../sim/combat';
 import { EnemyController } from '../sim/enemyController';
-import { buildDesignMesh, disposeObject, setPartsOpen, setTurretPitch, setTurretYaw, type TankVisual } from '../render/tankMesh';
+import { buildDesignMesh, disposeObject, setPartsOpen, setSponsonAim, setTurretPitch, setTurretYaw, type TankVisual } from '../render/tankMesh';
 import { buildScenery, VIEW_DISTANCE } from '../render/scenery';
 import { hideCamo, smokeMuzzles } from '../render/camoMesh';
 import { createSmokeView } from '../render/smokeMesh';
@@ -1086,6 +1086,7 @@ export function startFight(
         for (const [id, yaw] of Object.entries(v.tank.turretYaws)) setTurretYaw(vis, id, yaw);
         for (const g of v.tank.guns) {
           if (isTurretSlot(g.slot)) setTurretPitch(vis, g.slot, g.pitch);
+          if (isSponsonSlot(g.slot)) setSponsonAim(vis, g.slot, g.yaw, g.pitch);
           if (g.slot === 'casemate' && vis.casemateGun) {
             vis.casemateGun.rotation.y = g.yaw;
             vis.casemateGun.rotation.x = -g.pitch;
