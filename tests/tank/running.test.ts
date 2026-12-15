@@ -117,3 +117,21 @@ describe('wrap runningLayout', () => {
     expect(runningLayout({ ...running, style: 'wheels' }, min, max)).toEqual(runningLayout(running, min, max));
   });
 });
+
+describe('wrap runningLayout with a shape', () => {
+  const stepped: Shape = [
+    { z: 2.5, y: 0.8, w: 1 },
+    { z: 1.5, y: 0.1, w: 1 },
+    { z: -1, y: 0.1, w: 1 },
+    { z: -2.5, y: 0.8, w: 1 },
+    { z: -2.5, y: 1.6, w: 1 },
+    { z: 2.5, y: 1.6, w: 1 },
+  ];
+  it('wrap contacts span only the flat belly of the profile', () => {
+    const l = runningLayout({ ...running, style: 'wrap' }, [-1, 0.1, -2.5], [1, 1.6, 2.5], stepped);
+    const zs = l.contacts.slice(0, l.contacts.length / 2).map((c) => c[2]);
+    expect(Math.min(...zs)).toBeCloseTo(-1);
+    expect(Math.max(...zs)).toBeCloseTo(1.5);
+    for (let i = 1; i < zs.length; i++) expect(zs[i] - zs[i - 1]).toBeLessThanOrEqual(0.81);
+  });
+});

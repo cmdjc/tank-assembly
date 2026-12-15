@@ -26,8 +26,20 @@ export interface RunningLayout {
 const clampTo = (v: number | undefined, key: string): number =>
   Number.isFinite(v) ? Math.min(Math.max(v as number, LIMITS[key][0]), LIMITS[key][1]) : 0;
 
-/** `min` and `max` are the hull's bounds. Finite for any input. */
-export function runningLayout(running: Running, min: V3, max: V3): RunningLayout {
+/** z range of the profile's flat belly (its lowest edge), or null without a usable profile. */
+function bellySpan(shape: Shape | undefined): [number, number] | null {
+  const pts = (shape ?? []).filter((p) => Number.isFinite(p?.z) && Number.isFinite(p?.y));
+  if (pts.length === 0) return null;
+  const low = Math.min(...pts.map((p) => p.y));
+  const zs = pts.filter((p) => p.y - low < 1e-6).map((p) => p.z);
+  return [Math.min(...zs), Math.max(...zs)];
+}
+
+/**
+ * `min` and `max` are the hull's bounds. `shape` is the lower hull profile; with it a wrap track's
+ * belly contacts cover only the flat underside. Finite for any input.
+ */
+export function runningLayout(running: Running, min: V3, max: V3, shape?: Shape): RunningLayout {
   const count = Math.min(Math.round(size(running.wheelCount)), 16);
   const radius = Math.min(size(running.wheelRadius), 1) || 0.3;
   const trackWidth = Math.min(size(running.trackWidth), 2) || 0.4;
@@ -60,9 +72,10 @@ export function runningLayout(running: Running, min: V3, max: V3): RunningLayout
   const x = max[0] + TRACK_GAP + trackWidth / 2;
   if (running.style === 'wrap') {
     // One track under the whole belly: contacts every ~0.8 m, no road wheels.
-    const belly = Math.max(max[2] - min[2], 0);
+    const [z0, z1] = bellySpan(shape) ?? [min[2], max[2]];
+    const belly = Math.max(z1 - z0, 0);
     const n = Math.max(Math.ceil(belly / WRAP_PITCH), 1) + 1;
-    const zs = Array.from({ length: n }, (_, i) => min[2] + (belly * i) / (n - 1));
+    const zs = Array.from({ length: n }, (_, i) => z0 + (belly * i) / (n - 1));
     const y = axleY - TRACK_THICKNESS;
     return {
       radius, trackWidth, x, axleY, roadZ: [], pitch: 0,
@@ -198,4 +211,13 @@ export function wrapLoop(shape: Shape, thickness: number): { z: number; y: numbe
     const to = normalAngle(c, hull[(i + 1) % n]);
     return arc(c, from, (((to - from) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI));
   });
+}
+
+/** Length of one wrap track loop in metres (centre line of the band). */
+export function wrapTrackLength(shape: Shape): number {
+  const loop = wrapLoop(shape, TRACK_THICKNESS / 2);
+  return loop.reduce((sum, p, i) => {
+    const q = loop[(i + 1) % loop.length];
+    return sum + Math.hypot(q.z - p.z, q.y - p.y);
+  }, 0);
 }
