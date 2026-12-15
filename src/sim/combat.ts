@@ -1,5 +1,5 @@
 import { SHELL_GRAVITY, shellDrop } from '../tank/ballistics';
-import { gunKey, turretSlot } from '../tank/turrets';
+import { turretSlot } from '../tank/turrets';
 import { coverLeft, foliageSphere, netId, netParts, type NetPart } from '../tank/camo';
 import { applyShell, enterTank, HP, hitGun, hitPart, hitTrack, penetrate, type Entry } from '../tank/damage';
 import { raySolid, raySolids, type Face, type Solid } from '../tank/geometry';
@@ -271,7 +271,7 @@ export function resolveHit(target: SimTank, a: V3, b: V3, shell: Shell, rng: () 
     const at = onTurret ? lerp3(seg.a, seg.b, pick.t) : local;
     const dir = sub3(seg.b, seg.a);
     if (onTurret) struckTurret = body;
-    const entry: Entry = { solid: onTurret ? 'turret' : 'hull', point: at, dir, turretYaw: onTurret ? target.turretWorldYaw(body) : 0 };
+    const entry: Entry = { solid: onTurret ? body : 'hull', point: at, dir, turretYaws: target.turretYaws };
 
     if (pick.kind === 'part') {
       const name = partLabel(d, pick.part);
@@ -389,10 +389,10 @@ function gunState(t: SimTank, slot: GunSlot, mount: V3): GunState {
     reload: 0,
     mount,
     get disabled() {
-      return t.damage.exploded || t.damage.guns[gunKey(slot)] <= 0;
+      return t.damage.exploded || (t.damage.guns[slot] ?? 0) <= 0;
     },
     set disabled(v: boolean) {
-      t.damage.guns[gunKey(slot)] = v ? 0 : HP.gun;
+      if (slot in t.damage.guns) t.damage.guns[slot] = v ? 0 : HP.gun;
     },
   };
 }
