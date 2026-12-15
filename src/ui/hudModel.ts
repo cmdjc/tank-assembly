@@ -1,6 +1,6 @@
 import { GUN } from '../sim/combat';
 import { HP, PART_HP, type DamageState, type TankStatus } from '../tank/damage';
-import { gunKey, isTurretSlot, turretsOf } from '../tank/turrets';
+import { isTurretSlot, turretsOf } from '../tank/turrets';
 import { partLabel } from '../tank/partHit';
 import { fuelSpec } from '../tank/parts';
 import type { Design, GunSlot, Part, SmokeType } from '../tank/types';
@@ -27,15 +27,14 @@ function worst(d: Design, s: DamageState, kind: 'engine' | 'fuel' | 'ammo'): num
   return hps.length ? Math.min(...hps) : 1;
 }
 
-// The damage record behind a gun. Every turret gun shares the 'turret' entry for now; this is the one
-// place that says so (damage.ts may split it per turret).
-const gunHp = (s: DamageState, slot: GunSlot): number => s.guns[gunKey(slot)];
+// The damage record behind a gun: hit points by slot (a turret id or 'casemate').
+const gunHp = (s: DamageState, slot: GunSlot): number => s.guns[slot] ?? 0;
 
 /** True when the gun in `slot` is still whole (ammo and a wrecked tank aside). */
 export const gunWorks = (s: DamageState, slot: GunSlot): boolean => gunHp(s, slot) > 0;
 
 /** True when the gun in `slot` can fire now, by the tank's status. */
-export const canFireSlot = (st: Pick<TankStatus, 'canFire'>, slot: GunSlot): boolean => st.canFire[gunKey(slot)];
+export const canFireSlot = (st: Pick<TankStatus, 'canFire'>, slot: GunSlot): boolean => (st.canFire[slot] ?? false);
 
 /** Every gun of a design: the turret guns in turret order, then the hull gun. */
 export const gunSlots = (d: Design): GunSlot[] => [...turretsOf(d).map((t) => t.id), ...(d.casemate ? ['casemate'] : [])];

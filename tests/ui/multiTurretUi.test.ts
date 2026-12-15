@@ -54,8 +54,9 @@ describe('component rows with two turrets', () => {
     const d = twins();
     const s = createDamageState(d);
     expect(gunWorks(s, 't2')).toBe(true);
-    s.guns.turret = 0;
+    s.guns.t2 = 0;
     expect(gunWorks(s, 't2')).toBe(false);
+    expect(gunWorks(s, 't1')).toBe(true);
     expect(gunWorks(s, 'casemate')).toBe(true);
   });
 });
@@ -99,10 +100,11 @@ describe('last chance with several guns', () => {
     try {
       const player = world.spawnOnGround(twins(), [0, 0, 0], 'player');
       const enemy = world.spawnOnGround(scoutPreset(), [0, 0, 50], 'enemy');
-      player.damage.guns.turret = 0;
+      player.damage.guns.t1 = 0;
       const rule = new LastChance();
       expect(rule.step(player, [enemy], false, 12)).toBeUndefined();
       expect(rule.message).toBe('');
+      player.damage.guns.t2 = 0;
       player.damage.guns.casemate = 0;
       rule.step(player, [enemy], false, 0.1);
       expect(rule.message).toContain('Second chance');
