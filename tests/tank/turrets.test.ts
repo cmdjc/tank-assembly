@@ -3,7 +3,7 @@ import { leePreset, scoutPreset, casematePreset } from '../../src/tank/presets';
 import { MAX_TURRETS } from '../../src/tank/types';
 import { computeStats, deckY, validate } from '../../src/tank/design';
 import { topAt, turretSolidById, turretSolidOf } from '../../src/tank/geometry';
-import { firstTurretId, gunKey, isTurretBody, isTurretSlot, parentChain, slotGun, turretById, turretFrameChain, turretOriginOf, turretSlot, turretsOf } from '../../src/tank/turrets';
+import { firstTurretId, gunKey, isTurretBody, isTurretSlot, parentChain, turretById, turretFrameChain, turretOriginOf, turretSlot, turretsOf } from '../../src/tank/turrets';
 import { turretTurnRate } from '../../src/tank/design';
 import type { Design, Turret } from '../../src/tank/types';
 
@@ -77,16 +77,6 @@ describe('single-turret stopgap helpers', () => {
     d.turrets[0].id = 'x';
     expect(firstTurretId(d)).toBe('x');
     expect(firstTurretId(casematePreset())).toBe('t1');
-  });
-});
-
-describe('slotGun', () => {
-  it('gives the first turret gun for a turret slot and the casemate gun for casemate', () => {
-    const lee = leePreset();
-    expect(slotGun(lee, 't1')).toBe(lee.turrets[0].gun);
-    expect(slotGun(lee, 'casemate')).toBe(lee.casemate!.gun);
-    expect(slotGun(casematePreset(), 't1')).toBeUndefined();
-    expect(slotGun(scoutPreset(), 'casemate')).toBeUndefined();
   });
 });
 

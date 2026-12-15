@@ -154,7 +154,7 @@ describe('status', () => {
     s.internals.engine = 0;
     expect(status(d, s).alive).toBe(true); // can still shoot
     expect(status(d, s).reasons).toContain('Engine destroyed');
-    s.guns.turret = 0;
+    s.guns.t1 = 0;
     expect(status(d, s).alive).toBe(false);
   });
   it('out of ammo and immobile is dead; out of ammo but mobile is alive', () => {
