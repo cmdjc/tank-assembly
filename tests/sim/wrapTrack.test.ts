@@ -15,7 +15,7 @@ const rhomboid: Shape = [
 ];
 const wrapTank = (): Design => {
   const d = leePreset();
-  return { ...d, hull: { ...d.hull, shape: rhomboid, upper: undefined }, running: { ...d.running, style: 'wrap' } } as Design;
+  return { ...d, hull: { ...d.hull, shape: rhomboid, upper: null }, running: { ...d.running, style: 'wrap' } };
 };
 const shell = (): Shell => ({ pos: [0, 0, 0], vel: [0, 0, 0], owner: 'x', team: 'enemy', penetration: 100, damage: 50, caliber: 50, age: 0 });
 
