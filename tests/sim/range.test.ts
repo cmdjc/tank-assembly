@@ -25,7 +25,7 @@ async function duel(distance: number, terrain?: Terrain): Promise<{ w: SimWorld;
 function fireAt(w: SimWorld, a: SimTank, at: V3): HitEvent[] {
   a.aimAt(at);
   for (let i = 0; i < 200; i++) w.stepCombat(DT);
-  expect(a.fire('turret')).toBe(true);
+  expect(a.fire('t1')).toBe(true);
   const hits: HitEvent[] = [];
   for (let i = 0; i < 180; i++) hits.push(...w.stepCombat(DT));
   return hits;
@@ -35,7 +35,7 @@ function fireAt(w: SimWorld, a: SimTank, at: V3): HitEvent[] {
 function missHeight(w: SimWorld, a: SimTank, at: V3): number {
   a.aimAt(at);
   for (let i = 0; i < 200; i++) w.stepCombat(DT);
-  a.fire('turret');
+  a.fire('t1');
   const from = [...w.shells[0].pos];
   const want = Math.hypot(at[0] - from[0], at[2] - from[2]);
   let prev = from;
@@ -109,7 +109,7 @@ describe('long range AI', () => {
     // Plate the scout cannot get through, so that the target outlives the test.
     const thick = leePreset();
     thick.hull.armor = { front: 200, side: 200, rear: 200, top: 100 };
-    thick.turret!.armor = { front: 200, side: 200, rear: 200, top: 100 };
+    thick.turrets[0].armor = { front: 200, side: 200, rear: 200, top: 100 };
     const player = w.spawnOnGround(thick, [0, 0, -distance / 2], 'player');
     const enemy = w.spawnOnGround(scoutPreset(), [0, 0, distance / 2], 'enemy', Math.PI);
     run(w, 1);

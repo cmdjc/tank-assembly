@@ -105,7 +105,7 @@ describe('design storage', () => {
     expect(damaged((j) => (j.running.wheelCount = 2))).toBeNull();
     expect(damaged((j) => (j.running.wheelCount = 4.5))).toBeNull();
     expect(damaged((j) => (j.running.ends.front.z = 9))).toBeNull();
-    expect(damaged((j) => (j.turret.gun.caliber = 400))).toBeNull();
+    expect(damaged((j) => (j.turrets[0].gun.caliber = 400))).toBeNull();
     expect(damaged((j) => (j.casemate.y = 1e9))).toBeNull();
     expect(damaged((j) => (j.internals[0].cylinders = 40))).toBeNull();
     expect(damaged((j) => (j.internals[0].pos[1] = null))).toBeNull();
@@ -115,7 +115,7 @@ describe('design storage', () => {
 
   it('rejects shapes that are not solids', () => {
     expect(damaged((j) => j.hull.shape.push({ z: 0, y: 0.4, w: 0.1 }), scoutPreset())).toBeNull();
-    expect(damaged((j) => (j.turret.shape[1] = { ...j.turret.shape[0] }))).toBeNull();
+    expect(damaged((j) => (j.turrets[0].shape[1] = { ...j.turrets[0].shape[0] }))).toBeNull();
   });
 
   it('drops unknown fields', () => {
@@ -163,8 +163,8 @@ describe('cheek storage', () => {
     d.hull.cheek = { depth: 0.6, width: 0.4 };
     d.hull.upperCheek = { depth: 0.3, width: 0.2 };
     d.hull.armor.cheek = 80;
-    d.turret!.cheek = { depth: 0.4, width: 0.3 };
-    d.turret!.armor.cheek = 45;
+    d.turrets[0].cheek = { depth: 0.4, width: 0.3 };
+    d.turrets[0].armor.cheek = 45;
     return d;
   };
 
@@ -180,13 +180,13 @@ describe('cheek storage', () => {
       delete j.hull.cheek;
       delete j.hull.upperCheek;
       delete j.hull.armor.cheek;
-      delete j.turret.cheek;
-      delete j.turret.armor.cheek;
+      delete j.turrets[0].cheek;
+      delete j.turrets[0].armor.cheek;
     }, withCheeks())!;
     expect(old.hull.cheek).toBeUndefined();
     expect(old.hull.upperCheek).toBeUndefined();
     expect(old.hull.armor.cheek).toBeUndefined();
-    expect(old.turret!.cheek).toBeUndefined();
+    expect(old.turrets[0].cheek).toBeUndefined();
   });
 
   it('rejects bad cheek values', () => {
@@ -194,11 +194,11 @@ describe('cheek storage', () => {
     for (const value of bad) {
       expect(damaged((j) => (j.hull.cheek = value), withCheeks())).toBeNull();
       expect(damaged((j) => (j.hull.upperCheek = value), withCheeks())).toBeNull();
-      expect(damaged((j) => (j.turret.cheek = value), withCheeks())).toBeNull();
+      expect(damaged((j) => (j.turrets[0].cheek = value), withCheeks())).toBeNull();
     }
     for (const value of [null, 0, 500, '40']) {
       expect(damaged((j) => (j.hull.armor.cheek = value), withCheeks())).toBeNull();
-      expect(damaged((j) => (j.turret.armor.cheek = value), withCheeks())).toBeNull();
+      expect(damaged((j) => (j.turrets[0].armor.cheek = value), withCheeks())).toBeNull();
     }
   });
 });
@@ -257,5 +257,86 @@ describe('fitted part storage', () => {
     expect(at('driver', (p) => (p.mount.normal = [0, 0, 0]))).toBeNull();
     expect(at('driver', (p) => (p.mount.normal = [0, null, 1]))).toBeNull();
     expect(at('driver', (p) => delete p.mount)).toBeNull();
+  });
+});
+
+describe('design storage versions', () => {
+  /** What a version 2 save looked like: one optional `turret`, mounts and slots naming 'turret'. */
+  function v2Json(base: Design = leePreset()) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const j: any = JSON.parse(JSON.stringify(base));
+    j.version = 2;
+    const first = j.turrets[0] ?? null;
+    delete j.turrets;
+    j.turret = first && (({ id: _id, parent: _p, ...rest }) => rest)(first);
+    return j;
+  }
+  const load = (j: unknown) => {
+    const s = new MemoryStorage();
+    s.setItem(KEY(0), JSON.stringify(j));
+    return loadDesign(0, s);
+  };
+
+  it('writes version 3 with a turrets list', () => {
+    const s = new MemoryStorage();
+    saveDesign(0, leePreset(), s);
+    const j = JSON.parse(s.getItem(KEY(0))!);
+    expect(j.version).toBe(3);
+    expect(j.turret).toBeUndefined();
+    expect(j.turrets[0]).toMatchObject({ id: 't1', parent: null });
+  });
+
+  it('migrates a version 2 turret to t1 on the hull deck', () => {
+    const d = load(v2Json())!;
+    expect(d.version).toBe(3);
+    expect(d.turrets.map((t) => [t.id, t.parent])).toEqual([['t1', null]]);
+    expect(d).toEqual(leePreset());
+  });
+
+  it('migrates a version 2 turretless design to an empty list', () => {
+    const d = load(v2Json(casematePreset()))!;
+    expect(d.turrets).toEqual([]);
+    expect(d).toEqual(casematePreset());
+  });
+
+  it('migrates mounts and gun slots named turret to t1', () => {
+    const base = leePreset();
+    const j = v2Json(base);
+    j.internals[0].mount = 't1';
+    j.parts[0].mount.body = 'turret';
+    j.parts[1].kind = 'sight';
+    j.parts[1].type = 'iron';
+    j.parts[1].gun = 'turret';
+    j.parts[1].magnification = 3;
+    const d = load(j)!;
+    expect(d.internals[0].mount).toBe('t1');
+    expect(d.parts[0].mount.body).toBe('t1');
+    const sight = d.parts[1];
+    expect(sight.kind === 'sight' && sight.gun).toBe('t1');
+  });
+
+  it('round-trips a version 3 design with stacked turrets', () => {
+    const d = leePreset();
+    d.turrets = [d.turrets[0], { ...d.turrets[0], id: 't2', parent: 't1' }];
+    d.internals[0].mount = 't2';
+    d.parts[0].mount.body = 't2';
+    const s = new MemoryStorage();
+    saveDesign(1, d, s);
+    expect(loadDesign(1, s)).toEqual(d);
+  });
+
+  it('rejects a version 3 design with duplicate turret ids or a bad mount id', () => {
+    const d = leePreset();
+    const dup = JSON.parse(JSON.stringify({ ...d, turrets: [d.turrets[0], d.turrets[0]] }));
+    expect(load(dup)).toBeNull();
+    const badMount = JSON.parse(JSON.stringify(d));
+    badMount.internals[0].mount = 'nope';
+    expect(load(badMount)).toBeNull();
+  });
+
+  it('rejects a version 3 design with a non-string parent', () => {
+    const j = JSON.parse(JSON.stringify(leePreset()));
+    j.turrets[0].parent = 5;
+    expect(load(j)).toBeNull();
   });
 });

@@ -1,5 +1,5 @@
 // Save slots and campaign progress in localStorage. Loading never throws: anything that is not a
-// complete, in-range version 2 design comes back as null.
+// complete, in-range version 2 or 3 design comes back as null.
 import { defaultPaint, MAX_FOLIAGE, MAX_PAINT_COLORS, SMOKE_SPECS } from './camo';
 import { buildSolid } from './geometry';
 import { defaultParts } from './mounting';
@@ -17,6 +17,7 @@ import {
   type Part,
   type Running,
   type Shape,
+  type Turret,
   type V3,
 } from './types';
 
@@ -26,6 +27,10 @@ const DESIGN_KEY = (slot: number): string => `tank-assembly:v2:design:${slot}`;
 const PROGRESS_KEY = 'tank-assembly:v2:progress';
 /** Internals and parts may sit anywhere reasonable; the validator judges whether they fit. */
 const POS_LIMIT = 6;
+/** A design carries at most this many turrets. */
+const MAX_TURRETS = 4;
+/** The id a version 2 save's single turret gets. */
+const OLD_TURRET_ID = 't1';
 
 export interface Progress {
   /** 0..3 */
@@ -127,18 +132,23 @@ function vec(v: unknown, limit: number): V3 {
   return v.map((n) => (typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= limit ? n : bad())) as V3;
 }
 
-function mount(v: unknown): Mount {
+/** Version 2 saves named their one turret 'turret'; it is now t1. */
+const renamed = (v: unknown, old: boolean): unknown => (old && v === 'turret' ? OLD_TURRET_ID : v);
+
+function mount(v: unknown, turretIds: ReadonlySet<string>, old: boolean): Mount {
   const r = rec(v);
   const normal = vec(r.normal, 1.001);
   if (Math.abs(Math.hypot(...normal) - 1) > 0.01) return bad();
-  return { body: oneOf(r.body, ['hull', 'upper', 'turret'] as const), pos: vec(r.pos, POS_LIMIT), normal };
+  const body = renamed(r.body, old);
+  if (body !== 'hull' && body !== 'upper' && !(typeof body === 'string' && turretIds.has(body))) return bad();
+  return { body, pos: vec(r.pos, POS_LIMIT), normal };
 }
 
 const typesOf = <K extends string>(specs: Record<K, unknown>): K[] => Object.keys(specs) as K[];
 
-function part(v: unknown, seen: Set<string>): Part {
+function part(v: unknown, seen: Set<string>, turretIds: ReadonlySet<string>, old: boolean): Part {
   const r = rec(v);
-  const base = { id: id(r.id, seen), scale: num(r.scale, 'partScale'), mount: mount(r.mount) };
+  const base = { id: id(r.id, seen), scale: num(r.scale, 'partScale'), mount: mount(r.mount, turretIds, old) };
   switch (oneOf(r.kind, ['driver', 'cupola', 'sight'] as const)) {
     case 'driver':
       return { ...base, kind: 'driver', type: oneOf(r.type, typesOf(DRIVER_SPECS)) };
@@ -149,10 +159,16 @@ function part(v: unknown, seen: Set<string>): Part {
         ...base,
         kind: 'sight',
         type: oneOf(r.type, typesOf(SIGHT_SPECS)),
-        gun: oneOf(r.gun, ['turret', 'casemate'] as const),
+        gun: slot(r.gun, turretIds, old),
         magnification: num(r.magnification, 'magnification'),
       };
   }
+}
+
+/** 'casemate' or the id of one of the design's turrets. */
+function slot(v: unknown, turretIds: ReadonlySet<string>, old: boolean): string {
+  const g = renamed(v, old);
+  return g === 'casemate' || (typeof g === 'string' && turretIds.has(g)) ? g : bad();
 }
 
 function paint(v: unknown): Paint {
@@ -166,14 +182,15 @@ function paint(v: unknown): Paint {
   };
 }
 
-function foliage(v: unknown, seen: Set<string>): Foliage {
+function foliage(v: unknown, seen: Set<string>, turretIds: ReadonlySet<string>, old: boolean): Foliage {
   const r = rec(v);
-  return { id: id(r.id, seen), kind: oneOf(r.kind, ['foliage'] as const), scale: num(r.scale, 'foliageScale'), mount: mount(r.mount) };
+  return { id: id(r.id, seen), kind: oneOf(r.kind, ['foliage'] as const), scale: num(r.scale, 'foliageScale'), mount: mount(r.mount, turretIds, old) };
 }
 
-function internal(v: unknown, seen: Set<string>): Internal {
+function internal(v: unknown, seen: Set<string>, turretIds: ReadonlySet<string>, old: boolean): Internal {
   const r = rec(v);
-  const base = { id: id(r.id, seen), pos: vec(r.pos, POS_LIMIT), axis: oneOf(r.axis, ['x', 'z'] as const), mount: oneOf(r.mount, ['hull', 'turret'] as const) };
+  const where = renamed(r.mount, old);
+  const base = { id: id(r.id, seen), pos: vec(r.pos, POS_LIMIT), axis: oneOf(r.axis, ['x', 'z'] as const), mount: where === 'hull' || (typeof where === 'string' && turretIds.has(where)) ? where : bad() };
   switch (oneOf(r.kind, ['engine', 'fuel', 'ammo'] as const)) {
     case 'engine':
       return { ...base, kind: 'engine', cylinders: num(r.cylinders, 'cylinders', true), bore: num(r.bore, 'bore'), stroke: num(r.stroke, 'stroke') };
@@ -184,13 +201,42 @@ function internal(v: unknown, seen: Set<string>): Internal {
   }
 }
 
-/** A clean copy of a design, or null if `data` is not a complete, in-range version 2 design. */
+function turret(v: unknown, id: string, parent: string | null): Turret {
+  const r = rec(v);
+  return {
+    id,
+    parent,
+    shape: shape(r.shape, 'turret'),
+    ringZ: num(r.ringZ, 'turretZ'),
+    ringRadius: num(r.ringRadius, 'ringRadius'),
+    armor: armor(r.armor),
+    gun: gun(r.gun),
+    gunY: num(r.gunY, 'turretY'),
+    ...cheek('cheek', r.cheek),
+  };
+}
+
+/** The turrets of a version 3 save, or the one of a version 2 save as t1 on the hull deck. */
+function turretList(r: Rec, old: boolean): Turret[] {
+  if (old) return r.turret === null ? [] : [turret(r.turret, OLD_TURRET_ID, null)];
+  if (!Array.isArray(r.turrets) || r.turrets.length > MAX_TURRETS) return bad();
+  const ids = new Set<string>();
+  return r.turrets.map((v) => {
+    const t = rec(v);
+    const parent = t.parent === null ? null : id(t.parent, new Set());
+    return turret(t, id(t.id, ids), parent);
+  });
+}
+
+/** A clean copy of a design, or null if `data` is not a complete, in-range version 2 or 3 design. Version 2 is migrated. */
 export function parseDesign(data: unknown): Design | null {
   try {
     const r = rec(data);
-    if (r.version !== 2 || typeof r.name !== 'string') return null;
+    if ((r.version !== 2 && r.version !== 3) || typeof r.name !== 'string') return null;
+    const old = r.version === 2;
     const hull = rec(r.hull);
-    const turret = r.turret === null ? null : rec(r.turret);
+    const turrets = turretList(r, old);
+    const turretIds = new Set(turrets.map((t) => t.id));
     const casemate = r.casemate === null ? null : rec(r.casemate);
     if (!Array.isArray(r.internals) || r.internals.length > 40) return null;
     // Saves from before fitted parts have no list at all: they get the default ones.
@@ -199,7 +245,7 @@ export function parseDesign(data: unknown): Design | null {
     const bunches = r.foliage === undefined ? [] : Array.isArray(r.foliage) && r.foliage.length <= MAX_FOLIAGE ? r.foliage : bad();
     const seen = new Set<string>();
     const design: Design = {
-      version: 2,
+      version: 3,
       name: r.name.slice(0, 60),
       hull: {
         shape: shape(hull.shape, 'hull'),
@@ -209,25 +255,17 @@ export function parseDesign(data: unknown): Design | null {
         ...cheek('upperCheek', hull.upperCheek),
       },
       running: running(r.running),
-      turret: turret && {
-        shape: shape(turret.shape, 'turret'),
-        ringZ: num(turret.ringZ, 'turretZ'),
-        ringRadius: num(turret.ringRadius, 'ringRadius'),
-        armor: armor(turret.armor),
-        gun: gun(turret.gun),
-        gunY: num(turret.gunY, 'turretY'),
-        ...cheek('cheek', turret.cheek),
-      },
+      turrets,
       casemate: casemate && { gun: gun(casemate.gun), y: num(casemate.y, 'hullY') },
-      internals: r.internals.map((i) => internal(i, seen)),
+      internals: r.internals.map((i) => internal(i, seen, turretIds, old)),
       parts: [],
       paint: r.paint === undefined ? defaultPaint() : paint(r.paint),
       foliage: [],
       nets: r.nets === undefined ? 'none' : oneOf(r.nets, ['none', 'hull', 'turret', 'both'] as const),
       smoke: r.smoke === undefined ? 'none' : oneOf(r.smoke, typesOf(SMOKE_SPECS)),
     };
-    design.parts = listed ? listed.map((p) => part(p, seen)) : defaultParts(design);
-    design.foliage = bunches.map((f) => foliage(f, seen));
+    design.parts = listed ? listed.map((p) => part(p, seen, turretIds, old)) : defaultParts(design);
+    design.foliage = bunches.map((f) => foliage(f, seen, turretIds, old));
     return design;
   } catch {
     return null;

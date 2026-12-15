@@ -1,8 +1,9 @@
 // Low-poly mesh of a parametric design, in design coordinates (+z forward, +y up).
+import { turretFrameChain, turretsOf } from '../tank/turrets';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { deckY, internalBox } from '../tank/design';
-import { boundsOf, hullSolids, lowerSolid, raySolids, turretSolidOf, upperSolid, type Solid } from '../tank/geometry';
+import { boundsOf, hullSolids, lowerSolid, raySolids, turretSolidById, upperSolid, type Solid } from '../tank/geometry';
 import { gunSpec, size } from '../tank/parts';
 import { runningLayout, trackLoop, TRACK_THICKNESS, type Circle } from '../tank/running';
 import { partGroup, setOpenState } from './partMesh';
@@ -17,6 +18,12 @@ export interface TankVisual {
   turret: THREE.Group | null;
   /** Origin where the barrel leaves the plate; pitch .x (negative = up). */
   turretGun: THREE.Group | null;
+  /** Every turret's group by turret id, in design order; a stacked turret is a child of its parent's group. Rotate .y (setTurretYaw). */
+  turrets: Map<string, THREE.Group>;
+  /** Every turret's gun by turret id; pitch .x (setTurretPitch). */
+  turretGuns: Map<string, THREE.Group>;
+  /** The turret net of each turret by id (the 'turret' net covers every turret); empty without that net. */
+  turretNets: Map<string, THREE.Group>;
   casemateGun: THREE.Group | null;
   /**
    * 2 * wheelCount meshes named 'roadWheel', then a 'sprocket' and an 'idler' per side
@@ -32,6 +39,18 @@ export interface TankVisual {
   nets: Partial<Record<NetPart, THREE.Group>>;
   /** Smoke launchers, with their muzzle markers (see smokeMuzzles); null without any. */
   smoke: THREE.Group | null;
+}
+
+/** Turns turret `id` (relative to what it stands on); an unknown id does nothing. */
+export function setTurretYaw(v: Pick<TankVisual, 'turrets'>, id: string, yaw: number): void {
+  const t = v.turrets.get(id);
+  if (t) t.rotation.y = yaw;
+}
+
+/** Raises turret `id`'s gun by `pitch` radians (positive = up); an unknown id does nothing. */
+export function setTurretPitch(v: Pick<TankVisual, 'turretGuns'>, id: string, pitch: number): void {
+  const g = v.turretGuns.get(id);
+  if (g) g.rotation.x = -pitch;
 }
 
 /** Shows parts opened or closed (those that cannot open do not change): all of them, or one. */
@@ -306,17 +325,37 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
     for (const part of root.children.slice(gearStart)) fade(part);
   }
 
-  let turret: THREE.Group | null = null;
-  let turretGun: THREE.Group | null = null;
-  if (d.turret) {
-    const solid = turretSolidOf(d);
-    turret = named(new THREE.Group(), 'turret');
-    turret.position.set(0, deckY(d) ?? topOf([...d.hull.shape, ...(d.hull.upper ?? [])]), Number.isFinite(d.turret.ringZ) ? d.turret.ringZ : 0);
-    turret.add(named(solidMesh(solid, xray, paint, turret.position), 'turretHull'));
-    turretGun = gunGroup(d.turret.gun, d.turret.gunY, solid ? [solid] : [], paint, turret.position);
-    turret.add(turretGun);
-    root.add(turret);
-  }
+  // One group per turret, a stacked turret under its parent's so yaw composes.
+  const turrets = new Map<string, THREE.Group>();
+  const turretGuns = new Map<string, THREE.Group>();
+  turretsOf(d).forEach((t, i) => {
+    const solid = turretSolidById(d, t.id);
+    const group = named(new THREE.Group(), 'turret');
+    group.userData.turretId = t.id;
+    const chain = turretFrameChain(d, t.id);
+    const parent = t.parent === null ? undefined : turrets.get(t.parent);
+    if (i === 0 && t.parent === null) {
+      group.position.set(0, deckY(d) ?? topOf([...d.hull.shape, ...(d.hull.upper ?? [])]), Number.isFinite(t.ringZ) ? t.ringZ : 0);
+    } else {
+      const own = chain[chain.length - 1]?.origin ?? [0, 0, 0];
+      const under = chain.length > 1 ? chain[chain.length - 2].origin : [0, 0, 0];
+      group.position.set(own[0] - under[0], own[1] - under[1], own[2] - under[2]);
+    }
+    // Paint runs across the tank by hull-frame position.
+    const at = chain.length ? new THREE.Vector3(...chain[chain.length - 1].origin) : group.position.clone();
+    if (i === 0 && t.parent === null) at.copy(group.position);
+    group.add(named(solidMesh(solid, xray, paint, at), 'turretHull'));
+    const gun = gunGroup(t.gun, t.gunY, solid ? [solid] : [], paint, at);
+    group.add(gun);
+    // A turret on an unknown parent stands on the hull.
+    (parent ?? root).add(group);
+    turrets.set(t.id, group);
+    turretGuns.set(t.id, gun);
+  });
+  const turret = turrets.get(turretsOf(d)[0]?.id ?? '') ?? null;
+  const turretGun = turretGuns.get(turretsOf(d)[0]?.id ?? '') ?? null;
+  /** The group a mount body names: a turret's, or the root for the hull and upper works; null if the turret is gone. */
+  const bodyGroup = (body: string): THREE.Group | null => (body === 'hull' || body === 'upper' ? root : turrets.get(body) ?? null);
 
   let casemateGun: THREE.Group | null = null;
   if (d.casemate) {
@@ -329,14 +368,14 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
     for (const i of d.internals) {
       if (!i.pos.every(Number.isFinite)) continue;
       const m = internalMesh(i, d);
-      ((i.mount === 'turret' && turret) || root).add(m);
+      (bodyGroup(i.mount) ?? root).add(m);
       internals.set(i.id, m);
     }
   }
 
   const parts = new Map<string, THREE.Group>();
   for (const p of d.parts) {
-    const body = p.mount.body === 'turret' ? turret : root;
+    const body = bodyGroup(p.mount.body);
     const group = body && partGroup(p, painted ? (c) => tintOf(paint, c) : undefined);
     if (!group) continue;
     if (xray) fade(group);
@@ -346,7 +385,7 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
 
   const foliage = new Map<string, THREE.Mesh>();
   for (const f of d.foliage) {
-    const body = f.mount.body === 'turret' ? turret : root;
+    const body = bodyGroup(f.mount.body);
     const bunch = body && foliageMesh(f);
     if (!bunch) continue;
     if (xray) fade(bunch);
@@ -354,15 +393,27 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
     foliage.set(f.id, bunch);
   }
 
-  const turretSolid = turret && turretSolidOf(d);
+  const turretSolid = turret && turretSolidById(d, turretsOf(d)[0].id);
   const nets: TankVisual['nets'] = {};
+  const turretNets = new Map<string, THREE.Group>();
   for (const part of netParts(d.nets)) {
-    const body = part === 'turret' ? turret : root;
-    const covered = part === 'turret' ? (turretSolid ? [turretSolid] : []) : solids;
-    if (!body || !covered.length) continue;
-    const net = netGroup(part, covered, paint);
+    if (part === 'turret') {
+      for (const [id, group] of turrets) {
+        const solid = turretSolidById(d, id);
+        if (!solid) continue;
+        const net = netGroup(part, [solid], paint);
+        if (xray) fade(net);
+        group.add(net);
+        turretNets.set(id, net);
+      }
+      const first = turretNets.values().next().value;
+      if (first) nets.turret = first;
+      continue;
+    }
+    if (!solids.length) continue;
+    const net = netGroup(part, solids, paint);
     if (xray) fade(net);
-    body.add(net);
+    root.add(net);
     nets[part] = net;
   }
 
@@ -373,5 +424,5 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
     ((turretSolid && turret) || root).add(smoke);
   }
 
-  return { root, turret, turretGun, casemateGun, wheels, internals, parts, foliage, nets, smoke };
+  return { root, turret, turretGun, turrets, turretGuns, turretNets, casemateGun, wheels, internals, parts, foliage, nets, smoke };
 }

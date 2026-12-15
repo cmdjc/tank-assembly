@@ -57,7 +57,7 @@ describe('chooseView', () => {
   it('cycles from the turret sight to the hull sight and back when 4 is pressed again', () => {
     const lee = leePreset();
     const first = chooseView(chase, 'Digit4', lee);
-    expect(station(lee, hp(lee), false, first).part).toMatchObject({ kind: 'sight', gun: 'turret' });
+    expect(station(lee, hp(lee), false, first).part).toMatchObject({ kind: 'sight', gun: 't1' });
     const second = chooseView(first, 'Digit4', lee);
     expect(station(lee, hp(lee), false, second).part).toMatchObject({ kind: 'sight', gun: 'casemate' });
     expect(chooseView(second, 'Digit4', lee)).toEqual(first);

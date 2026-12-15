@@ -125,7 +125,7 @@ describe('cheek cut', () => {
         expect(s.volume).toBeLessThanOrEqual(solid(NOSE).volume + 1e-9);
       }
     }
-    for (const shape of [leePreset().turret!.shape, scoutPreset().hull.shape, casematePreset().hull.shape]) {
+    for (const shape of [leePreset().turrets[0].shape, scoutPreset().hull.shape, casematePreset().hull.shape]) {
       for (const depth of [0.05, 0.55, 3]) for (const width of [0.05, 0.45, 2]) expectSound(solid(shape, { depth, width }));
     }
   });
@@ -176,7 +176,7 @@ describe('cheeks on a design', () => {
     d.hull.cheek = { depth: 0.6, width: 0.4 };
     expect(count()).toEqual([2, 0, 0]);
     d.hull.upperCheek = { depth: 0.6, width: 0.4 };
-    d.turret!.cheek = { depth: 0.3, width: 0.3 };
+    d.turrets[0].cheek = { depth: 0.3, width: 0.3 };
     expect(count()).toEqual([2, 2, 2]);
   });
 
@@ -185,9 +185,9 @@ describe('cheeks on a design', () => {
     const z = leePreset();
     z.hull.cheek = { depth: 0, width: 0.4 };
     z.hull.upperCheek = { depth: 0.5, width: 0 };
-    z.turret!.cheek = { depth: 0, width: 0 };
+    z.turrets[0].cheek = { depth: 0, width: 0 };
     z.hull.armor.cheek = 200;
-    z.turret!.armor.cheek = 10;
+    z.turrets[0].armor.cheek = 10;
     expect(computeStats(z)).toEqual(computeStats(d));
     expect(validate(z)).toEqual(validate(d));
     expect(hullSolids(z)).toEqual(hullSolids(d));
@@ -229,16 +229,16 @@ describe('cheeks on a design', () => {
 
   it('checks internals in the turret against the turret cheeks', () => {
     const d = scoutPreset();
-    const rack: Internal = { id: 'ready', kind: 'ammo', pos: [0.3, 0.2, 0.3], axis: 'z', mount: 'turret', rounds: 3 };
+    const rack: Internal = { id: 'ready', kind: 'ammo', pos: [0.3, 0.2, 0.3], axis: 'z', mount: 't1', rounds: 3 };
     d.internals.push(rack);
     expect(validate(d)).toEqual([]);
-    d.turret!.cheek = { depth: 1.2, width: 0.65 };
+    d.turrets[0].cheek = { depth: 1.2, width: 0.65 };
     expect(validate(d)).toContain('Ammo rack "ready" does not fit inside the turret.');
   });
 
   it('needs the whole turret ring behind the hull cheeks', () => {
     const d = boxDesign();
-    d.turret!.ringZ = 1.3;
+    d.turrets[0].ringZ = 1.3;
     const solids = () => hullSolids(d);
     expect(ringFits(solids(), 1.3, 0.6)).toBe(true);
     d.hull.cheek = { depth: 2, width: 1 };
@@ -268,9 +268,9 @@ describe('cheeks on a design', () => {
     d.hull.upper = structuredClone(BOX);
     d.hull.cheek = { depth: -1, width: 0.5 };
     d.hull.upperCheek = { depth: 1, width: NaN };
-    d.turret!.cheek = { depth: 99, width: 0.5 };
+    d.turrets[0].cheek = { depth: 99, width: 0.5 };
     d.hull.armor.cheek = 5;
-    d.turret!.armor.cheek = 500;
+    d.turrets[0].armor.cheek = 500;
     const errors = validate(d).join('\n');
     expect(errors).toContain('Hull cheek depth');
     expect(errors).toContain('Superstructure cheek width');

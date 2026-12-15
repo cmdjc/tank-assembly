@@ -1,4 +1,5 @@
 import { cloneDesign, computeStats, validate } from './tank/design';
+import { turretsOf } from './tank/turrets';
 import { type LevelDef, LEVELS } from './tank/levels';
 import { scoutPreset } from './tank/presets';
 import { mulberry32 } from './tank/scenery';
@@ -110,7 +111,7 @@ export function report(d: Design, kit: Kit, n: number) {
   const s = computeStats(d);
   return [
     'No contact',
-    d.turret ? 'Turret chassis' : 'Fixed chassis',
+    turretsOf(d)[0] ? 'Turret chassis' : 'Fixed chassis',
     Math.round(s.mass / 100) / 10 + ' t · ' + Math.round(s.topSpeed * 3.6) + ' km/h',
     d.running.wheelCount + ' wheels per side · ' + Math.round(d.running.trackWidth * 100) + ' cm tracks · ' + kit,
   ]
@@ -147,13 +148,13 @@ export function advance(
         d.hull.armor.front += 5;
       },
       (d) => {
-        d.turret!.armor.front += 5;
+        turretsOf(d)[0].armor.front += 5;
       },
       (d) => {
         d.running.trackWidth = Number((d.running.trackWidth + 0.03).toFixed(2));
       },
       (d) => {
-        d.turret!.gun.length += 2;
+        turretsOf(d)[0].gun.length += 2;
       },
     ];
     const start = fast ? 3 : otherSeen === 3 && p.kit === 'Marsh skis' ? 2 : p.wins % mods.length;
@@ -257,7 +258,7 @@ export function profiles(store?: Storage) {
           continue;
         const tank = parseDesign(p.tank),
           rival = parseDesign(p.rival);
-        if (!tank || !rival?.turret || validate(tank).length || validate(rival).length) continue;
+        if (!tank || !rival || !turretsOf(rival)[0] || validate(tank).length || validate(rival).length) continue;
         if (computeStats(tank).cost > p.budget || computeStats(rival).cost > p.rivalBudget) continue;
         list.push({
           ...p,

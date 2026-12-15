@@ -52,7 +52,7 @@ describe('obstructed viewports, cupolas and sights', () => {
   it('a bunch on the other body does not count', () => {
     const p = partOf(scoutPreset(), 'driver');
     const f = bunchOn(p);
-    expect(obstruction(p, { foliage: [{ ...f, mount: { ...f.mount, body: 'turret' } }], nets: 'none' })).toBe(0);
+    expect(obstruction(p, { foliage: [{ ...f, mount: { ...f.mount, body: 't1' } }], nets: 'none' })).toBe(0);
   });
 
   it('a net narrows the parts of what it covers, slightly', () => {

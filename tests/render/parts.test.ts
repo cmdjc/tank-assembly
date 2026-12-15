@@ -107,7 +107,7 @@ describe('viewport, cupola and sight models', () => {
     expect(v.parts.size).toBe(d.parts.length);
     for (const p of d.parts) {
       const group = v.parts.get(p.id)!;
-      expect(group.parent, p.id).toBe(p.mount.body === 'turret' ? v.turret : v.root);
+      expect(group.parent, p.id).toBe(p.mount.body !== 'hull' && p.mount.body !== 'upper' ? v.turret : v.root);
       group.position.toArray().forEach((n, a) => expect(n).toBeCloseTo(p.mount.pos[a]));
     }
     const hullGun = d.parts.find((p) => p.kind === 'sight' && p.gun === 'casemate')!;
@@ -143,7 +143,7 @@ describe('viewport, cupola and sight models', () => {
       expect((m.material as THREE.Material).transparent).toBe(true);
     }
     d.parts[0].mount.pos = [NaN, 0, 0];
-    d.turret = null; // the cupola and sight are still bolted to it
+    d.turrets = []; // the cupola and sight are still bolted to it
     const v = buildDesignMesh(d);
     expect(v.parts.size).toBe(0);
     const full = buildDesignMesh(leePreset());

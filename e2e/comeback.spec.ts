@@ -82,11 +82,11 @@ test('a comeback restores play once, then a disabled side surrenders', async ({ 
   await enter(page);
   await page.evaluate(() => {
     const f = (window as unknown as GameWindow).__game.fight!;
-    f.player!.damage.guns.turret = 0;
+    f.player!.damage.guns.t1 = 0;
   });
   await expect(page.getByTestId('hud-status')).toContainText('Second chance');
   await expect
-    .poll(() => page.evaluate(() => (window as unknown as GameWindow).__game.fight!.player!.damage.guns.turret), {
+    .poll(() => page.evaluate(() => (window as unknown as GameWindow).__game.fight!.player!.damage.guns.t1), {
       timeout: 25000,
     })
     .toBeGreaterThan(0);
