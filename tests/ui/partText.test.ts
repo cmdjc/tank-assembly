@@ -11,7 +11,7 @@ describe('describePart', () => {
     const parts: Part[] = [
       ...Object.keys(DRIVER_SPECS).map((type) => ({ ...base, kind: 'driver', type }) as Part),
       ...Object.keys(CUPOLA_SPECS).map((type) => cupola(type as keyof typeof CUPOLA_SPECS)),
-      ...Object.keys(SIGHT_SPECS).map((type) => ({ ...base, kind: 'sight', type, gun: 'turret', magnification: 4 }) as Part),
+      ...Object.keys(SIGHT_SPECS).map((type) => ({ ...base, kind: 'sight', type, gun: 't1', magnification: 4 }) as Part),
     ];
     const abouts = new Set<string>();
     for (const p of parts) {
@@ -37,6 +37,6 @@ describe('describePart', () => {
   });
 
   it('shows the magnification of a magnifying sight', () => {
-    expect(describePart({ ...base, kind: 'sight', type: 'telescopic', gun: 'turret', magnification: 6 }).join(' ')).toContain('6x');
+    expect(describePart({ ...base, kind: 'sight', type: 'telescopic', gun: 't1', magnification: 6 }).join(' ')).toContain('6x');
   });
 });

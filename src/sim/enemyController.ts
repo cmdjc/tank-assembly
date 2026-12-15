@@ -11,6 +11,7 @@ import {
   type AiView,
   type Sighting,
 } from '../tank/ai';
+import { firstTurretId, gunKey, slotGun, turretSlot } from '../tank/turrets';
 import { boundsOf } from '../tank/geometry';
 import { gunSpec } from '../tank/parts';
 import type { V3 } from '../tank/types';
@@ -162,13 +163,13 @@ export class EnemyController {
     for (const g of tank.guns) {
       const m = tank.muzzle(g.slot);
       if (!m) continue;
-      const cfg = g.slot === 'turret' ? tank.design.turret!.gun : tank.design.casemate!.gun;
+      const cfg = slotGun(tank.design, g.slot)!;
       guns.push({
         slot: g.slot,
         shellSpeed: gunSpec(cfg).shellSpeed,
         pos: m.pos,
         dir: m.dir,
-        ready: st.canFire[g.slot] && g.reload <= 0 && !g.disabled,
+        ready: st.canFire[gunKey(g.slot)] && g.reload <= 0 && !g.disabled,
         blocked: tank.lineBlocked(m.pos, aim),
         disabled: g.disabled,
       });
@@ -210,7 +211,7 @@ export class EnemyController {
       cooldown: tank.smokeCooldown,
       sinceHit: tank.sinceHit(),
       reaction: this.reaction,
-      loaded: tank.guns.some((g) => st.canFire[g.slot] && g.reload <= 0),
+      loaded: tank.guns.some((g) => st.canFire[gunKey(g.slot)] && g.reload <= 0),
       offThreat: threat && angleDiff(Math.atan2(threat[0] - at[0], threat[2] - at[2]), tank.smokeHeading()),
     });
     if (wanted && tank.fireSmoke()) this.smokeHold = AI.SMOKE_HOLD;
@@ -252,7 +253,7 @@ export class EnemyController {
     this.drive(dt, a);
     const c = hullCentre(target);
     tank.aimAt([c[0] + this.offset[0], c[1] + this.offset[1], c[2] + this.offset[2]]);
-    if (a.fire.turret) tank.fire('turret');
+    if (a.fire.turret) tank.fire(turretSlot(firstTurretId(tank.design)));
     if (a.fire.casemate) tank.fire('casemate');
   }
 

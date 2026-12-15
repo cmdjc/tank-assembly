@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { isTurretSlot, turretsOf } from '../tank/turrets';
 import { buildDesignMesh, disposeObject, setPartsOpen, type TankVisual } from '../render/tankMesh';
 import { maxCaliber } from '../tank/design';
 import { boundsOf, hullSolids, plateThickness } from '../tank/geometry';
@@ -10,7 +11,7 @@ import { listDesigns, loadDesign, saveDesign, SLOT_COUNT } from '../tank/storage
 import { MAX_FOLIAGE, MAX_PAINT_COLORS, netParts, SMOKE_SPECS } from '../tank/camo';
 import { LIMITS, type Armor, type Design, type Internal, type NetCover, type PaintPattern, type Part, type Running, type SmokeType } from '../tank/types';
 import { describeFoliage, describeNets, describeObstruction, describeObstructions, describeSmoke, PAINT_PRESETS, PATTERN_NAMES } from './camoText';
-import { BuilderModel, cheekOf, clampTo, partIn, shapeOf, type PartSlot, type ShapeTarget } from './builderModel';
+import { BuilderModel, cheekOf, clampTo, partIn, shapeOf, type PartSlot, type ShapeTarget, type UiGun } from './builderModel';
 import { createInternalsView, KIND_NAME, type InternalsLink } from './internalsView';
 import { plateName } from './partDrag';
 import { describePart } from './partText';
@@ -496,8 +497,8 @@ export function mountBuilder(
   const all = (updates: (() => void)[]) => () => updates.forEach((u) => u());
 
   /** Caliber, barrel length and mantlet sliders for a gun, with its derived numbers underneath. */
-  function gunControls(parent: HTMLElement, slot: 'turret' | 'casemate'): () => void {
-    const gun = (d: Design) => (slot === 'turret' ? d.turret! : d.casemate!).gun;
+  function gunControls(parent: HTMLElement, slot: UiGun): () => void {
+    const gun = (d: Design) => (slot === 'turret' ? turretsOf(d)[0] : d.casemate!).gun;
     const updates = [
       slider(parent, {
         id: `${slot}-caliber`,
@@ -636,7 +637,7 @@ export function mountBuilder(
           set: (d, v) => setField(d, key, v),
           format: (v) => `${v.toFixed(digits)} ${unit}`.trim(),
         });
-      make('h3', details, '', `${KIND_NAME[i.kind]} "${i.id}"${i.mount === 'turret' ? ' (in the turret)' : ''}`);
+      make('h3', details, '', `${KIND_NAME[i.kind]} "${i.id}"${i.mount !== 'hull' ? ' (in the turret)' : ''}`);
       detailUpdates = [];
       if (i.kind === 'engine') {
         detailUpdates.push(num('cylinders', 'Cylinders', LIMITS.cylinders, 1, ''));
@@ -654,7 +655,7 @@ export function mountBuilder(
       problems.dataset.testid = 'internal-problems';
 
       make('h3', details, '', 'Position (centre, metres)');
-      const turret = i.mount === 'turret';
+      const turret = i.mount !== 'hull';
       const ranges: [number, number][] = turret
         ? [[-LIMITS.turretW[1], LIMITS.turretW[1]], [0, LIMITS.turretY[1]], LIMITS.turretZ]
         : [[-LIMITS.hullW[1], LIMITS.hullW[1]], LIMITS.hullY, LIMITS.hullZ];
@@ -685,8 +686,8 @@ export function mountBuilder(
 
     return () => {
       const d = model.design;
-      turretAdd.hidden = !d.turret;
-      turretRow.hidden = !d.turret;
+      turretAdd.hidden = !turretsOf(d)[0];
+      turretRow.hidden = !turretsOf(d)[0];
       xray.checked = xrayOn;
       if (!part(d)) ilink.selected = d.internals[0]?.id ?? null;
       const errors = model.errors();
@@ -701,7 +702,7 @@ export function mountBuilder(
         });
         b.classList.toggle('on', i.id === ilink.selected);
         b.classList.toggle('bad', fault(i.id).length > 0);
-        make('span', b, '', i.mount === 'turret' ? 'turret' : fault(i.id).length ? 'does not fit' : '');
+        make('span', b, '', i.mount !== 'hull' ? 'turret' : fault(i.id).length ? 'does not fit' : '');
       }
 
       const sel = part(d);
@@ -790,7 +791,7 @@ export function mountBuilder(
         return () => {
           const d = model.design;
           preview.checked = previewOpen;
-          section.hidden = (slot === 'turret' && !d.turret) || (slot === 'casemate' && !d.casemate);
+          section.hidden = (slot === 'turret' && !turretsOf(d)[0]) || (slot === 'casemate' && !d.casemate);
           if (section.hidden) return;
           const part = partIn(d, slot);
           for (const { type, b } of buttons) b.classList.toggle('on', (part?.type ?? null) === type);
@@ -969,7 +970,7 @@ export function mountBuilder(
       foliageInfo.textContent = describeFoliage(d.foliage);
 
       nets();
-      netButtons.forEach((b, i) => (b.disabled = !d.turret && netParts(netNames[i][0]).includes('turret')));
+      netButtons.forEach((b, i) => (b.disabled = !turretsOf(d)[0] && netParts(netNames[i][0]).includes('turret')));
       netInfo.textContent = describeNets(d.nets);
       obstructed.textContent = describeObstructions(d);
       obstructed.hidden = !obstructed.textContent;
@@ -1082,7 +1083,7 @@ export function mountBuilder(
       cheeks: true,
       build(body) {
         const toggle = button(body, 'toggle-turret', '', () => {
-          model.setTurret(!model.design.turret);
+          model.setTurret(!turretsOf(model.design)[0]);
           refresh();
         });
         const section = make('div', body);
@@ -1094,8 +1095,8 @@ export function mountBuilder(
             label: 'Ring position along the hull',
             range: LIMITS.turretZ,
             step: 0.05,
-            get: (d) => d.turret!.ringZ,
-            set: (d, v) => void (d.turret!.ringZ = v),
+            get: (d) => turretsOf(d)[0].ringZ,
+            set: (d, v) => void (turretsOf(d)[0].ringZ = v),
             format: metres,
           }),
           slider(section, {
@@ -1103,8 +1104,8 @@ export function mountBuilder(
             label: 'Ring radius',
             range: LIMITS.ringRadius,
             step: 0.01,
-            get: (d) => d.turret!.ringRadius,
-            set: (d, v) => void (d.turret!.ringRadius = v),
+            get: (d) => turretsOf(d)[0].ringRadius,
+            set: (d, v) => void (turretsOf(d)[0].ringRadius = v),
             format: metres,
           }),
         ];
@@ -1116,15 +1117,15 @@ export function mountBuilder(
           label: 'Gun height above the turret base',
           range: [0, LIMITS.turretY[1]],
           step: 0.01,
-          get: (d) => d.turret!.gunY,
-          set: (d, v) => void (d.turret!.gunY = v),
+          get: (d) => turretsOf(d)[0].gunY,
+          set: (d, v) => void (turretsOf(d)[0].gunY = v),
           format: metres,
         });
         make('h3', section, '', 'Turret armor plate thickness');
-        const armor = armorControls(section, 'turret-', (d) => d.turret!.armor, 'Top');
+        const armor = armorControls(section, 'turret-', (d) => turretsOf(d)[0].armor, 'Top');
         const updates = [...ring, cheeks, gun, height, ...armor];
         return () => {
-          const on = model.design.turret !== null;
+          const on = turretsOf(model.design)[0] !== undefined;
           toggle.textContent = on ? 'Remove turret (and the racks inside it)' : 'Add a turret';
           toggle.classList.toggle('on', on);
           section.hidden = !on;
@@ -1233,7 +1234,7 @@ export function mountBuilder(
       ['Range', `${(s.range / 1000).toFixed(1)} km on ${s.fuel.toFixed(0)} L`],
       ['Armor front / side / rear', `${[s.armor.front, s.armor.side, s.armor.rear].map((a) => (a > 0 ? Math.round(a) : 'none')).join(' / ')} mm`],
       ...s.guns.map((g): [string, string] => [
-        g.slot === 'turret' ? 'Turret gun' : 'Hull gun',
+        isTurretSlot(g.slot) ? 'Turret gun' : 'Hull gun',
         `${g.penetration.toFixed(0)} mm pen, ${g.reload.toFixed(1)} s reload`,
       ]),
       ...(s.turretTurnRate > 0 ? [['Turret turn rate', `${((s.turretTurnRate * 180) / Math.PI).toFixed(0)}° per second`] as [string, string]] : []),

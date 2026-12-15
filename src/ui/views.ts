@@ -1,6 +1,7 @@
 // The crew views of the fight screen: which part each key looks through, its camera and the window
 // its screen mask leaves open. Pure maths, no Three. Looks are as in zoom.ts: yaw is positive toward
 // +x (left of a tank facing +z), pitch positive up.
+import { firstTurretId, turretSlot, turretsOf } from '../tank/turrets';
 import { obstruction } from '../tank/obstruction';
 import { partSpec, partView, type View } from '../tank/optics';
 import { partLabel } from '../tank/partHit';
@@ -38,7 +39,7 @@ const KEYS: Record<string, ViewName> = { Digit1: 'chase', Digit2: 'driver', Digi
 
 /** The gun sights, the turret's first. */
 const sightsOf = (d: Design): Part[] =>
-  (['turret', 'casemate'] as const).flatMap((gun) => d.parts.filter((p) => p.kind === 'sight' && p.gun === gun));
+  [turretSlot(firstTurretId(d)), 'casemate'].flatMap((gun) => d.parts.filter((p) => p.kind === 'sight' && p.gun === gun));
 
 /** The view after a key press; `current` itself for keys that do not choose one. */
 export function chooseView(current: ViewChoice, code: string, d: Design): ViewChoice {
@@ -74,7 +75,7 @@ export function station(d: Design, parts: Readonly<Record<string, number>>, open
         : ['Gunner', 'gun sight', sightsOf(d)[choice.sight]];
   if (!part) return { status: 'missing', part: null, view: null, title: position, message: `Nothing to see: no ${fitting} is fitted.`, loss: 0 };
   const name = partSpec(part).name;
-  const gun = part.kind === 'sight' && d.turret && d.casemate ? `, ${partLabel(d, part).toLowerCase()}` : '';
+  const gun = part.kind === 'sight' && turretsOf(d)[0] && d.casemate ? `, ${partLabel(d, part).toLowerCase()}` : '';
   const view = partView(part, open);
   const loss = cover ? obstruction(part, cover) : 0;
   const obstructed = loss > 0 ? ` (${Math.round(loss * 100)}% obstructed)` : '';

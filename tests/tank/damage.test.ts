@@ -101,7 +101,7 @@ describe('applyShell', () => {
   });
   it('mantlet replaces a thinner plate near the gun axis', () => {
     const d = scoutPreset();
-    const t = buildSolid(d.turret!.shape)!;
+    const t = buildSolid(d.turrets[0].shape)!;
     const h = raySolid(t, [0, 0.28, 5], [0, 0.28, 0])!;
     const hit = { solid: 'turret' as const, face: h.face, point: h.point, dir: [0, 0, -1] as V3 };
     // Turret front plate 40 mm sloped (44 effective), mantlet 45 (49 effective).

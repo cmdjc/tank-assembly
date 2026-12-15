@@ -1,4 +1,5 @@
 // Low-poly mesh of a parametric design, in design coordinates (+z forward, +y up).
+import { isTurretBody, turretsOf } from '../tank/turrets';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { deckY, internalBox } from '../tank/design';
@@ -308,12 +309,13 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
 
   let turret: THREE.Group | null = null;
   let turretGun: THREE.Group | null = null;
-  if (d.turret) {
+  const firstTurret = turretsOf(d)[0];
+  if (firstTurret) {
     const solid = turretSolidOf(d);
     turret = named(new THREE.Group(), 'turret');
-    turret.position.set(0, deckY(d) ?? topOf([...d.hull.shape, ...(d.hull.upper ?? [])]), Number.isFinite(d.turret.ringZ) ? d.turret.ringZ : 0);
+    turret.position.set(0, deckY(d) ?? topOf([...d.hull.shape, ...(d.hull.upper ?? [])]), Number.isFinite(firstTurret.ringZ) ? firstTurret.ringZ : 0);
     turret.add(named(solidMesh(solid, xray, paint, turret.position), 'turretHull'));
-    turretGun = gunGroup(d.turret.gun, d.turret.gunY, solid ? [solid] : [], paint, turret.position);
+    turretGun = gunGroup(firstTurret.gun, firstTurret.gunY, solid ? [solid] : [], paint, turret.position);
     turret.add(turretGun);
     root.add(turret);
   }
@@ -329,14 +331,14 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
     for (const i of d.internals) {
       if (!i.pos.every(Number.isFinite)) continue;
       const m = internalMesh(i, d);
-      ((i.mount === 'turret' && turret) || root).add(m);
+      ((i.mount !== 'hull' && turret) || root).add(m);
       internals.set(i.id, m);
     }
   }
 
   const parts = new Map<string, THREE.Group>();
   for (const p of d.parts) {
-    const body = p.mount.body === 'turret' ? turret : root;
+    const body = isTurretBody(p.mount.body) ? turret : root;
     const group = body && partGroup(p, painted ? (c) => tintOf(paint, c) : undefined);
     if (!group) continue;
     if (xray) fade(group);
@@ -346,7 +348,7 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
 
   const foliage = new Map<string, THREE.Mesh>();
   for (const f of d.foliage) {
-    const body = f.mount.body === 'turret' ? turret : root;
+    const body = isTurretBody(f.mount.body) ? turret : root;
     const bunch = body && foliageMesh(f);
     if (!bunch) continue;
     if (xray) fade(bunch);

@@ -306,7 +306,7 @@ export function bounds(s: Solid): { min: V3; max: V3 } {
 
 export const lowerSolid = (d: Design): Solid | null => buildSolid(d.hull.shape, d.hull.cheek);
 export const upperSolid = (d: Design): Solid | null => (d.hull.upper ? buildSolid(d.hull.upper, d.hull.upperCheek) : null);
-export const turretSolidOf = (d: Design): Solid | null => (d.turret ? buildSolid(d.turret.shape, d.turret.cheek) : null);
+export const turretSolidOf = (d: Design): Solid | null => (d.turrets[0] ? buildSolid(d.turrets[0].shape, d.turrets[0].cheek) : null);
 
 /** Lower hull block first (if buildable), then the superstructure (if present and buildable). */
 export function hullSolids(d: Design): Solid[] {

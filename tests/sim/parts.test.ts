@@ -149,10 +149,10 @@ describe('parts as hit targets', () => {
 
   it('a shell down through a cupola goes in by the opening under it, not through the roof', async () => {
     const d = scout({ cupola: 'armored' });
-    d.turret!.armor.top = 200;
+    d.turrets[0].armor.top = 200;
     const cupola = find(d, 'cupola');
     const [x, , z] = cupola.mount.pos;
-    d.internals.push({ id: 'ready', kind: 'ammo', pos: [x, 0.25, z], axis: 'z', mount: 'turret', rounds: 3 });
+    d.internals.push({ id: 'ready', kind: 'ammo', pos: [x, 0.25, z], axis: 'z', mount: 't1', rounds: 3 });
     const t = await spawn(d);
     const top = add(middle(t, cupola), [0, 1, 0], 2);
     const e = shoot(t, top, DOWN, 130)!;
@@ -165,7 +165,7 @@ describe('parts as hit targets', () => {
     const d = scout();
     const sight = find(d, 'sight');
     const [x, y] = sight.mount.pos;
-    d.internals.push({ id: 'ready', kind: 'ammo', pos: [x, y, 0.1], axis: 'z', mount: 'turret', rounds: 3 });
+    d.internals.push({ id: 'ready', kind: 'ammo', pos: [x, y, 0.1], axis: 'z', mount: 't1', rounds: 3 });
     const t = await spawn(d);
     // 30 mm of sight, then about 49 mm of mantlet.
     const weak = fromAhead(t, middle(t, sight), 60)!;
@@ -179,7 +179,7 @@ describe('parts as hit targets', () => {
     const d = scout();
     const sight = find(d, 'sight');
     const [x, y] = sight.mount.pos;
-    d.internals.push({ id: 'ready', kind: 'ammo', pos: [x, y, 0.1], axis: 'z', mount: 'turret', rounds: 3 });
+    d.internals.push({ id: 'ready', kind: 'ammo', pos: [x, y, 0.1], axis: 'z', mount: 't1', rounds: 3 });
     const t = await spawn(d);
     const tip = add(middle(t, sight), sight.mount.normal, partSpec(sight).size.height / 2);
     const e = shoot(t, add(tip, AFT, -3), AFT, 200, 3.01)!;
@@ -230,7 +230,7 @@ describe('a box part', () => {
     const d = scout({ sight: 'rangefinder' });
     const sight = find(d, 'sight');
     d.parts = [sight];
-    sight.mount = { body: 'turret', pos: [0, 0.55, 0], normal: [0, 1, 0] };
+    sight.mount = { body: 't1', pos: [0, 0.55, 0], normal: [0, 1, 0] };
     const t = await spawn(d);
     const down = (x: number, z: number): HitEvent | null => shoot(t, add(middle(t, sight), [x, 2, z]), DOWN, 14);
     expect(down(0.53, 0)!.part).toBe('Gun sight');

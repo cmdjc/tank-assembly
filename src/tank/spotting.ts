@@ -1,4 +1,5 @@
 // What a crew can see: each working viewport, cupola and sight is an eye with a view cone. Pure.
+import { isTurretBody, isTurretSlot } from './turrets';
 import { boundsOf, hullSolids, turretSolidOf } from './geometry';
 import { obscured, obstruction } from './obstruction';
 import { partSpec, partView, type View } from './optics';
@@ -68,7 +69,7 @@ function facing(p: Part, l: Looker): V3 | null {
   if (p.kind === 'sight') {
     const gun = l.guns.find((g) => g.slot === p.gun);
     if (!gun) return null;
-    const yaw = p.gun === 'turret' ? l.turretYaw : gun.yaw;
+    const yaw = isTurretSlot(p.gun) ? l.turretYaw : gun.yaw;
     const flat = Math.cos(gun.pitch);
     return [Math.sin(yaw) * flat, Math.sin(gun.pitch), Math.cos(yaw) * flat];
   }
@@ -90,7 +91,7 @@ export function eyesOf(l: Looker): Eye[] {
     if (!forward) continue;
     // The part stands out of its plate; it looks from its outer end.
     let local = add(p.mount.pos, scale(p.mount.normal, partSpec(p).size.height));
-    if (p.mount.body === 'turret') local = add(turned(local, l.turretYaw), l.turretOrigin);
+    if (isTurretBody(p.mount.body)) local = add(turned(local, l.turretYaw), l.turretOrigin);
     const pos = l.toWorld(local);
     const direction = (v: V3): V3 => sub(l.toWorld(add(local, v)), pos);
     eyes.push({ partId: p.id, pos, forward: direction(forward), up: direction([0, 1, 0]), view });
