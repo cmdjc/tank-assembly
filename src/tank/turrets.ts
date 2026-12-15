@@ -1,7 +1,7 @@
 // Helpers for a design's turrets. A turret stands on the hull deck (parent null) or on another turret.
 import { boundsOf, hullSolids, topAt, topOfSolids, turretSolidById } from './geometry';
 import type { Solid } from './geometry';
-import type { Design, GunSlot, PartBody, Turret, V3 } from './types';
+import type { Design, GunSlot, PartBody, Sponson, Turret, V3 } from './types';
 
 export const turretsOf = (d: Design): readonly Turret[] => d.turrets;
 
@@ -92,3 +92,9 @@ export const gunKey = (slot: GunSlot): 'turret' | 'casemate' => (isTurretSlot(sl
 
 /** The id of the first turret, or the one a turret added to this design would get. */
 export const firstTurretId = (d: Design): string => d.turrets[0]?.id ?? FIRST_TURRET_ID;
+
+/** The gun slot of the sponson on `side`. */
+export const sponsonSlot = (side: Sponson['side']): GunSlot => (side === 'left' ? 'sponson-left' : 'sponson-right');
+
+/** The design's sponsons; none for a design without the field. */
+export const sponsonsOf = (d: Design): readonly Sponson[] => d.sponsons ?? [];
