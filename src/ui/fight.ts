@@ -971,9 +971,9 @@ export function startFight(
       me.setInput({ throttle, steer });
       if (fireMain && !rally) {
         if (leftClickFires(me.design) === 'turrets') me.fireTurrets();
-        else me.fire('casemate');
+        else me.fireHull();
       }
-      if (!rally && hullRequested()) me.fire('casemate');
+      if (!rally && hullRequested()) me.fireHull();
       hullTap = false;
       for (const c of controllers) c.update(FIXED_DT);
       w.step(FIXED_DT);

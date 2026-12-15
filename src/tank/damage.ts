@@ -1,5 +1,5 @@
 // Penetration and internal damage. Pure: no three, no Rapier, no sim.
-import { parentChain, turretById, turretFrameChain, turretOriginOf, turretsOf } from './turrets';
+import { isSponsonSlot, parentChain, sponsonSlot, sponsonsOf, turretById, turretFrameChain, turretOriginOf, turretsOf } from './turrets';
 import { computeStats, internalBox } from './design';
 import { boundsOf, hullSolids, plateThickness, type Face } from './geometry';
 import { fuelSpec } from './parts';
@@ -29,7 +29,7 @@ export interface DamageState {
   internals: Record<string, number>;
   tracks: { left: number; right: number };
   /**
-   * hp by gun slot: each turret's id, plus 'casemate'.
+   * hp by gun slot: each turret's id, 'casemate', and 'sponson-left' / 'sponson-right' when fitted.
    */
   guns: Record<string, number>;
   /** Litres left. */
@@ -58,7 +58,7 @@ export interface ShellStats {
 }
 
 export interface Hit {
-  /** 'hull', or the id of the turret struck. */
+  /** 'hull', the id of the turret struck, or a sponson's gun slot ('sponson-left' / 'sponson-right'). */
   solid: string;
   face: Face;
   /** In the solid's own frame (turret: turret frame, origin at the ring centre). */
@@ -87,6 +87,7 @@ function gunHpRecord(d: Design): Record<string, number> {
   const guns: Record<string, number> = {};
   for (const t of turretsOf(d)) guns[t.id] = HP.gun;
   guns.casemate = d.casemate ? HP.gun : 0;
+  for (const s of sponsonsOf(d)) guns[sponsonSlot(s.side)] = HP.gun;
   return guns;
 }
 
@@ -180,6 +181,7 @@ export function applyShell(
   shell: ShellStats,
   rng: () => number,
 ): { result: HitResult; damaged: string[] } {
+  if (isSponsonSlot(hit.solid)) return applySponsonShell(d, s, hit, shell, rng);
   const armor = hit.solid === 'hull' ? d.hull.armor : struckTurret(d, hit.solid)?.armor;
   if (!armor) return { result: 'bounced', damaged: [] };
   let thickness = plateThickness(armor, hit.face.cls);
@@ -191,6 +193,22 @@ export function applyShell(
   const result = penetrate(thickness, cos, shell.penetration);
   if (result !== 'penetrated') return { result, damaged: [] };
   return { result, damaged: enterTank(d, s, hit, shell.penetration - thickness / cos, shell, rng) };
+}
+
+/**
+ * A shell on a sponson box: the sponson's plate is `armor` mm on every face. A shell that gets
+ * through damages the sponson gun first, then carries on into the hull from that point.
+ */
+function applySponsonShell(d: Design, s: DamageState, hit: Hit, shell: ShellStats, rng: () => number): { result: HitResult; damaged: string[] } {
+  const sponson = sponsonsOf(d).find((x) => sponsonSlot(x.side) === hit.solid);
+  if (!sponson || !(sponson.armor > 0)) return { result: 'bounced', damaged: [] };
+  const len = Math.hypot(...hit.dir) || 1;
+  const cos = Math.abs(dot(hit.face.normal, hit.dir)) / len;
+  const result = penetrate(sponson.armor, cos, shell.penetration);
+  if (result !== 'penetrated') return { result, damaged: [] };
+  const damaged = hitGun(s, hit.solid, shell);
+  damaged.push(...enterTank(d, s, hit, shell.penetration - sponson.armor / cos, shell, rng));
+  return { result, damaged };
 }
 
 /**
@@ -217,7 +235,7 @@ export function enterTank(
   let from: V3 = nudge(hit.point);
   let v: V3 = dir;
   let cur: string | null = null; // null: the hull
-  if (hit.solid !== 'hull') {
+  if (hit.solid !== 'hull' && !isSponsonSlot(hit.solid)) {
     const t = struckTurret(d, hit.solid);
     if (!t) return [];
     cur = t.id;
@@ -276,6 +294,7 @@ export function hitTrack(s: DamageState, side: 'left' | 'right', shell: ShellSta
 export function hitGun(s: DamageState, slot: GunSlot, shell: ShellStats): string[] {
   if (!(slot in s.guns)) return [];
   s.guns[slot] = Math.max(0, s.guns[slot] - shell.damage * INTERNAL_DAMAGE);
+  if (isSponsonSlot(slot)) return [slot === 'sponson-left' ? 'Left sponson gun' : 'Right sponson gun'];
   return [slot === 'casemate' ? 'Hull gun' : slot === 't1' ? 'Turret gun' : `Turret gun (${slot})`];
 }
 
@@ -336,7 +355,7 @@ export interface TankStatus {
   canDrive: boolean;
   leftTrack: boolean;
   rightTrack: boolean;
-  /** By gun slot (each turret id and 'casemate'); `turret` is true when any turret gun can fire. */
+  /** By gun slot (each turret id, 'casemate' and each sponson slot); `turret` is true when any turret gun can fire. */
   canFire: Record<string, boolean>;
   reasons: string[];
 }
@@ -360,9 +379,11 @@ export function status(d: Design, s: DamageState): TankStatus {
   const turrets = turretsOf(d);
   for (const t of turrets) fire[t.id] = canFire(d, s, t.id);
   fire.casemate = canFire(d, s, 'casemate');
+  for (const sp of sponsonsOf(d)) fire[sponsonSlot(sp.side)] = canFire(d, s, sponsonSlot(sp.side));
   fire.turret = turrets.some((t) => fire[t.id]);
   for (const t of turrets) if (s.guns[t.id] <= 0) reasons.push(turrets.length > 1 ? `Turret ${t.id} gun destroyed` : 'Turret gun destroyed');
   if (d.casemate && s.guns.casemate <= 0) reasons.push('Hull gun destroyed');
+  for (const sp of sponsonsOf(d)) if (s.guns[sponsonSlot(sp.side)] <= 0) reasons.push(`${sp.side === 'left' ? 'Left' : 'Right'} sponson gun destroyed`);
   const anyGun = Object.values(fire).some(Boolean);
   return {
     alive: !s.exploded && (canDrive || anyGun),

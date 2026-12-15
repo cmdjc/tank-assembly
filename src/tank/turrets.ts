@@ -84,10 +84,13 @@ export const FIRST_TURRET_ID = 't1';
 /** True for a body that is a turret rather than the hull or the superstructure. */
 export const isTurretBody = (body: PartBody): boolean => body !== 'hull' && body !== 'upper';
 
-/** True for a gun slot that is a turret gun rather than the casemate gun. */
-export const isTurretSlot = (slot: GunSlot): boolean => slot !== 'casemate';
+/** True for the gun slot of a sponson ('sponson-left' or 'sponson-right'). */
+export const isSponsonSlot = (slot: GunSlot): boolean => slot === 'sponson-left' || slot === 'sponson-right';
 
-/** The per-gun record key (damage, AI orders) of a slot: every turret gun shares 'turret'. */
+/** True for a gun slot that is a turret gun rather than the casemate or a sponson gun. */
+export const isTurretSlot = (slot: GunSlot): boolean => slot !== 'casemate' && !isSponsonSlot(slot);
+
+/** The per-gun record key (damage, AI orders) of a slot: every turret gun shares 'turret'; sponsons fire with the hull gun. */
 export const gunKey = (slot: GunSlot): 'turret' | 'casemate' => (isTurretSlot(slot) ? 'turret' : 'casemate');
 
 /** The id of the first turret, or the one a turret added to this design would get. */
