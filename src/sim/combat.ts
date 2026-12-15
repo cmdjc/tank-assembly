@@ -1,6 +1,6 @@
 import { SHELL_GRAVITY, shellDrop } from '../tank/ballistics';
 import { turretSlot } from '../tank/turrets';
-import { coverLeft, foliageSphere, netId, netParts, type NetPart } from '../tank/camo';
+import { BEAM_ID, beamLeft, coverLeft, foliageSphere, netId, netParts, type NetPart } from '../tank/camo';
 import { applyShell, enterTank, HP, hitGun, hitPart, hitTrack, penetrate, type Entry } from '../tank/damage';
 import { raySolid, raySolids, type Face, type Solid } from '../tank/geometry';
 import { partArmor } from '../tank/optics';
@@ -231,6 +231,12 @@ export function resolveHit(target: SimTank, a: V3, b: V3, shell: Shell, rng: () 
     state.knocked.push(netId(part));
     knocked.push(netId(part));
   };
+  // Roof gear: a strike on the hull takes the net and the beam alike.
+  const strikeBeam = (): void => {
+    if (!beamLeft(d, state.knocked)) return;
+    state.knocked.push(BEAM_ID);
+    knocked.push(BEAM_ID);
+  };
 
   const point = target.toWorld(lerp3(la, lb, picks[0].t));
   const damaged: string[] = [];
@@ -268,6 +274,7 @@ export function resolveHit(target: SimTank, a: V3, b: V3, shell: Shell, rng: () 
     const onTurret = !hullBody(body);
     const seg = segmentOf(body) ?? { a: la, b: lb };
     strikeNet(onTurret ? 'turret' : 'hull');
+    if (!onTurret) strikeBeam();
     const at = onTurret ? lerp3(seg.a, seg.b, pick.t) : local;
     const dir = sub3(seg.b, seg.a);
     if (onTurret) struckTurret = body;

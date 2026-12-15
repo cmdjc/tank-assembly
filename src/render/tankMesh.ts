@@ -7,7 +7,7 @@ import { boundsOf, hullSolids, lowerSolid, raySolids, turretSolidById, upperSoli
 import { gunSpec, size } from '../tank/parts';
 import { runningLayout, trackLoop, TRACK_THICKNESS, type Circle } from '../tank/running';
 import { partGroup, setOpenState } from './partMesh';
-import { foliageMesh, launcherGroup, netGroup } from './camoMesh';
+import { beamGroup, foliageMesh, launcherGroup, netGroup } from './camoMesh';
 import { isPlain, PaintMaterial, shadeOf, tintOf } from './paint';
 import { netParts, type NetPart } from '../tank/camo';
 import type { Design, FaceClass, Gun, Internal, Paint, Running, Shape, V3 } from '../tank/types';
@@ -37,6 +37,8 @@ export interface TankVisual {
   /** Bunches of foliage by id, and the nets: children of the turret or the root (camoMesh.ts). */
   foliage: Map<string, THREE.Mesh>;
   nets: Partial<Record<NetPart, THREE.Group>>;
+  /** The unditching beam on the roof, a child of the root; null without one (hideCamo('beam') hides it). */
+  beam: THREE.Group | null;
   /** Smoke launchers, with their muzzle markers (see smokeMuzzles); null without any. */
   smoke: THREE.Group | null;
 }
@@ -424,5 +426,11 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
     ((turretSolid && turret) || root).add(smoke);
   }
 
-  return { root, turret, turretGun, turrets, turretGuns, turretNets, casemateGun, wheels, internals, parts, foliage, nets, smoke };
+  const beam = d.beam ? beamGroup(solids) : null;
+  if (beam) {
+    if (xray) fade(beam);
+    root.add(beam);
+  }
+
+  return { root, turret, turretGun, turrets, turretGuns, turretNets, casemateGun, wheels, internals, parts, foliage, nets, beam, smoke };
 }

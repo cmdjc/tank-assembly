@@ -771,6 +771,11 @@ export class BuilderModel {
     return true;
   }
 
+  setBeam(on: boolean): boolean {
+    this.update((d) => void (d.beam = on));
+    return true;
+  }
+
   setSmoke(smoke: SmokeType): boolean {
     this.update((d) => void (d.smoke = smoke));
     return true;
