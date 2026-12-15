@@ -3,7 +3,7 @@ import { isSponsonSlot, parentChain, sponsonSlot, sponsonsOf, turretById, turret
 import { computeStats, internalBox } from './design';
 import { boundsOf, hullSolids, plateThickness, type Face } from './geometry';
 import { fuelSpec } from './parts';
-import { runningLayout, trackCircles, TRACK_THICKNESS } from './running';
+import { runningLayout, trackCircles, TRACK_THICKNESS, wrapLoop } from './running';
 import type { Design, GunSlot, Internal, V3 } from './types';
 
 export const HP = { engine: 100, fuel: 100, ammo: 80, track: 150, gun: 100 } as const;
@@ -405,13 +405,16 @@ export interface TrackBox {
 export function trackBoxes(d: Design): TrackBox[] {
   const b = boundsOf(hullSolids(d));
   if (!b) return [];
-  const l = runningLayout(d.running, b.min, b.max);
-  const circles = trackCircles(l);
+  const l = runningLayout(d.running, b.min, b.max, d.hull.shape);
   const pad = TRACK_THICKNESS;
-  const zMin = Math.min(...circles.map((c) => c.z - c.r)) - pad;
-  const zMax = Math.max(...circles.map((c) => c.z + c.r)) + pad;
-  const yMin = Math.min(...circles.map((c) => c.y - c.r)) - pad;
-  const yMax = Math.max(...circles.map((c) => c.y + c.r)) + pad;
+  // A wrap track follows the hull profile; a wheeled one runs round its wheels.
+  const pts = d.running.style === 'wrap' ? wrapLoop(d.hull.shape, TRACK_THICKNESS) : trackCircles(l).flatMap((c) => [
+    { z: c.z - c.r, y: c.y - c.r }, { z: c.z + c.r, y: c.y + c.r },
+  ]);
+  const zMin = Math.min(...pts.map((p) => p.z)) - pad;
+  const zMax = Math.max(...pts.map((p) => p.z)) + pad;
+  const yMin = Math.min(...pts.map((p) => p.y)) - pad;
+  const yMax = Math.max(...pts.map((p) => p.y)) + pad;
   const half = l.trackWidth / 2;
   return [
     { side: 'left', min: [l.x - half, yMin, zMin], max: [l.x + half, yMax, zMax] },
