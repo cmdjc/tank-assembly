@@ -1,6 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { firstTurretId, turretFrameChain, turretOriginOf, turretsOf } from '../tank/turrets';
-import { coverLeft, SMOKE_SPECS } from '../tank/camo';
+import { beamLeft, coverLeft, SMOKE_SPECS } from '../tank/camo';
+import { BEAM } from '../tank/design';
 import { concealment, type Concealment } from '../tank/concealment';
 import { computeStats, maxCaliber, turretPivot, turretTurnRate, type Stats } from '../tank/design';
 import { boundsOf, buildSolid, hullSolids, plateThickness, turretSolidById, turretSolidOf, type Solid } from '../tank/geometry';
@@ -603,6 +604,21 @@ export class SimTank {
       hf: (max[2] - min[2]) / 2,
       hr: halfW,
     };
+  }
+
+  /** True while the tank still carries its unditching beam. */
+  hasBeam(): boolean {
+    return beamLeft(this.design, this.damage.knocked);
+  }
+
+  /**
+   * Bogs the tank down for `seconds`; the beam halves that. Only soft ground bogs a tank (marsh skis
+   * keep `surface` at 'Dry'), so on dry ground this does nothing. Returns the stuck time set.
+   */
+  bog(seconds: number): number {
+    if (this.surface !== 'Mud') return 0;
+    this.stuck = this.hasBeam() ? seconds * BEAM.stuckFactor : seconds;
+    return this.stuck;
   }
 
   /** @internal Adds a horizontal impulse at the centre of mass. */

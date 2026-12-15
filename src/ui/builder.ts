@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { isTurretSlot, parentChain, turretsOf } from '../tank/turrets';
 import { buildDesignMesh, disposeObject, setPartsOpen, type TankVisual } from '../render/tankMesh';
-import { maxCaliber } from '../tank/design';
+import { BEAM, maxCaliber } from '../tank/design';
 import { boundsOf, hullSolids, plateThickness } from '../tank/geometry';
 import { CUPOLA_SPECS, DRIVER_SPECS, SIGHT_SPECS, type PartSpec } from '../tank/optics';
 import { ammoSpec, engineSpec, fuelSpec, gunSpec } from '../tank/parts';
@@ -999,7 +999,20 @@ export function mountBuilder(
     const smokeInfo = make('p', body, 'tk-note');
     smokeInfo.dataset.testid = 'smoke-info';
 
+    make('h3', body, '', 'Unditching beam');
+    make('p', body, 'tk-note', `A log on the roof that gets a bogged tank out in half the time (${BEAM.mass} kg, ${BEAM.cost} credits). A hit on the hull knocks it off.`);
+    const beamCheck = make('label', body, 'tk-check');
+    const beamBox = make('input', beamCheck);
+    beamBox.type = 'checkbox';
+    beamBox.dataset.testid = 'beam';
+    make('span', beamCheck, '', 'Carry an unditching beam');
+    beamBox.addEventListener('change', () => {
+      model.setBeam(beamBox.checked);
+      refresh();
+    });
+
     return () => {
+      beamBox.checked = !!model.design.beam;
       const d = model.design;
       const { colors } = d.paint;
       const solid = d.paint.pattern === 'solid';

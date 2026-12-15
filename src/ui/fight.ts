@@ -988,7 +988,7 @@ export function startFight(
         if (w.contact(foe, me)?.visible) otherSeen = Math.max(otherSeen, detail(foe.design, profile.rivalKit, dist));
         for (const t of [me, foe]) {
           if (t.surface === 'Mud' && !t.stuck && Math.abs(t.speed()) > 1 && Math.random() < FIXED_DT * 0.07) {
-            t.stuck = 1.4;
+            t.bog(1.4);
             if (t === me) flash('Stuck in mud');
           }
         }
