@@ -1,3 +1,4 @@
+import { tracks } from '../../src/render/ruts';
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { buildScenery, VIEW_DISTANCE, type SceneryWorld } from '../../src/render/scenery';
@@ -381,4 +382,61 @@ describe('buildScenery: scene', () => {
     view.dispose();
     expect(pending.size).toBe(0);
   });
+});
+
+it('keeps twin prints on slopes, skips jumps and reuses a fixed buffer', () => {
+  const scene = new THREE.Scene();
+  const { terrain } = levelWorld(3);
+  const trail = tracks(scene, terrain, 1, 0.5, 'Mud');
+  const mesh = scene.getObjectByName('tread marks') as THREE.Mesh;
+  const range = mesh.geometry.drawRange;
+  trail.stamp(0, 0, 0);
+  trail.stamp(0, 0.3, 0);
+  expect(range.count).toBe(12);
+  for (const v of vertices(mesh, new THREE.Matrix4(), 0, 8)) {
+    expect(v.y).toBeCloseTo(terrain.heightAt(v.x, v.z) + 0.014, 5);
+  }
+  trail.stamp(0, 30, 0);
+  expect(range.count).toBe(12);
+  trail.stamp(0, 30, Math.PI / 2);
+  expect(range.count).toBeGreaterThan(12);
+  for (let i = 0; i < 1300; i++) trail.stamp(i * 0.2, 30, Math.PI / 2);
+  expect(range.count).toBe(14400);
+  trail.dispose();
+  expect(mesh.parent).toBeNull();
+});
+
+it('adds detail through the zoom lens and removes extra leaves when a tree falls', () => {
+  const tree: SimTree = { x: 0, z: 100, h: 5, r: 0.3, fallen: null };
+  const view = buildScenery({ ...levelWorld(1), trees: [tree], stones: [{ x: 4, z: 100, h: 2, r: 1.5 }] });
+  const count = (name: string) => (view.group.getObjectByName(name) as THREE.InstancedMesh).count;
+  const leaves = () => count('near canopy') + count('near boughs');
+  const eye = new THREE.Vector3();
+  view.update(0, eye);
+  expect(leaves()).toBe(0);
+  expect(count('near rubble')).toBe(0);
+  view.update(0, eye, 4);
+  expect(leaves()).toBeGreaterThan(0);
+  expect(count('near rubble')).toBeGreaterThan(0);
+  tree.fallen = { x: 0, z: 1 };
+  view.update(0.1, eye, 4);
+  expect(leaves()).toBe(0);
+  view.dispose();
+});
+
+it('drops only the destroyed building and keeps neighboring instances intact', () => {
+  const w = levelWorld(1);
+  const a = { center: [-14, 2, 15] as [number,number,number], half: [4,2,4] as [number,number,number], yaw:0,pitch:0 };
+  const b = {...a, center:[16,2,30] as [number,number,number]};
+  w.obstacles = [a,b];
+  const view = buildScenery(w,7,{region:'Village',weather:'Clear',surface:'Dry',wins:0,losses:0,draws:0});
+  const buildings = view.group.getObjectByName('buildings') as THREE.InstancedMesh;
+  const before = Array.from({length:buildings.count},(_,i)=>originAt(buildings,i));
+  view.damage({kind:'building',prop:a,point:a.center,player:true,remaining:0,total:3,restored:false});
+  view.update(.8);
+  before.forEach((pos,i)=>{
+    if(pos.x<0) expect(originAt(buildings,i).y).toBeLessThan(0);
+    else expect(originAt(buildings,i)).toEqual(pos);
+  });
+  view.dispose();
 });

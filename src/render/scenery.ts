@@ -1,11 +1,14 @@
+import { nearby } from './nearby';
+import { detailMap, surface, sway } from './surfaces';
+import { skyMaterial, mountains, settlement, climateGround } from './alpine';
 // The fight's surroundings, low-poly and generated in code from the sim world's ground and props. What
 // blocks tanks and shells (ground, stones, walls) is drawn where it blocks; grass and pebbles are
 // decoration. All randomness is seeded, so a level looks the same every time.
 import * as THREE from 'three';
 import { STONE_DEPTH } from '../sim/combat';
-import type { SimTree, StaticBoxInfo } from '../sim/world';
+import type { SceneryHit, SimTree, StaticBoxInfo } from '../sim/world';
 import { bareness, groundColor, noise, smooth } from '../tank/groundColor';
-import { mulberry32, type Bush, type Stone } from '../tank/scenery';
+import { mulberry32, villageLane, type Bush, type Stone } from '../tank/scenery';
 import { GROUND_HALF, type Terrain } from '../tank/terrain';
 
 /** The parts of a SimWorld that are drawn here. */
@@ -39,18 +42,18 @@ export interface SceneryView {
   sky: THREE.Mesh<THREE.SphereGeometry, THREE.Material>;
   /** Adds the group to the scene and gives the scene its sky colour and fog. */
   apply(scene: THREE.Scene): void;
+  damage(hit: SceneryHit): void;
   /**
    * Animates trees the sim has felled and, given the camera position, keeps the sky centred on it and
    * grows grass round it.
    */
-  update(dt: number, eye?: THREE.Vector3): void;
+  update(dt: number, eye?: THREE.Vector3, zoom?: number): void;
   dispose(): void;
 }
 
 /** The camera's far plane: the sky dome and the fog are set up to fit inside it. */
 export const VIEW_DISTANCE = 2500;
-const SKY_HORIZON = 0xbdd4e6;
-const SKY_ZENITH = 0x5b8fcb;
+
 const SKY_RADIUS = 2200;
 // Tanks fight at 300 to 500 m, so the haze there has to stay light.
 const FOG_NEAR = 100;
@@ -95,7 +98,7 @@ function obstacleDist(x: number, z: number, o: StaticBoxInfo): number {
   return Math.hypot(Math.max(0, Math.abs(dx * c - dz * s) - o.half[0]), Math.max(0, Math.abs(dx * s + dz * c) - o.half[2]));
 }
 
-export function buildScenery(world: SceneryWorld, seed = 7): SceneryView {
+export function buildScenery(world: SceneryWorld, seed = 7, profile?: import('../rivalry').BattleScene): SceneryView {
   const { terrain } = world;
   const rng = mulberry32(seed);
   const between = (lo: number, hi: number): number => lo + (hi - lo) * rng();
@@ -139,32 +142,37 @@ export function buildScenery(world: SceneryWorld, seed = 7): SceneryView {
 
   // Sky and light.
   const skyGeo = geo(new THREE.SphereGeometry(SKY_RADIUS, 24, 12));
-  {
-    const pos = skyGeo.getAttribute('position');
-    const colors = new Float32Array(pos.count * 3);
-    const horizon = new THREE.Color(SKY_HORIZON);
-    const zenith = new THREE.Color(SKY_ZENITH);
-    for (let i = 0; i < pos.count; i++) color.copy(horizon).lerp(zenith, smooth(0, 0.45, pos.getY(i) / SKY_RADIUS)).toArray(colors, i * 3);
-    skyGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  }
-  const skyMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false });
+  const storm = !!profile && profile.weather !== 'Clear';
+  const SKY_HORIZON = storm ? 0xa4b4c3 : 0xffca8c;
+  const time = { value: 0 };
+  const map = detailMap();
+  const day = profile ? profile.wins + profile.losses + profile.draws : 0;
+  const skyMat = skyMaterial(storm, map, time, day * 1.63 - 0.66);
+  const peaks = mountains(storm, profile?.region === 'Desert', map);
+  group.add(peaks);
+  geo(peaks.geometry);
+  materials.push(peaks.material);
   materials.push(skyMat);
   const sky = new THREE.Mesh(skyGeo, skyMat);
-  sky.renderOrder = -1;
+  sky.renderOrder = 3;
+  peaks.renderOrder = 2;
   group.add(sky);
-  group.add(new THREE.HemisphereLight(0xdcebff, 0x66673f, 1.5));
-  const sun = new THREE.DirectionalLight(0xffedca, 2.1);
-  sun.position.set(34, 32, -20);
+  group.add(new THREE.HemisphereLight(0xd1eaff, 0x936663, 1.62));
+  const sun = new THREE.DirectionalLight(storm ? 0xcadaec : 0xffd09a, storm ? 1.45 : 2.55);
+  sun.position.set(-27, 32, 30);
   group.add(sun);
 
   // Ground: exactly the terrain's triangles, chunk by chunk.
   const groundMat = lambert({ vertexColors: true, flatShading: true });
+  surface(groundMat, map, time, profile);
   const side = Math.round(Math.sqrt(terrain.vertices.length / 3));
   const cells = side - 1;
   const ground: THREE.Mesh[] = [];
   const vertexColors = new Float32Array(terrain.vertices.length);
   for (let i = 0; i < terrain.vertices.length; i += 3) {
-    tint(terrain, terrain.vertices[i], terrain.vertices[i + 2], color).toArray(vertexColors, i);
+    tint(terrain, terrain.vertices[i], terrain.vertices[i + 2], color);
+    climateGround(profile, color);
+    color.toArray(vertexColors, i);
   }
   for (let cz = 0; cz < cells; cz += GROUND_CHUNK) {
     for (let cx = 0; cx < cells; cx += GROUND_CHUNK) {
@@ -209,7 +217,9 @@ export function buildScenery(world: SceneryWorld, seed = 7): SceneryView {
     const colors: number[] = [];
     const corner = ([x, z]: number[]): void => {
       positions.push(x, -0.02, z);
-      tint(terrain, x, z, color).toArray(colors, colors.length);
+      tint(terrain, x, z, color);
+      climateGround(profile, color);
+      color.toArray(colors, colors.length);
     };
     for (let i = 0; i < 4; i++) {
       const [a, b] = [corners[0][i], corners[0][(i + 1) % 4]];
@@ -219,7 +229,13 @@ export function buildScenery(world: SceneryWorld, seed = 7): SceneryView {
     const g = geo(new THREE.BufferGeometry());
     g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(positions.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+    g.setAttribute(
+      'normal',
+      new THREE.Float32BufferAttribute(
+        positions.map((_, i) => (i % 3 === 1 ? 1 : 0)),
+        3,
+      ),
+    );
     group.add(new THREE.Mesh(g, lambert({ vertexColors: true, side: THREE.DoubleSide })));
   }
 
@@ -236,6 +252,8 @@ export function buildScenery(world: SceneryWorld, seed = 7): SceneryView {
 
   // Stones: jagged rocks just inside their collision cylinders, open underneath and sunk into the ground.
   const rockMat = lambert({ vertexColors: true, flatShading: true });
+  surface(rockMat, map, time, profile, true);
+  const stoneIndex = new Map(world.stones.map((s, i) => [s, i]));
   const stones: SceneryView['stones'] = new Array(world.stones.length);
   for (const chunk of byChunk(world.stones)) {
     const positions: number[] = [];
@@ -271,6 +289,7 @@ export function buildScenery(world: SceneryWorld, seed = 7): SceneryView {
       '#include <normal_fragment_begin>\nnormal = normalize( vNormal );',
     );
   };
+  sway(tuftMat, time, true);
   const pebbles = instances(geo(new THREE.TetrahedronGeometry(1.2, 0)), lambert({ flatShading: true }), MAX_PEBBLES);
   pebbles.name = 'pebbles';
   pebbles.frustumCulled = false; // refilled as the camera moves
@@ -312,6 +331,7 @@ export function buildScenery(world: SceneryWorld, seed = 7): SceneryView {
       for (let k = Math.floor(pick(2, 6)); k > 0 && count < TUFTS; k--) {
         const x = inTile(cx + pick(-0.55, 0.55), x0);
         const z = inTile(cz + pick(-0.55, 0.55), z0);
+        if (profile?.region === 'Village' && Math.abs(x - villageLane(z)) < 2.65) continue;
         if (covered(x, z) || random() < bareness(terrain, x, z) * 0.85) continue;
         const size = pick(0.33, 0.52) * (1 + smooth(0.55, 0.8, noise(x / 9 + 3, z / 9)) * 0.45);
         place(mesh, count, [x, terrain.heightAt(x, z) - 0.02, z], [size, size * pick(0.75, 1.2), size], [0, pick(0, Math.PI * 2), 0]);
@@ -405,7 +425,16 @@ export function buildScenery(world: SceneryWorld, seed = 7): SceneryView {
   };
 
   // Obstacles.
-  const sandbags = world.obstacles.length ? addSandbags(world.obstacles) : [];
+  const buildings = profile?.region === 'Village' || profile?.region === 'Dense urban';
+  const town = buildings ? settlement(world.obstacles, profile.region === 'Dense urban') : null;
+  if (town) {
+    geo(town.mesh.geometry);
+    materials.push(town.mesh.material);
+    instanced.push(town.mesh);
+    group.add(town.mesh);
+  }
+  const walls = new Map<StaticBoxInfo, THREE.Object3D[]>();
+  const sandbags = !buildings && world.obstacles.length ? addSandbags(world.obstacles) : [];
 
   function addSandbags(obstacles: readonly StaticBoxInfo[]): THREE.InstancedMesh[] {
     const bagGeo = geo(bagGeometry());
@@ -414,9 +443,7 @@ export function buildScenery(world: SceneryWorld, seed = 7): SceneryView {
     const coreMat = lambert({ color: 0x6d5c3c });
     return obstacles.map((o) => {
       const bags: { matrix: THREE.Matrix4; shade: number }[] = [];
-      const frame = new THREE.Matrix4()
-        .makeRotationFromEuler(new THREE.Euler(-o.pitch, o.yaw, 0, 'YXZ'))
-        .setPosition(...o.center);
+      const frame = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(-o.pitch, o.yaw, 0, 'YXZ')).setPosition(...o.center);
       const alongX = o.half[0] >= o.half[2];
       const length = 2 * (alongX ? o.half[0] : o.half[2]);
       const depth = 2 * (alongX ? o.half[2] : o.half[0]);
@@ -448,6 +475,7 @@ export function buildScenery(world: SceneryWorld, seed = 7): SceneryView {
       group.add(core);
       const mesh = instances(bagGeo, bagMat, bags.length);
       mesh.name = 'sandbags';
+      walls.set(o, [mesh, core]);
       bags.forEach((b, i) => {
         mesh.setMatrixAt(i, b.matrix);
         mesh.setColorAt(i, color.set(0xbda573).multiplyScalar(b.shade));
@@ -459,12 +487,13 @@ export function buildScenery(world: SceneryWorld, seed = 7): SceneryView {
 
   // Trees: conifers (stacked cones) and broadleaves (blobs). Crowns stay within the radius and height
   // range that shells fell them in (see combat.ts).
-  const conifer = world.trees.map(() => rng() < 0.55);
+  const conifer = world.trees.map(() => rng() < (profile?.region === 'Wilderness' ? 0.91 : 0.55));
   const conifers = conifer.filter(Boolean).length;
   const trunkGeo = geo(new THREE.CylinderGeometry(0.55, 1, 1, 4, 1, true).translate(0, 0.5, 0));
   const coneGeo = geo(new THREE.ConeGeometry(1, 1, 6, 1, true).translate(0, 0.5, 0));
   const blobGeo = geo(new THREE.IcosahedronGeometry(1, 0));
   const leafMat = lambert({ flatShading: true });
+  sway(leafMat, time);
   const barkMat = lambert({ color: 0x6b4a30, flatShading: true });
   const trees: THREE.InstancedMesh[] = [];
   const drawnAt: { trunks: THREE.InstancedMesh; index: number }[] = new Array(world.trees.length);
@@ -506,7 +535,7 @@ export function buildScenery(world: SceneryWorld, seed = 7): SceneryView {
     const h = t.h;
     add(trunks, drawnAt[i].index, [0, 0, 0], [t.r, h * (conifer[i] ? 0.6 : 0.62), t.r], between(0, 6));
     if (conifer[i]) {
-      color.set(0x2f5d34).lerp(new THREE.Color(0x4f7a35), rng()).multiplyScalar(between(0.85, 1.1));
+      color.set(0x154c49).lerp(new THREE.Color(0x385f47), rng()).multiplyScalar(between(0.85, 1.1));
       for (const [y, radius, height, light] of [
         [0.22, 1.2, 0.44, 0.9],
         [0.44, 0.95, 0.38, 1],
@@ -516,7 +545,7 @@ export function buildScenery(world: SceneryWorld, seed = 7): SceneryView {
         add(cones, grove.cone++, [0, y * h, 0], [radius, height * h, radius], between(0, 6));
       }
     } else {
-      color.set(0x55862f).lerp(new THREE.Color(0x8c9c36), rng()).multiplyScalar(between(0.85, 1.1));
+      color.set(0xb95322).lerp(new THREE.Color(0xffb837), rng()).multiplyScalar(between(0.85, 1.1));
       const a = between(0, 6);
       for (const [off, y, radius, tall, light] of [
         [-0.12, 0.61, 1.08, 0.31, 0.92],
@@ -527,7 +556,7 @@ export function buildScenery(world: SceneryWorld, seed = 7): SceneryView {
       }
     }
     const base = new THREE.Vector3(t.x, terrain.heightAt(t.x, t.z) - 0.05, t.z);
-    return { parts, base, time: 0 };
+    return { parts, base, time: 0, tint: color.clone() };
   });
 
   const toBase = new THREE.Matrix4();
@@ -555,33 +584,55 @@ export function buildScenery(world: SceneryWorld, seed = 7): SceneryView {
   // turned and tinted per bush, so a whole piece of the map is a single draw call.
   const bushGeo = geo(bushGeometry(mulberry32(seed + 1)));
   const bushMat = lambert({ vertexColors: true, flatShading: true });
+  sway(bushMat, time);
   const bushRng = mulberry32(seed + 2);
+  const bushIndex = new Map<Bush, { mesh: THREE.InstancedMesh; index: number }>();
   const bushes = byChunk(world.bushes).map((chunk) => {
     const mesh = instances(bushGeo, bushMat, chunk.length);
     mesh.name = 'bushes';
     chunk.forEach((i, index) => {
       const b = world.bushes[i];
+      bushIndex.set(b, { mesh, index });
       place(mesh, index, [b.x, terrain.heightAt(b.x, b.z), b.z], [b.r, b.h, b.r], [0, bushRng() * Math.PI * 2, 0]);
-      mesh.setColorAt(index, color.set(0x3f6b2c).lerp(new THREE.Color(0x6b7a2e), bushRng()).multiplyScalar(0.85 + bushRng() * 0.3));
+      mesh.setColorAt(
+        index,
+        color
+          .set(0x3f6b2c)
+          .lerp(new THREE.Color(0x6b7a2e), bushRng())
+          .multiplyScalar(0.85 + bushRng() * 0.3),
+      );
     });
     mesh.computeBoundingSphere();
     return mesh;
   });
 
-  const update = (dt: number, eye?: THREE.Vector3): void => {
+  const local = nearby(
+    group,
+    world,
+    conifer,
+    standing.map((s) => s.tint),
+    time,
+  );
+  const update = (dt: number, eye?: THREE.Vector3, zoom = 1): void => {
+    let changed = false;
+    time.value += dt;
+    town?.update(dt);
     if (eye) {
       sky.position.set(eye.x, 0, eye.z);
-      growRound(eye);
+      peaks.position.copy(sky.position);
+      if (profile?.region !== 'Dense urban' && profile?.region !== 'Desert' && profile?.surface !== 'Ice') growRound(eye);
     }
     world.trees.forEach((t, i) => {
       const s = standing[i];
       if (!t.fallen || s.time >= FALL_SECONDS || dt <= 0) return;
+      if (s.time === 0) changed = true;
       s.time = Math.min(FALL_SECONDS, s.time + dt);
       // Come to rest with the crown on the ground, which may rise or drop along the fall.
       const reach = 0.7 * t.h;
       const rise = terrain.heightAt(t.x + t.fallen.x * reach, t.z + t.fallen.z * reach) - terrain.heightAt(t.x, t.z);
       pose(i, Math.atan2(reach, rise + 0.55) * (s.time / FALL_SECONDS) ** 2);
     });
+    if (eye) local.update(eye, zoom, changed);
   };
 
   return {
@@ -601,7 +652,31 @@ export function buildScenery(world: SceneryWorld, seed = 7): SceneryView {
       scene.fog = new THREE.Fog(SKY_HORIZON, FOG_NEAR, FOG_FAR);
     },
     update,
+    damage({ prop, kind, remaining, total, restored }) {
+      if ('center' in prop) {
+        if (town) town.damage(prop, 1 - remaining / total, restored);
+        else if (!remaining) for (const part of walls.get(prop) ?? []) part.visible = false;
+      } else if (kind === 'bush') {
+        const entry = bushIndex.get(prop);
+        if (!entry) return;
+        entry.mesh.setMatrixAt(entry.index, new THREE.Matrix4().makeTranslation(0, -500, 0));
+        entry.mesh.instanceMatrix.needsUpdate = true;
+      } else {
+        const i = stoneIndex.get(prop);
+        if (i === undefined) return;
+        const { mesh, start, count } = stones[i];
+        const attribute = mesh.geometry.getAttribute(remaining ? 'color' : 'position');
+        for (let j = start; j < start + count; j++) {
+          if (remaining) attribute.setXYZ(j, attribute.getX(j) * 0.7, attribute.getY(j) * 0.65, attribute.getZ(j) * 0.61);
+          else attribute.setXYZ(j, prop.x, -500, prop.z);
+        }
+        attribute.needsUpdate = true;
+        if (!remaining) local.removeStone(prop);
+      }
+    },
     dispose() {
+      local.dispose();
+      map.dispose();
       for (const m of instanced) m.dispose();
       for (const g of geometries) g.dispose();
       for (const m of materials) m.dispose();
@@ -627,7 +702,13 @@ function tuftGeometry(): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(positions.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+  g.setAttribute(
+    'normal',
+    new THREE.Float32BufferAttribute(
+      positions.map((_, i) => (i % 3 === 1 ? 1 : 0)),
+      3,
+    ),
+  );
   return g;
 }
 

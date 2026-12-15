@@ -39,7 +39,7 @@ export function describeNets(nets: NetCover): string {
 
 export function describeSmoke(type: SmokeType): string {
   const s = SMOKE_SPECS[type];
-  if (!s.salvos) return 'No launchers: no smoke to hide in.';
+  if (!s.salvos) return 'No launchers. You still get one free smoke charge per fight.';
   return `${s.salvos} salvos a fight: ${price(s.mass, s.cost)}.`;
 }
 
