@@ -1,9 +1,10 @@
 // Where the running gear sits, shared by the mesh, the sim and the builder's side view.
 import { size } from './parts';
-import { LIMITS, type Running, type V3 } from './types';
+import { LIMITS, type Running, type Shape, type V3 } from './types';
 
 export const TRACK_THICKNESS = 0.05;
 export const TRACK_GAP = 0.03;
+const WRAP_PITCH = 0.8;
 
 export interface RunningLayout {
   radius: number;
@@ -57,6 +58,19 @@ export function runningLayout(running: Running, min: V3, max: V3): RunningLayout
   const idlerOff = end === 1 ? rear : front;
 
   const x = max[0] + TRACK_GAP + trackWidth / 2;
+  if (running.style === 'wrap') {
+    // One track under the whole belly: contacts every ~0.8 m, no road wheels.
+    const belly = Math.max(max[2] - min[2], 0);
+    const n = Math.max(Math.ceil(belly / WRAP_PITCH), 1) + 1;
+    const zs = Array.from({ length: n }, (_, i) => min[2] + (belly * i) / (n - 1));
+    const y = axleY - TRACK_THICKNESS;
+    return {
+      radius, trackWidth, x, axleY, roadZ: [], pitch: 0,
+      sprocket: { z: max[2], y: axleY, r: 0 },
+      idler: { z: min[2], y: axleY, r: 0 },
+      contacts: [x, -x].flatMap((cx) => zs.map((z): V3 => [cx, y, z])),
+    };
+  }
   const ground = axleY - radius - TRACK_THICKNESS;
   return {
     radius,
@@ -135,4 +149,53 @@ export function endsFit(running: Running, min: V3, max: V3): boolean {
     }
   }
   return true;
+}
+
+type P2 = [number, number];
+
+/** Convex hull (z, y), counter-clockwise, without repeated or collinear points. */
+function convexHull(points: P2[]): P2[] {
+  const sorted = [...points].sort((p, q) => p[0] - q[0] || p[1] - q[1]).filter((p, i, a) => i === 0 || p[0] !== a[i - 1][0] || p[1] !== a[i - 1][1]);
+  if (sorted.length < 3) return sorted;
+  const chain = (list: P2[]): P2[] => {
+    const out: P2[] = [];
+    for (const c of list) {
+      while (out.length >= 2) {
+        const [o, m] = [out[out.length - 2], out[out.length - 1]];
+        if ((m[0] - o[0]) * (c[1] - o[1]) - (m[1] - o[1]) * (c[0] - o[0]) > 1e-9) break;
+        out.pop();
+      }
+      out.push(c);
+    }
+    out.pop();
+    return out;
+  };
+  return [...chain(sorted), ...chain([...sorted].reverse())];
+}
+
+/**
+ * Closed outline (z, y) of a track wrapped round the hull profile, counter-clockwise: the profile's
+ * convex hull pushed outward by `thickness` with rounded corners. Concave dents are bridged, like a
+ * real track would. Finite for any input; bad points are ignored and a lone point gives a circle.
+ */
+export function wrapLoop(shape: Shape, thickness: number): { z: number; y: number }[] {
+  const t = Number.isFinite(thickness) ? Math.min(Math.max(thickness, 0.01), 2) : TRACK_THICKNESS;
+  const finite = (shape ?? []).filter((p) => Number.isFinite(p?.z) && Number.isFinite(p?.y));
+  const hull = convexHull(finite.map((p): P2 => [p.z, p.y]));
+  if (hull.length === 0) hull.push([0, 0]);
+  const arc = (c: P2, from: number, sweep: number): { z: number; y: number }[] => {
+    const steps = Math.max(Math.ceil(sweep / (Math.PI / 8)), 1);
+    return Array.from({ length: steps + 1 }, (_, k) => {
+      const a = from + (sweep * k) / steps;
+      return { z: c[0] + Math.cos(a) * t, y: c[1] + Math.sin(a) * t };
+    });
+  };
+  if (hull.length === 1) return arc(hull[0], 0, Math.PI * 2).slice(0, -1);
+  const normalAngle = (a: P2, b: P2) => Math.atan2(-(b[0] - a[0]), b[1] - a[1]);
+  const n = hull.length;
+  return hull.flatMap((c, i) => {
+    const from = normalAngle(hull[(i + n - 1) % n], c);
+    const to = normalAngle(c, hull[(i + 1) % n]);
+    return arc(c, from, (((to - from) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI));
+  });
 }

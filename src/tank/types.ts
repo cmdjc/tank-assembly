@@ -38,6 +38,8 @@ export interface Running {
   wheelStyle: 'large' | 'bogie' | 'interleaved';
   sprocket: 'front' | 'rear';
   trackWidth: number;
+  /** 'wrap' runs one track round the whole hull profile; absent means 'wheels'. */
+  style?: 'wheels' | 'wrap';
   /** Offsets in metres of the end wheels from their automatic place; z positive = outward, y positive = up. */
   ends: { front: { z: number; y: number }; rear: { z: number; y: number } };
 }
