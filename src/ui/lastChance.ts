@@ -1,6 +1,5 @@
 import type { SimTank } from '../sim/world';
 import { HP } from '../tank/damage';
-import { isTurretSlot } from '../tank/turrets';
 import { canFireSlot } from './hudModel';
 
 export type Finish = 'draw' | 'surrender' | 'enemy-surrender';
@@ -48,7 +47,7 @@ export class LastChance {
     if (self) this.playerUsed = true;
     else this.enemyUsed = true;
     if (target.ammo < 1) target.ammo = 8;
-    if (!canAttack(target)) target.damage.guns[target.guns.some((g) => isTurretSlot(g.slot)) ? 'turret' : 'casemate'] = HP.gun;
+    if (!canAttack(target) && target.guns.length) target.damage.guns[target.guns[0].slot] = HP.gun;
     this.recovered = true;
     this.message = self ? 'Second chance!' : 'Enemy used a second chance';
   }
