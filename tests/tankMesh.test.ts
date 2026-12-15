@@ -240,3 +240,34 @@ describe('buildDesignMesh', () => {
     expect(trackBox(after).max.z).toBeGreaterThan(trackBox(before).max.z + 0.4);
   });
 });
+
+describe('wrap tracks', () => {
+  it('draws one finite track band per side and no road wheels', () => {
+    const d = leePreset();
+    d.running.style = 'wrap';
+    const v = buildDesignMesh(d);
+    expect(v.wheels.filter((w) => w.name === 'roadWheel')).toHaveLength(0);
+    const bands: THREE.Object3D[] = [];
+    v.root.traverse((o) => { if (o.name === 'track') bands.push(o); });
+    expect(bands).toHaveLength(2);
+    for (const band of bands) {
+      let verts = 0;
+      band.traverse((o) => {
+        if (!(o instanceof THREE.Mesh)) return;
+        const pos = o.geometry.getAttribute('position');
+        verts += pos.count;
+        for (let i = 0; i < pos.count * 3; i++) expect(Number.isFinite(pos.array[i])).toBe(true);
+      });
+      expect(verts).toBeGreaterThan(0);
+    }
+    const rollers: THREE.Object3D[] = [];
+    v.root.traverse((o) => { if (o.name === 'roller') rollers.push(o); });
+    expect(rollers.length).toBeGreaterThan(0);
+  });
+
+  it('wheels style is unchanged', () => {
+    const d = leePreset();
+    const v = buildDesignMesh(d);
+    expect(v.wheels.filter((w) => w.name === 'roadWheel')).toHaveLength(2 * d.running.wheelCount);
+  });
+});
