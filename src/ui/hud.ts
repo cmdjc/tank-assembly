@@ -1,3 +1,4 @@
+import type { Finish } from './lastChance';
 import type { CompRow } from './hudModel';
 
 const CSS = `
@@ -98,7 +99,10 @@ function button(label: string, onClick: () => void, id?: string): HTMLButtonElem
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
 
 /** Fight HUD overlay: reload bars, speed, enemy count, component status, hit feed, pause menu. */
-export function createHud(root: HTMLElement, opts: { onResume(): void; onQuit(): void }): Hud {
+export function createHud(
+  root: HTMLElement,
+  opts: { onPause(): void; onResume(): void; onQuit(): void; onMenu(): void; daily?: boolean; onSurrender?(): void; onSmoke?(): void },
+): Hud {
   const wrap = el('div', 'hud');
   wrap.dataset.testid = 'hud';
   const style = el('style');
@@ -114,16 +118,35 @@ export function createHud(root: HTMLElement, opts: { onResume(): void; onQuit():
   speed.dataset.testid = 'hud-speed';
   const optics = el('div', 'hud-optics');
   optics.dataset.testid = 'hud-optics';
-  const smoke = el('div', 'hud-smoke');
+  const smoke = button('', () => {
+    smoke.blur();
+    opts.onSmoke?.();
+  });
+  smoke.className = 'hud-smoke';
+  smoke.hidden = !opts.onSmoke;
   smoke.dataset.testid = 'hud-smoke';
   right.append(enemies, speed, optics, smoke);
+  let confirming = false;
+  const flag = button(
+    '⚑  Surrender',
+    () => {
+      confirming = true;
+      opts.onPause();
+    },
+    'flag',
+  );
+  if (opts.onSurrender) right.append(flag);
   const comps = el('div', 'hud-comps');
   comps.dataset.testid = 'hud-components';
   const feed = el('div', 'hud-feed');
   feed.dataset.testid = 'hud-feed';
   const status = el('div', 'hud-status');
   status.dataset.testid = 'hud-status';
-  const help = el('div', 'hud-help', 'W/S drive  A/D steer  Mouse aim  Left click turret gun  Right click / Space hull gun  1-4 views  H hatches  G smoke  Z / wheel zoom  Esc pause');
+  const help = el(
+    'div',
+    'hud-help',
+    'W/S drive  A/D steer  Mouse aim  Left click turret gun  Right click / Space hull gun  1-4 views  H hatches  G smoke  V wipe  Z / wheel zoom  Esc pause',
+  );
   wrap.append(top, right, status, comps, feed, help);
 
   let pauseOverlay: HTMLElement | null = null;
@@ -195,12 +218,27 @@ export function createHud(root: HTMLElement, opts: { onResume(): void; onQuit():
         const o = el('div', 'hud-overlay');
         o.dataset.testid = 'pause-menu';
         const card = el('div', 'hud-card');
-        card.appendChild(el('h2', undefined, 'Paused'));
-        card.append(button('Resume', opts.onResume, 'resume'), button('Quit to builder', opts.onQuit, 'quit'));
+        if (confirming && opts.onSurrender) {
+          card.append(
+            el('h2', undefined, 'Raise the white flag?'),
+            el('p', undefined, 'This counts as a loss.'),
+            button('Keep playing', opts.onResume, 'resume'),
+            button('Surrender', opts.onSurrender, 'surrender'),
+          );
+        } else {
+          card.appendChild(el('h2', undefined, 'Paused'));
+          card.append(
+            button('Resume', opts.onResume, 'resume'),
+            button(opts.daily ? 'Return to rivalry' : 'Quit to builder', opts.onQuit, 'quit'),
+          );
+          if (opts.onSurrender) card.append(button('⚑  Surrender and lose', opts.onSurrender, 'surrender'));
+        }
+        card.append(button('Main menu', opts.onMenu, 'home'));
         o.appendChild(card);
         wrap.appendChild(o);
         pauseOverlay = o;
       } else if (!paused && pauseOverlay) {
+        confirming = false;
         pauseOverlay.remove();
         pauseOverlay = null;
       }
@@ -212,6 +250,9 @@ export function createHud(root: HTMLElement, opts: { onResume(): void; onQuit():
 }
 
 export interface ResultOpts {
+  summary?: string;
+  finish?: Finish;
+  daily?: string;
   won: boolean;
   /** Set when there is a next level but it cannot be entered with this design. */
   nextBlocked: string | null;
@@ -219,6 +260,7 @@ export interface ResultOpts {
   onRetry(): void;
   onNext(): void;
   onBuilder(): void;
+  onMenu(): void;
 }
 
 /** Result overlay (victory / defeat). Returns a handle to remove it. */
@@ -228,8 +270,27 @@ export function showResult(root: HTMLElement, o: ResultOpts): { dispose(): void 
   const style = el('style');
   style.textContent = CSS;
   const card = el('div', 'hud-card');
-  card.appendChild(el('h2', o.won ? 'win' : 'lose', o.won ? 'Victory!' : 'Defeat'));
-  card.appendChild(button('Retry', o.onRetry, 'retry'));
+  card.appendChild(
+    el(
+      'h2',
+      o.won ? 'win' : 'lose',
+      o.summary
+        ? 'Ridge Rally'
+        : o.finish === 'draw'
+          ? 'Draw'
+          : o.finish === 'surrender'
+            ? 'You surrendered'
+            : o.finish === 'enemy-surrender'
+              ? 'Enemy surrendered'
+              : o.won
+                ? 'Victory!'
+                : 'Defeat',
+    ),
+  );
+  if (o.finish === 'draw') card.appendChild(el('p', undefined, 'Neither side can fire.'));
+  if (o.summary) card.appendChild(el('p', undefined, o.summary));
+  if (o.daily) card.append(el('p', undefined, o.daily), button('Next day', o.onNext, 'next-day'));
+  else card.appendChild(button('Retry', o.onRetry, 'retry'));
   if (o.won && o.hasNext) {
     const next = button('Next level', o.onNext, 'next');
     if (o.nextBlocked) {
@@ -237,7 +298,8 @@ export function showResult(root: HTMLElement, o: ResultOpts): { dispose(): void 
       card.append(next, el('div', 'note', o.nextBlocked));
     } else card.appendChild(next);
   }
-  card.appendChild(button('Back to builder', o.onBuilder, 'builder'));
+  if (!o.daily) card.appendChild(button('Back to builder', o.onBuilder, 'builder'));
+  card.appendChild(button('Main menu', o.onMenu, 'home'));
   wrap.append(style, card);
   root.appendChild(wrap);
   return {

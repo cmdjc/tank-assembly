@@ -1,6 +1,6 @@
 # Tank Assembly
 
-A browser game in the spirit of Aviassembly: you shape a tank yourself, then fight AI tanks with it. There are no fixed parts to snap together. You drag the hull outline, size the engine, fuel tanks and ammo racks with sliders, choose the armor thickness of every plate and the length of the gun, and you bolt viewports, a cupola and gun sights onto the armor. The result decides weight, speed, range, what a shell can get through, what it hurts when it does, and what your crew can see: an enemy only shows up when somebody in your tank spots it. Paint, foliage, nets, bushes and smoke make a tank harder to spot, yours and theirs. Three levels give you a money budget each. The maps are a kilometre across and fights open at 300 to 500 m.
+A browser game in the spirit of Aviassembly: you shape a tank yourself, then fight AI tanks with it. There are no fixed parts to snap together. You drag the hull outline, size the engine, fuel tanks and ammo racks with sliders, choose the armor thickness of every plate and the length of the gun, and you bolt viewports, a cupola and gun sights onto the armor. The result decides weight, speed, range, what a shell can get through, what it hurts when it does, and what your crew can see: an enemy only shows up when somebody in your tank spots it. Paint, foliage, nets, bushes and smoke make a tank harder to spot, yours and theirs. Start a rivalry with Fox, an AI opponent who changes its tank after a loss. You can also race against your best time or play three practice fights.
 
 **[▶ Play in your browser](https://cmdjc.github.io/tank-assembly/)**
 
@@ -21,6 +21,34 @@ npm run e2e        # Playwright end-to-end tests (starts its own server on port 
 
 Dev page: `/?dev=tank` opens the builder with a Test drive button (W/S drive, A/D steer, Esc back to the builder) on open ground with a few obstacles, without the menu, levels or enemies.
 
+## Rivalry
+
+Select New rivalry, enter a profile name, and choose Wilderness, Village, Desert, or Dense urban. Each profile keeps its map and starts on the local date. Select Continue to return to the last profile. Select Profiles to switch or start another rivalry.
+
+Each side starts with 4,000 credits. Select Modify tank to open the workshop, then Save changes to return. After each duel, the loser gets 450 more credits and can change the tank and kit. The winner keeps the same design and kit. The budget limits the total cost of the design. You can reuse credits when you remove a part.
+
+If a side can no longer fire but can still drive, it gets one automatic second chance after three seconds. This restores one gun if needed and grants eight rounds if empty. If that side loses the ability to fire again, a four-second countdown starts before it surrenders. If neither side can fire, the fight ends in a draw after the last shots land. A draw advances the day without a loss bonus. You can change your design after a draw.
+
+To concede early, select the white flag and confirm Surrender. You can also surrender from the pause menu.
+
+A duel lasts up to 150 seconds of game time. If both tanks survive, the healthier tank wins. If health is equal, the tank that advanced farther wins. The game saves the result and advances one day. If you quit from the pause menu, you can replay the same day. Profiles, practice progress, and rally records stay in this browser. The five manual design slots are shared across profiles.
+
+Each crew earns up to three levels of detail when it sees the other tank. Closer sightings and better optics give more detail. Your report describes the last duel. Fox can change its design after that sighting.
+
+| Kit | Effect |
+| --- | --- |
+| Lucky dice | Prevents misfires. |
+| Marsh skis | Prevents skids on ice and delays in mud. |
+| Fireflies | Adds one level of detail to a sighting. |
+
+Rain leaves mud the next day. If temperatures drop below freezing, wet ground turns to ice. Ice thaws into mud. Mud slows tanks and can trap them briefly. Fallen trees, cleared bushes, broken rocks and building ruins stay on the map for three more duels. On Christmas and Easter, a visitor gives each side 250 extra credits after the duel.
+
+## Ridge rally
+
+Select Quick battle and choose Open Field, Wilderness, Village, Desert, or Dense urban. You drive the Scout. Retry keeps the same terrain.
+
+Select Ridge rally to race the striped Scout. To race a custom design, open Workshop and select Rally. Drive through 11 gold rings in order. The blue ring shows the next turn. The timer starts when you drive or steer. Press R to restart. After you finish, the game compares each ring time on your next run with your fastest run.
+
 ## Controls
 
 Fight:
@@ -37,12 +65,15 @@ Fight:
 | 3 | Commander's cupola |
 | 4 | Gunner's sight. With two guns, press 4 again for the other sight |
 | H | Open or close hatches, visors and armoured optics |
-| G | Fire a smoke salvo, if launchers are fitted |
+| G or Smoke | Use smoke. Each player gets one use per fight, two with the light upgrade, or three with the heavy upgrade. |
+| White flag | Surrender and count the fight as a loss |
 | Z (hold) | Zoom 6x toward the point under the cursor (16x through a telescopic sight, 2x in other crew views) |
 | Mouse wheel | Zoom in and out, 1x to 8x (2x in a crew view). A telescopic sight goes from its own magnification up to 24x, toward the point under the cursor, and shows the figure in the picture. While zoomed in the chase view, the cursor at the edge of the screen pans the view |
-| Esc | Pause menu (Resume, Quit to builder) |
+| V | Wipe mud from the glass |
+| M | Toggle sound |
+| Esc | Pause or resume. Select Main menu to leave the match. |
 
-A ring per gun shows where its shell would land (in the gunner's view the reticle does that; a rangefinder keeps the ring too). A red chevron marks each living enemy your crew can see, since at this range a tank is only a few pixels. Guns turn and elevate at limited speed (elevation -8 to +20 degrees), the turret turns a full circle, and the hull gun only swings 10 degrees to each side, so you have to turn the tank to aim it further. In a crew view you look through the part itself: the picture pans when the cursor nears the edge of the opening, and a gun sight follows its gun.
+The crosshair follows the cursor. A message appears when the selected gun reaches a movement limit. A ring per gun shows where its shell would land (in the gunner's view the reticle does that; a rangefinder keeps the ring too). A red chevron marks each living enemy your crew can see, since at this range a tank is only a few pixels. In views 1–3, aim follows the cursor immediately. View 4 keeps the simulated turn speed. All views keep the same movement limits. Elevation ranges from -8 to +20 degrees. The turret turns a full circle. The hull gun swings 10 degrees to each side. In a crew view you look through the part itself: the picture pans when the cursor nears the edge of the opening, and a gun sight follows its gun.
 
 Builder:
 
@@ -69,7 +100,7 @@ Builder:
 - Faces are classed front, side, rear, top or bottom from their direction (and cheek for the cut corners), and each class has its own thickness slider (10 to 200 mm; bottom uses the top value, an unset cheek the front value; the superstructure uses the hull's values). The hull and the turret have their own sets. Armor mass, and so cost and speed, follows plate area times thickness.
 - Running gear: 3 to 8 road wheels per side, wheel radius, style (large, bogie, interleaved: they trade mass, speed cap and grip), drive sprocket front or rear, track width (grip against weight), and the track end wheels you can drag. Wheels that do not fit the hull length are rejected.
 - Internals are cylinders that must lie fully inside the solid: exactly one engine (cylinders, bore and stroke set power, size, mass, fuel burn), at least one fuel tank (length, radius; litres set range) and at least one ammo rack (rounds). Ammo racks may also sit in the turret. Parts may not overlap, and shrinking the hull around a part turns the design invalid with a message naming it.
-- Guns: caliber, barrel length (in calibers) and mantlet thickness set penetration, reload, shell speed, mass and cost. The turret gun sits in a turret placed on the deck (the ring must fit the deck). The hull gun (casemate) is fixed in the front plate. At least one gun is required; the turret turns more slowly as it gets heavier. Mass and cost of every part follow the formulas in `src/tank/parts.ts` and `src/tank/design.ts`.
+- Guns: caliber, barrel length (in calibers) and mantlet thickness set penetration, reload, shell speed, mass and cost. The turret gun sits in a turret placed on the deck (the ring must fit the deck). The hull gun (casemate) is fixed in the front plate. At least one gun is required; in view 4, the turret turns more slowly as it gets heavier. Mass and cost of every part follow the formulas in `src/tank/parts.ts` and `src/tank/design.ts`.
 - The Performance list shows cost against the budget, weight, power, power to weight, top speed, range, effective front, side and rear armor, each gun's penetration and reload, turret turn rate and rounds. Problems appear under Check, and Fight stays disabled while the design is invalid or over budget.
 
 ## Seeing
@@ -122,7 +153,7 @@ Concealment shortens the range at which every part of an observer can see a tank
 - A tank is destroyed by an ammo explosion, or when it can neither move nor fire. The HUD says what happened to each shot ("Bounced", "Ricochet", "Penetrated: engine"), shows each component's state, ammo and fuel, so you can see what to redesign.
 - Tanks collide with the ground, stones and walls, and push each other apart with a soft spring instead of rigid contact (rigid hull-on-hull contact launched them in the air).
 
-## Budgets and levels
+## Practice budgets and levels
 
 Every design has a cost from armor mass, engine power, guns, running gear, fuel, ammunition and optics. Designs saved before optics existed get a set of default parts when loaded, which adds a few hundred to their cost. A design must be valid and cost no more than the level's budget to enter it. The level screen disables a level and says why (locked, invalid, or over budget with both numbers). The builder shows the cost against the next unbeaten level's budget. Beating a level unlocks the next, and progress is saved in localStorage.
 
@@ -134,10 +165,10 @@ Every design has a cost from armor mass, engine power, guns, running gear, fuel,
 
 Enemies are ordinary designs built from the same parameters; the light tank on level 2 and the medium tank on level 3 carry smoke. The starting Scout (cost 3156) is meant to win level 1 and to struggle on level 3. Headless fights in `tests/tank/balance.test.ts` check that each level can be won with a recommended design inside its budget.
 
-## The battlefield
+## Practice maps
 
 - Each map is 1000 x 1000 m with rock clusters, tree lines and groves, laid out the same way each time; grass and pebbles grow round the camera. Level 2 has long ridges (up to 15 m) and a wide valley between the two sides, gentle enough to drive over; levels 1 and 3 are flat, and level 3 adds sandbag walls.
-- Big stones block tanks and shells, so they are cover. Grass and pebbles are decoration.
+- Trees and bushes fall in one hit. Rocks take two to four hits, village houses take three, and city buildings take five to seven. The combat feed shows how many hits remain. You can drive over the rubble. Grass and pebbles are decoration.
 - Bushes grow in clumps across every map and round each start, off the straight lines to the enemies. You drive and shoot through them.
 - Trees block nothing. A tank that drives into one, or a shell that passes through it, knocks it down.
 - Enemies open fire from up to 550 m, try to fight at about 300 m and aim worse the farther you are.
@@ -152,7 +183,8 @@ src/tank/       pure model, no Three or Rapier: types, convex geometry, parts an
 src/sim/        Rapier world, tank bodies and driving, guns and shells, enemy controller
 src/render/     Three.js tank meshes (tankMesh.ts, partMesh.ts, camoMesh.ts, paint.ts), smoke and the battlefield (scenery.ts)
 src/ui/         builder (model, shape editors, 3D editing, internals views), fight screen, HUD
-src/app.ts      screen flow (menu, builder, levels, fight, result); `window.__game` test hook
+src/rivalry.ts  profiles, scouting reports, weather and daily results
+src/app.ts      screen flow (menu, rivalry, builder, levels, fight, result); `window.__game` test hook
 src/devTank.ts  the /?dev=tank page
 tests/          Vitest unit tests and headless balance fights
 e2e/            Playwright tests
@@ -161,7 +193,7 @@ docs/           design specs and implementation plans
 
 ## Known limitations
 
-- No curved armor, shell types, individual crew members, night, weather or radios, no multiple turrets or more than one hull gun, and designs saved by the old grid builder are not read.
+- No curved armor, shell types, individual crew members, night or radios, no multiple turrets or more than one hull gun, and designs saved by the old grid builder are not read.
 - The AI does not path-find; it drives toward you, so walls and stones are kept off the straight lines from your start to the enemies.
 - The arena ends 480 m from the middle for tanks (a tank that leaves it is put back).
 - Tank-on-tank contact is a soft push on the ground footprint: tanks cannot stack, climb or interlock, and a heavy tank can slowly shove a light one.

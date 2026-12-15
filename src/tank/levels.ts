@@ -16,6 +16,7 @@ export interface EnemySpec {
 
 export interface ObstacleSpec {
   kind: 'box' | 'ramp';
+  roof?: { rise: number; across: boolean };
   center: V3;
   /** Half extents in metres. */
   half: V3;
@@ -27,7 +28,7 @@ export interface ObstacleSpec {
 export interface LevelDef {
   id: 1 | 2 | 3;
   name: string;
-  terrain: 'flat' | 'hills' | 'cover';
+  terrain: 'flat' | 'hills' | 'wooded' | 'village' | 'cover';
   /** Money the player's design may cost at most. */
   budget: number;
   /** Fixes the layout of stones and trees (see scenery.ts). */

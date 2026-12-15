@@ -1,3 +1,7 @@
+import { advance, duel, profiles, rallyScout, regionalLevel, type Region, type Profile } from './rivalry';
+import { season } from './ui/season';
+import { title } from './ui/title';
+import { audio } from './ui/sound';
 import { mountBuilder } from './ui/builder';
 import { startFight, type FightHandle } from './ui/fight';
 import { showResult } from './ui/hud';
@@ -8,7 +12,7 @@ import { scoutPreset } from './tank/presets';
 import { loadProgress, saveProgress, type Progress } from './tank/storage';
 import type { Design } from './tank/types';
 
-export type Screen = 'menu' | 'builder' | 'levels' | 'fight' | 'result';
+export type Screen = 'season' | 'menu' | 'builder' | 'levels' | 'fight' | 'result';
 
 /**
  * Test hook installed as `window.__game` by startApp:
@@ -49,6 +53,7 @@ function mk<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, cls?: 
 }
 
 export function startApp(root: HTMLElement, store?: Storage): { dispose(): void } {
+  const book = profiles(store);
   let progress: Progress = loadProgress(store);
   let design: Design = scoutPreset();
   let screen: Screen = 'menu';
@@ -87,17 +92,37 @@ export function startApp(root: HTMLElement, store?: Storage): { dispose(): void 
     leave();
     screen = 'menu';
     const w = wrapper();
-    const s = mk('div', undefined, 'app-screen');
-    s.append(mk('h1', 'Tank Assembly'), mk('div', 'Build a tank. Win the fight.', 'sub'));
-    const b = mk('button', 'Start');
-    b.dataset.testid = 'start';
-    b.addEventListener('click', showBuilder);
-    s.appendChild(b);
-    w.appendChild(s);
-    disposeScreen = () => w.remove();
+    const active = book.list[0];
+    const stopScene = title(
+      w,
+      active ? 1 + active.wins + active.losses + active.draws : 0,
+      audio.enabled,
+      () => audio.toggle(),
+      (region) => beginFight(1, false, scoutPreset(), undefined, region),
+      store,
+    );
+    w.querySelector<HTMLButtonElement>('[data-testid=career]')!.onclick = showSeason;
+    w.querySelector<HTMLButtonElement>('[data-testid=start]')!.onclick = () => showBuilder();
+    w.querySelector<HTMLButtonElement>('[data-testid=rally]')!.onclick = () => beginFight(2, true, rallyScout());
+    disposeScreen = () => {
+      stopScene();
+      w.remove();
+    };
   }
 
-  function showBuilder(): void {
+  function showSeason(): void {
+    leave();
+    screen = 'season';
+    const w = wrapper();
+    disposeScreen = () => w.remove();
+    season(w, book, {
+      menu: showMenu,
+      edit: showBuilder,
+      play: (p) => beginFight(1, false, p.tank, p),
+    });
+  }
+
+  function showBuilder(profile?: Profile): void {
     leave();
     screen = 'builder';
     const w = wrapper();
@@ -105,9 +130,27 @@ export function startApp(root: HTMLElement, store?: Storage): { dispose(): void 
     guarded(() => {
       const h = mountBuilder(w, {
         store,
-        initial: design,
-        budget: nextLevel().budget,
+        initial: profile?.tank ?? design,
+        budget: profile?.budget ?? nextLevel().budget,
+        rivalry: !!profile,
+        onMenu: profile
+          ? showSeason
+          : (d) => {
+              design = d;
+              showMenu();
+            },
+        onRally: profile
+          ? undefined
+          : (d) => {
+              design = d;
+              beginFight(2, true);
+            },
         onFight: (d) => {
+          if (profile) {
+            book.select({ ...profile, tank: d });
+            showSeason();
+            return;
+          }
           design = d;
           showLevels();
         },
@@ -124,7 +167,7 @@ export function startApp(root: HTMLElement, store?: Storage): { dispose(): void 
     screen = 'levels';
     const w = wrapper();
     const s = mk('div', undefined, 'app-screen');
-    s.appendChild(mk('h2', 'Select level'));
+    s.appendChild(mk('h2', 'Practice fights'));
     s.appendChild(mk('div', `${design.name}: cost ${computeStats(design).cost}`, 'sub'));
     for (const l of LEVELS) {
       const done = progress.levelsCompleted >= l.id;
@@ -144,15 +187,15 @@ export function startApp(root: HTMLElement, store?: Storage): { dispose(): void 
     }
     const back = mk('button', 'Back to builder');
     back.dataset.testid = 'back-builder';
-    back.addEventListener('click', showBuilder);
+    back.addEventListener('click', () => showBuilder());
     s.appendChild(back);
     w.appendChild(s);
     disposeScreen = () => w.remove();
   }
 
-  function beginFight(id: number): void {
+  function beginFight(id: number, rally = false, vehicle = design, profile?: Profile, region?: Region): void {
     const level = LEVELS.find((l) => l.id === id);
-    if (!level || canEnter(level, design, progress) !== null) return;
+    if (!level || (!profile && !rally && canEnter(level, vehicle, progress) !== null)) return;
     leave();
     screen = 'fight';
     const w = wrapper();
@@ -160,25 +203,60 @@ export function startApp(root: HTMLElement, store?: Storage): { dispose(): void 
     disposeScreen = () => w.remove();
     guarded(() => {
       fight = startFight(w, {
-        design: cloneDesign(design),
-        level,
-        onEnd: ({ won }) => {
+        design: cloneDesign(vehicle),
+        region,
+        onMenu: showMenu,
+        level: profile
+          ? duel(profile)
+          : region
+            ? regionalLevel(region, level.seed)
+            : rally
+              ? { ...level, enemies: [], playerStart: [0, 0.6, 0] }
+              : level,
+        rally,
+        store,
+        profile,
+        restart: () => beginFight(id, rally, vehicle),
+        onEnd: ({ won, summary, seen, otherSeen, fallen, ruins, finish }) => {
           screen = 'result';
-          if (won) {
+          if (profile) {
+            const updated = advance(profile, finish === 'draw' ? 'draw' : won, seen, otherSeen, fallen, ruins);
+            book.select(updated);
+            resultHandle = showResult(w, {
+              won,
+              finish,
+              hasNext: false,
+              nextBlocked: null,
+              daily:
+                (finish === 'draw' ? 'No victory bonus. ' : (won ? 'Fox' : 'You') + ' earned 450 credits. ') +
+                (book.saved ? '' : 'Progress is in memory only. ') +
+                'Last sighting of Fox  /  ' +
+                updated.report,
+              onNext: showSeason,
+              onRetry: showSeason,
+              onBuilder: showSeason,
+              onMenu: showMenu,
+            });
+            return;
+          }
+          if (won && !rally) {
             progress = completeLevel(progress, id);
             saveProgress(progress, store);
           }
           const next = LEVELS.find((l) => l.id === id + 1);
           resultHandle = showResult(w, {
             won,
-            hasNext: !!next,
-            nextBlocked: next ? canEnter(next, design, progress) : null,
-            onRetry: () => beginFight(id),
-            onNext: () => beginFight(id + 1),
-            onBuilder: showBuilder,
+            summary,
+            finish,
+            hasNext: !rally && !!next,
+            nextBlocked: next ? canEnter(next, vehicle, progress) : null,
+            onRetry: () => beginFight(id, rally, vehicle, undefined, region),
+            onMenu: showMenu,
+            onNext: () => beginFight(id + 1, false, vehicle),
+            onBuilder: () => showBuilder(),
           });
         },
-        onExit: showBuilder,
+        onExit: profile ? showSeason : () => showBuilder(),
       });
       const f = fight;
       disposeScreen = () => {
