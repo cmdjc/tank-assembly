@@ -1,7 +1,7 @@
 // Helpers for a design's turrets. A turret stands on the hull deck (parent null) or on another turret.
 import { boundsOf, hullSolids, topAt, topOfSolids, turretSolidById } from './geometry';
 import type { Solid } from './geometry';
-import type { Design, Gun, GunSlot, PartBody, Turret, V3 } from './types';
+import type { Design, GunSlot, PartBody, Turret, V3 } from './types';
 
 export const turretsOf = (d: Design): readonly Turret[] => d.turrets;
 
@@ -81,8 +81,6 @@ export const highestRoof = (d: Design): TurretRoof | null => turretRoofs(d).redu
 /** The id given to a design's first turret, and to the one the builder adds to a turretless tank. */
 export const FIRST_TURRET_ID = 't1';
 
-// Stopgap for code that still handles one turret: it treats every turret body or slot as "the turret".
-
 /** True for a body that is a turret rather than the hull or the superstructure. */
 export const isTurretBody = (body: PartBody): boolean => body !== 'hull' && body !== 'upper';
 
@@ -94,6 +92,3 @@ export const gunKey = (slot: GunSlot): 'turret' | 'casemate' => (isTurretSlot(sl
 
 /** The id of the first turret, or the one a turret added to this design would get. */
 export const firstTurretId = (d: Design): string => d.turrets[0]?.id ?? FIRST_TURRET_ID;
-
-/** The gun in a slot: the first turret's for any turret slot, else the casemate's. */
-export const slotGun = (d: Design, slot: GunSlot): Gun | undefined => (isTurretSlot(slot) ? d.turrets[0]?.gun : d.casemate?.gun);
