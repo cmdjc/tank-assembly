@@ -19,7 +19,7 @@ import { foliageSpec, MAX_FOLIAGE, MAX_PAINT_COLORS, NET_SPECS, netParts, SMOKE_
 import { hasGun, onSurface, partName } from './mounting';
 import { isTurretBody, isTurretSlot, parentChain, sponsonSlot, sponsonsOf, turretById, turretSlot, turretsOf } from './turrets';
 import { partSpec } from './optics';
-import { endsFit, runningLayout, trackCircles, trackExtra, trackLoop, TRACK_GAP, TRACK_THICKNESS, wrapTrackLength } from './running';
+import { endsFit, runningLayout, trackCircles, trackExtra, trackLoop, TRACK_GAP, TRACK_THICKNESS, wrapLoop, wrapTrackLength } from './running';
 import { ammoSpec, engineSpec, fuelSpec, gunSpec, size } from './parts';
 import { LIMITS, MAX_TURRETS, type Armor, type Cheek, type Design, type Gun, type GunSlot, type Internal, type Mountable, type Part, type Running, type Shape, type Sponson, type V3 } from './types';
 
@@ -397,6 +397,7 @@ function checkTurrets(errors: string[], d: Design, hull: Solid[]): void {
   const seen = new Set<string>();
   for (const t of turrets) {
     if (seen.has(t.id)) errors.push(`Turret "${t.id}" shares its id with another turret.`);
+    if (t.id.startsWith('sponson-')) errors.push(`Turret id "${t.id}" is reserved for sponson guns.`);
     seen.add(t.id);
   }
   const reported = new Set<string>();
@@ -455,8 +456,13 @@ function overlapsTrackLoop(loop: [number, number][], z: [number, number], y: [nu
 function checkSponsons(errors: string[], d: Design, hull: Solid[]): void {
   const list = sponsonsOf(d);
   const box = boundsOf(hull);
-  const layout = box ? runningLayout(d.running, box.min, box.max) : null;
-  const loop = layout ? trackLoop(trackCircles(layout).map((c) => ({ ...c, r: c.r + TRACK_THICKNESS }))) : null;
+  const layout = box ? runningLayout(d.running, box.min, box.max, d.hull.shape) : null;
+  // A wrap track follows the hull profile; a wheeled one runs round its wheels.
+  const loop: [number, number][] | null = !layout
+    ? null
+    : d.running.style === 'wrap'
+      ? wrapLoop(d.hull.shape, TRACK_THICKNESS).map((p): [number, number] => [p.z, p.y])
+      : trackLoop(trackCircles(layout).map((c) => ({ ...c, r: c.r + TRACK_THICKNESS })));
   for (const side of ['left', 'right'] as const) {
     if (list.filter((s) => s.side === side).length > 1) errors.push(`Two sponsons on the ${side} side; only one per side is allowed.`);
   }

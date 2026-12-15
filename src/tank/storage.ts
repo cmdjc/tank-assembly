@@ -228,7 +228,8 @@ function turretList(r: Rec, old: boolean): Turret[] {
   return r.turrets.map((v) => {
     const t = rec(v);
     const parent = t.parent === null ? null : id(t.parent, new Set());
-    return turret(t, id(t.id, ids), parent);
+    const tid = id(t.id, ids);
+    return tid.startsWith('sponson-') ? bad() : turret(t, tid, parent); // those ids name sponson gun slots
   });
 }
 
