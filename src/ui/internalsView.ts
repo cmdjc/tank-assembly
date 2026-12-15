@@ -1,7 +1,8 @@
 // SVG side or top view for the Internals tab: the hull outline with every engine, fuel tank and ammo
 // rack as a draggable box. Front is to the right; in the top view up is the tank's left (+x).
-import { internalBox, turretPivot } from '../tank/design';
-import { boundsOf, hullSolids, lowerSolid, turretSolidOf, upperSolid, type Solid } from '../tank/geometry';
+import { internalBox } from '../tank/design';
+import { turretOriginOf } from '../tank/turrets';
+import { boundsOf, hullSolids, lowerSolid, turretSolidById, upperSolid, type Solid } from '../tank/geometry';
 import { runningLayout } from '../tank/running';
 import type { Design, Internal, V3 } from '../tank/types';
 import { hullOutline, type BuilderModel } from './builderModel';
@@ -137,14 +138,15 @@ export function createInternalsView(
     const [lower, upper] = [lowerSolid(d), upperSolid(d)];
     if (lower) polygon(outline(lower), 'shape');
     if (upper) polygon(outline(upper), 'shape upper');
-    const pivot = turretPivot(d);
-    const turret = turretSolidOf(d);
-    if (pivot && turret) polygon(outline(turret, pivot), 'ghost');
+    for (const t of d.turrets) {
+      const solid = turretSolidById(d, t.id);
+      if (solid) polygon(outline(solid, turretOriginOf(d, t.id)), 'ghost');
+    }
 
     const errors = model.errors();
     for (const i of d.internals) {
       const b = internalBox(i, d);
-      const off = i.mount !== 'hull' ? pivot : [0, 0, 0];
+      const off = i.mount !== 'hull' ? turretOriginOf(d, i.mount) : [0, 0, 0];
       if (!off || ![...b.min, ...b.max].every(Number.isFinite)) continue;
       const a = side ? 1 : 0;
       const [x0, y1] = toPx(b.min[2] + off[2], b.min[a] + off[a]);
