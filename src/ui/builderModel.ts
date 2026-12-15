@@ -1,12 +1,13 @@
 // The builder's state and edit rules; no DOM.
-import { FIRST_TURRET_ID, firstTurretId, isTurretBody, turretSlot, turretsOf } from '../tank/turrets';
+import { FIRST_TURRET_ID, firstTurretId, isTurretBody, parentChain, turretById, turretOriginOf, turretSlot, turretsOf } from '../tank/turrets';
 import { MAX_FOLIAGE, MAX_PAINT_COLORS, netParts } from '../tank/camo';
 import { cloneDesign, computeStats, internalFits, ringFits, validate, type Stats } from '../tank/design';
-import { defaultParts, hasGun, mountPoint, resnapParts, snapToSurface, type PartChoices } from '../tank/mounting';
-import { boundsOf, buildSolid, hullSolids, raySolids, turretSolidOf } from '../tank/geometry';
+import { defaultParts, hasGun, mountPoint, partName, resnapParts, snapToSurface, type PartChoices } from '../tank/mounting';
+import { boundsOf, buildSolid, hullSolids, raySolids, turretSolidById, type Solid } from '../tank/geometry';
 import { endsFit } from '../tank/running';
 import {
   LIMITS,
+  MAX_TURRETS,
   type Cheek,
   type CupolaType,
   type Design,
@@ -22,6 +23,7 @@ import {
   type ShapePoint,
   type SightType,
   type SmokeType,
+  type Turret,
   type V3,
   type ViewportType,
 } from '../tank/types';
@@ -35,20 +37,25 @@ export type UiGun = 'turret' | 'casemate';
 export type PartSlot = 'driver' | 'cupola' | UiGun;
 
 /** The slot the gun is stored under: the first turret's id, or 'casemate'. */
-const slotOf = (d: Design, gun: UiGun): GunSlot => (gun === 'turret' ? turretSlot(firstTurretId(d)) : 'casemate');
+const slotOf = (d: Design, gun: UiGun, turretId?: string | null): GunSlot =>
+  gun === 'turret' ? turretSlot(pickTurret(d, turretId)?.id ?? firstTurretId(d)) : 'casemate';
 
-export const partIn = (d: Design, slot: PartSlot): Part | undefined =>
-  d.parts.find((p) => (slot === 'driver' || slot === 'cupola' ? p.kind === slot : p.kind === 'sight' && p.gun === slotOf(d, slot)));
+/** The turret with this id, else the first one: what a turret edit acts on when nothing valid is selected. */
+export const pickTurret = (d: Design, id?: string | null): Turret | undefined => (id ? turretById(d, id) : undefined) ?? d.turrets[0];
+
+/** The part in a slot; the 'turret' sight is the one of turret `turretId` (default: the first). */
+export const partIn = (d: Design, slot: PartSlot, turretId?: string | null): Part | undefined =>
+  d.parts.find((p) => (slot === 'driver' || slot === 'cupola' ? p.kind === slot : p.kind === 'sight' && p.gun === slotOf(d, slot, turretId)));
 
 /** A part for an empty slot, on this design's armor; `type` defaults to the usual one. */
-function newPart(d: Design, slot: PartSlot, type?: Part['type']): Part | undefined {
+function newPart(d: Design, slot: PartSlot, type?: Part['type'], turretId?: string | null): Part | undefined {
   const choices: PartChoices = {
     driver: slot === 'driver' ? (type as ViewportType | undefined) : undefined,
     cupola: slot === 'cupola' ? (type as CupolaType | undefined) : undefined,
     turretSight: slot === 'turret' ? (type as SightType | undefined) : undefined,
     casemateSight: slot === 'casemate' ? (type as SightType | undefined) : undefined,
   };
-  return partIn({ ...d, parts: defaultParts(d, choices) }, slot);
+  return partIn({ ...d, parts: defaultParts(d, choices) }, slot, turretId);
 }
 
 /** Colours a pattern takes when it has too few of its own: dark green and earth brown. */
@@ -85,7 +92,7 @@ const BUNCH_GAP = 0.5;
 function freeSpot(d: Design, bunch: Foliage): Mount | null {
   const box = boundsOf(hullSolids(d));
   if (!box) return null;
-  const turret = turretSolidOf(d);
+  const turret = turretSolidById(d, firstTurretId(d));
   const turretBox = turret && boundsOf([turret]);
   const taken = [...d.foliage, ...d.parts].map((x) => mountPoint(d, x.mount));
   let best: Mount | null = null;
@@ -124,18 +131,21 @@ function withFreeId<T extends Part | Foliage>(d: Design, part: T): T {
 export const mountable = (d: Design, id: string): Mountable | undefined =>
   d.parts.find((p) => p.id === id) ?? d.foliage.find((f) => f.id === id);
 
+const stashKey = (d: Design, slot: PartSlot, turretId?: string | null): string =>
+  slot === 'turret' ? `turret:${pickTurret(d, turretId)?.id ?? FIRST_TURRET_ID}` : slot;
+
 export const clampTo = (v: number, key: string): number => Math.min(Math.max(v, LIMITS[key][0]), LIMITS[key][1]);
 
-export const shapeOf = (d: Design, target: ShapeTarget): Shape | null =>
-  target === 'hull' ? d.hull.shape : target === 'upper' ? d.hull.upper : (turretsOf(d)[0]?.shape ?? null);
+export const shapeOf = (d: Design, target: ShapeTarget, turretId?: string | null): Shape | null =>
+  target === 'hull' ? d.hull.shape : target === 'upper' ? d.hull.upper : (pickTurret(d, turretId)?.shape ?? null);
 
 /** The stored cheek of a body; zero by zero when it has none. */
-export const cheekOf = (d: Design, target: ShapeTarget): Cheek =>
-  (target === 'hull' ? d.hull.cheek : target === 'upper' ? d.hull.upperCheek : turretsOf(d)[0]?.cheek) ?? { depth: 0, width: 0 };
+export const cheekOf = (d: Design, target: ShapeTarget, turretId?: string | null): Cheek =>
+  (target === 'hull' ? d.hull.cheek : target === 'upper' ? d.hull.upperCheek : pickTurret(d, turretId)?.cheek) ?? { depth: 0, width: 0 };
 
-function putCheek(d: Design, target: ShapeTarget, cheek: Cheek | undefined): void {
+function putCheek(d: Design, target: ShapeTarget, cheek: Cheek | undefined, turretId?: string | null): void {
   const [owner, key] =
-    target === 'turret' ? [turretsOf(d)[0], 'cheek' as const] : [d.hull, target === 'hull' ? ('cheek' as const) : ('upperCheek' as const)];
+    target === 'turret' ? [pickTurret(d, turretId), 'cheek' as const] : [d.hull, target === 'hull' ? ('cheek' as const) : ('upperCheek' as const)];
   const o = owner as Partial<Record<typeof key, Cheek>>;
   if (cheek) o[key] = cheek;
   else delete o[key];
@@ -148,13 +158,121 @@ function clampPoint(p: ShapePoint, target: ShapeTarget): ShapePoint {
 
 const finite = (p: Partial<ShapePoint>): boolean => Object.values(p).every((v) => Number.isFinite(v));
 
+
+/** The first free spot that fits (0.1 m grid: low first, then near the centreline, then rear to front). */
+function findInternalSpot(d: Design, proto: Internal, solids: Solid[]): Internal | null {
+  const box = boundsOf(solids);
+  if (!box) return null;
+  const tenth = (v: number): number => Math.round(v * 10);
+  const range = (a: number, b: number): number[] => Array.from({ length: Math.max(0, tenth(b) - tenth(a) + 1) }, (_, k) => (tenth(a) + k) / 10);
+  const xs = range(box.min[0], box.max[0]).sort((a, b) => Math.abs(a) - Math.abs(b) || a - b);
+  for (const y of range(box.min[1], box.max[1])) {
+    for (const x of xs) {
+      for (const z of range(box.min[2], box.max[2])) {
+        for (const axis of ['z', 'x'] as const) {
+          const candidate = { ...proto, axis, pos: [x, y, z] as V3 } as Internal;
+          if (internalFits(d, candidate, solids)) return candidate;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/** The ring radii a new or squeezed turret may take, widest first. */
+const RING_RADII = [0.6, 0.5, 0.45, 0.4, 0.35];
+
+/** True if the turret's ring fits its parent's roof (or the hull deck) and clears the other turrets there. */
+function ringOk(d: Design, t: Turret): boolean {
+  const roof = t.parent === null ? hullSolids(d) : [turretSolidById(d, t.parent)].filter((x): x is Solid => x !== null);
+  if (!roof.length || !ringFits(roof, t.ringZ, t.ringRadius)) return false;
+  return d.turrets.every((o) => o.id === t.id || o.parent !== t.parent || Math.abs(o.ringZ - t.ringZ) >= o.ringRadius + t.ringRadius - 1e-6);
+}
+
+/** A ring position for `t` (its parent set, the rest of `d` as is): its own if it fits, else the nearest ringZ, else a smaller ring. */
+function findRing(d: Design, t: Turret, shrink = true): { ringZ: number; ringRadius: number } | null {
+  const zs = Array.from({ length: 61 }, (_, k) => (k - 30) / 10).sort((a, b) => Math.abs(a - t.ringZ) - Math.abs(b - t.ringZ));
+  for (const ringRadius of shrink ? [t.ringRadius, ...RING_RADII.filter((r) => r < t.ringRadius)] : [t.ringRadius]) {
+    for (const ringZ of [t.ringZ, ...zs]) {
+      if (ringOk(d, { ...t, ringZ, ringRadius })) return { ringZ, ringRadius };
+    }
+  }
+  return null;
+}
+
+/** The turret the builder adds: the first turret's default, scaled to a ring of this radius. */
+function defaultTurret(id: string, parent: string | null, ringZ: number, ringRadius: number): Turret {
+  const k = ringRadius / 0.6;
+  const base: Shape = [
+    { z: 0.75, y: 0, w: 0.65 },
+    { z: 0.5, y: 0.55, w: 0.48 },
+    { z: -0.65, y: 0.55, w: 0.52 },
+    { z: -0.8, y: 0, w: 0.65 },
+  ];
+  return {
+    id,
+    parent,
+    shape: base.map((p) => ({ z: p.z * k, y: p.y * k, w: p.w * k })),
+    ringZ,
+    ringRadius,
+    armor: { front: 40, side: 25, rear: 20, top: 12 },
+    gun: { caliber: 50, length: 45, mantlet: 45 },
+    gunY: 0.28 * k,
+  };
+}
+
+const NETS_WITHOUT_TURRET: Record<NetCover, NetCover> = { none: 'none', hull: 'hull', turret: 'none', both: 'hull' };
+
+/** Takes turret `id` out of the draft and fixes up what stood on, in or on it; notes say what happened. */
+function takeOutTurret(draft: Design, id: string, notes: string[]): void {
+  const t = turretById(draft, id)!;
+  const home = t.parent ?? 'hull';
+  // Cupola and foliage keep their place in hull space and land on the nearest armor of the new home.
+  const carried = [...draft.parts, ...draft.foliage].filter((m) => m.mount.body === id && (m.kind === 'cupola' || m.kind === 'foliage'));
+  for (const m of carried) {
+    const at = mountPoint(draft, m.mount);
+    const origin = t.parent === null ? ([0, 0, 0] as V3) : turretOriginOf(draft, t.parent);
+    m.mount = { ...m.mount, body: home, pos: [at[0] - origin[0], at[1] - origin[1], at[2] - origin[2]] };
+  }
+  if (carried.length) notes.push(`${carried.length === 1 ? partName(carried[0]) : `${carried.length} parts`} moved to ${t.parent === null ? 'the hull' : `turret "${t.parent}"`}.`);
+  const children = draft.turrets.filter((c) => c.parent === id);
+  children.forEach((c) => (c.parent = t.parent));
+  draft.turrets = draft.turrets.filter((x) => x.id !== id);
+  draft.parts = draft.parts.filter((p) => p.kind !== 'sight' || p.gun !== id);
+  const racks = draft.internals.filter((i) => i.mount === id);
+  draft.internals = draft.internals.filter((i) => i.mount !== id);
+  for (const rack of racks) {
+    const spot = findInternalSpot(draft, { ...rack, mount: 'hull' }, hullSolids(draft));
+    if (spot) {
+      draft.internals.push(spot);
+      notes.push(`Ammo rack "${rack.id}" moved to the hull.`);
+    } else {
+      notes.push(`Ammo rack "${rack.id}" had no room in the hull and was removed.`);
+    }
+  }
+  for (const c of children) {
+    if (ringOk(draft, c)) continue;
+    const spot = findRing(draft, c);
+    if (spot) {
+      Object.assign(turretById(draft, c.id)!, spot);
+      notes.push(`Turret "${c.id}" was moved to fit.`);
+    } else {
+      notes.push(`Turret "${c.id}" no longer fit and was removed too.`);
+      takeOutTurret(draft, c.id, notes);
+    }
+  }
+  if (!draft.turrets.length) draft.nets = NETS_WITHOUT_TURRET[draft.nets];
+}
+
 export class BuilderModel {
   private current: Design;
   private past: Design[] = [];
   private future: Design[] = [];
   private dragStart: Design | null = null;
   /** Parts last taken off, to be put back as they were; null: that slot was left empty. */
-  private stash: Partial<Record<PartSlot, Part | null>> = {};
+  private stash: Record<string, Part | null | undefined> = {};
+  /** The turret the turret tab and turret edits act on; null until one is chosen (then the first). */
+  private selected: string | null = null;
   /** Where the cupola was on a removed turret, and where on the hull it went. */
   private cupolaMoved: { from: Mount; to: Mount } | null = null;
   /** The foliage that came off with the last turret. */
@@ -169,6 +287,28 @@ export class BuilderModel {
   /** Replaced, never mutated, by every edit. */
   get design(): Design {
     return this.current;
+  }
+
+  /** The id of the turret that turret edits act on: the chosen one, else the first; null with no turret. */
+  get selectedTurretId(): string | null {
+    return pickTurret(this.current, this.selected)?.id ?? null;
+  }
+
+  /** False, and no change, for an unknown id. */
+  selectTurret(id: string): boolean {
+    if (!turretById(this.current, id)) return false;
+    this.selected = id;
+    return true;
+  }
+
+  /** The selected turret of `d` (default: the current design). */
+  turretIn(d: Design = this.current): Turret | undefined {
+    return pickTurret(d, this.selected);
+  }
+
+  /** The part in a slot; the 'turret' sight is the selected turret's. */
+  partFor(slot: PartSlot): Part | undefined {
+    return partIn(this.current, slot, this.selected);
   }
 
   get canUndo(): boolean {
@@ -188,7 +328,7 @@ export class BuilderModel {
   }
 
   movePoint(target: ShapeTarget, index: number, patch: Partial<ShapePoint>): boolean {
-    const point = shapeOf(this.current, target)?.[index];
+    const point = shapeOf(this.current, target, this.selected)?.[index];
     if (!point || !finite(patch)) return false;
     const next = clampPoint({ ...point, ...patch }, target);
     return this.reshape(target, (shape) => shape.map((p, i) => (i === index ? next : p)));
@@ -196,7 +336,7 @@ export class BuilderModel {
 
   /** Sets the half widths of several points at once (a dragged side edge); all or nothing. */
   setWidths(target: ShapeTarget, indices: number[], widths: number[]): boolean {
-    const shape = shapeOf(this.current, target);
+    const shape = shapeOf(this.current, target, this.selected);
     if (!shape || !widths.every(Number.isFinite) || indices.some((i) => !shape[i])) return false;
     const key = target === 'turret' ? 'turretW' : 'hullW';
     return this.reshape(target, (s) =>
@@ -210,12 +350,12 @@ export class BuilderModel {
   }
 
   removePoint(target: ShapeTarget, index: number): boolean {
-    if (!shapeOf(this.current, target)?.[index]) return false;
+    if (!shapeOf(this.current, target, this.selected)?.[index]) return false;
     return this.reshape(target, (shape) => shape.filter((_, i) => i !== index));
   }
 
   cheek(target: ShapeTarget): Cheek {
-    return cheekOf(this.current, target);
+    return cheekOf(this.current, target, this.selected);
   }
 
   /**
@@ -224,10 +364,10 @@ export class BuilderModel {
    * as long as that gesture lasts. False if there is no such body or a value is not finite.
    */
   setCheek(target: ShapeTarget, patch: Partial<Cheek>): boolean {
-    const shape = shapeOf(this.current, target);
+    const shape = shapeOf(this.current, target, this.selected);
     if (!shape || !Object.values(patch).every((v) => Number.isFinite(v))) return false;
-    const before = cheekOf(this.dragStart ?? this.current, target);
-    const next = { ...cheekOf(this.current, target), ...patch };
+    const before = cheekOf(this.dragStart ?? this.current, target, this.selected);
+    const next = { ...cheekOf(this.current, target, this.selected), ...patch };
     if (patch.depth === undefined && before.depth === 0 && patch.width !== undefined) next.depth = patch.width;
     if (patch.width === undefined && before.width === 0 && patch.depth !== undefined) next.width = patch.depth;
     const zs = shape.map((p) => p.z);
@@ -237,7 +377,7 @@ export class BuilderModel {
       width: limit(next.width, Math.max(...shape.map((p) => p.w))),
     };
     const draft = cloneDesign(this.current);
-    putCheek(draft, target, cheek.depth > 0 || cheek.width > 0 ? cheek : undefined);
+    putCheek(draft, target, cheek.depth > 0 || cheek.width > 0 ? cheek : undefined, this.selected);
     this.commit(draft);
     return true;
   }
@@ -261,11 +401,11 @@ export class BuilderModel {
   /** Barrel length in calibers, clamped to the limits. False if the slot is empty or the value not finite. */
   setGunLength(slot: UiGun, calibers: number): boolean {
     if (!Number.isFinite(calibers)) return false;
-    const gun = slot === 'turret' ? turretsOf(this.current)[0]?.gun : this.current.casemate?.gun;
+    const gun = slot === 'turret' ? this.turretIn()?.gun : this.current.casemate?.gun;
     if (!gun) return false;
     const length = clampTo(calibers, 'gunLength');
     const draft = cloneDesign(this.current);
-    (slot === 'turret' ? turretsOf(draft)[0].gun : draft.casemate!.gun).length = length;
+    (slot === 'turret' ? this.turretIn(draft)!.gun : draft.casemate!.gun).length = length;
     this.commit(draft);
     return true;
   }
@@ -289,15 +429,17 @@ export class BuilderModel {
    * then rear to front) and returns its id; null, and no change, if there is none.
    * Turret-mounted ones are ammo racks only, in turret coordinates.
    */
-  addInternal(kind: Internal['kind'], mount: 'hull' | 'turret' = 'hull'): string | null {
+  addInternal(kind: Internal['kind'], mount: string = 'hull'): string | null {
     const d = this.current;
-    if (mount === 'turret' && (!turretsOf(d)[0] || kind !== 'ammo')) return null;
-    const solids = mount === 'turret' ? [turretSolidOf(d)].filter((x) => x !== null) : hullSolids(d);
+    // 'turret' is the selected turret; any other name must be a turret id.
+    const turretId = mount === 'hull' ? null : mount === 'turret' ? (this.turretIn()?.id ?? null) : (turretById(d, mount)?.id ?? null);
+    if (mount !== 'hull' && (turretId === null || kind !== 'ammo')) return null;
+    const solids = turretId !== null ? [turretSolidById(d, turretId)].filter((x) => x !== null) : hullSolids(d);
     const box = boundsOf(solids);
     if (!box) return null;
     let n = 1;
     while (d.internals.some((i) => i.id === `${kind}-${n}`)) n++;
-    const base = { id: `${kind}-${n}`, pos: [0, 0, 0] as V3, axis: 'z' as const, mount: mount === 'turret' ? firstTurretId(d) : ('hull' as const) };
+    const base = { id: `${kind}-${n}`, pos: [0, 0, 0] as V3, axis: 'z' as const, mount: turretId ?? ('hull' as const) };
     const proto: Internal =
       kind === 'engine'
         ? { ...base, kind, cylinders: 6, bore: 100, stroke: 110 }
@@ -305,24 +447,32 @@ export class BuilderModel {
           ? { ...base, kind, length: 0.8, radius: 0.2 }
           : { ...base, kind, rounds: 10 };
 
-    const tenth = (v: number): number => Math.round(v * 10);
-    const range = (a: number, b: number): number[] => Array.from({ length: Math.max(0, tenth(b) - tenth(a) + 1) }, (_, k) => (tenth(a) + k) / 10);
-    const xs = range(box.min[0], box.max[0]).sort((a, b) => Math.abs(a) - Math.abs(b) || a - b);
-    for (const y of range(box.min[1], box.max[1])) {
-      for (const x of xs) {
-        for (const z of range(box.min[2], box.max[2])) {
-          for (const axis of ['z', 'x'] as const) {
-            const candidate = { ...proto, axis, pos: [x, y, z] as V3 } as Internal;
-            if (!internalFits(d, candidate, solids)) continue;
-            const draft = cloneDesign(d);
-            draft.internals.push(candidate);
-            this.commit(draft);
-            return candidate.id;
-          }
-        }
-      }
-    }
-    return null;
+    const spot = findInternalSpot(d, proto, solids);
+    if (!spot) return null;
+    const draft = cloneDesign(d);
+    draft.internals.push(spot);
+    this.commit(draft);
+    return spot.id;
+  }
+
+  /**
+   * Moves an internal into the hull or a turret (ammo racks only go in turrets), to the first spot that
+   * fits there. False, and no change, for an unknown internal or turret, an engine or tank bound for a
+   * turret, or no room.
+   */
+  setInternalMount(id: string, mount: string): boolean {
+    const d = this.current;
+    const item = d.internals.find((i) => i.id === id);
+    const turret = mount === 'hull' ? null : turretById(d, mount);
+    if (!item || (mount !== 'hull' && (!turret || item.kind !== 'ammo'))) return false;
+    const solids = turret ? [turretSolidById(d, turret.id)].filter((x): x is Solid => x !== null) : hullSolids(d);
+    const rest = { ...d, internals: d.internals.filter((i) => i.id !== id) };
+    const spot = findInternalSpot(rest, { ...item, mount: turret?.id ?? 'hull' }, solids);
+    if (!spot) return false;
+    const draft = cloneDesign(d);
+    draft.internals = draft.internals.map((i) => (i.id === id ? spot : i));
+    this.commit(draft);
+    return true;
   }
 
   /** Not checked against the hull: a misplaced internal shows up as a validation error. Clamped to ±6 m. */
@@ -342,6 +492,76 @@ export class BuilderModel {
     return true;
   }
 
+
+  /**
+   * Adds a default turret standing on the hull (parent null) or on turret `parent`, on the first ring
+   * position that fits, selects it and returns its id. Null, and no change, at MAX_TURRETS, for an
+   * unknown parent, or when no ring fits there.
+   */
+  addTurret(parent: string | null): string | null {
+    const d = this.current;
+    if (d.turrets.length >= MAX_TURRETS || (parent !== null && !turretById(d, parent))) return null;
+    let n = 1;
+    while (turretById(d, `t${n}`)) n++;
+    const id = `t${n}`;
+    let turret: Turret | null = null;
+    for (const radius of RING_RADII) {
+      const probe = defaultTurret(id, parent, 0, radius);
+      const spot = findRing(d, probe);
+      if (spot && spot.ringRadius === radius) {
+        turret = { ...probe, ringZ: spot.ringZ };
+        break;
+      }
+    }
+    if (!turret) return null;
+    const draft = cloneDesign(d);
+    draft.turrets.push(turret);
+    this.addSight(draft, 'turret', id);
+    this.commit(draft);
+    this.selected = id;
+    return id;
+  }
+
+  /**
+   * Removes a turret. Turrets standing on it move to its parent (and are clamped to fit, or removed
+   * with what they carry if nothing fits); its ammo racks go into the hull if there is room, else go;
+   * its cupola and foliage move to its parent or the hull; its gun sight goes with it. Returns a
+   * sentence saying what happened, or null (and no change) for an unknown id.
+   */
+  removeTurret(id: string): string | null {
+    const d = this.current;
+    if (!turretById(d, id)) return null;
+    if (d.turrets.length === 1) {
+      const carried = d.internals.filter((i) => i.mount !== 'hull').length + d.foliage.filter((f) => isTurretBody(f.mount.body)).length;
+      this.setTurret(false);
+      return `Removed turret "${id}"${carried ? ` with the ${carried} thing${carried === 1 ? '' : 's'} in and on it` : ''}.`;
+    }
+    const draft = cloneDesign(d);
+    const notes: string[] = [];
+    takeOutTurret(draft, id, notes);
+    this.commit(draft);
+    return [`Removed turret "${id}".`, ...notes].join(' ');
+  }
+
+  /**
+   * Stands a turret on the hull (null) or on another turret, keeping its ring radius and moving it along the roof if it must. False, and no change, for
+   * an unknown id, itself, one of its own descendants (a cycle), or a roof the ring does not fit.
+   */
+  setTurretParent(id: string, parent: string | null): boolean {
+    const d = this.current;
+    const t = turretById(d, id);
+    if (!t || (parent !== null && !turretById(d, parent))) return false;
+    if (parent !== null && parentChain(d, parent).some((a) => a.id === id)) return false;
+    const draft = cloneDesign(d);
+    const moved = turretById(draft, id)!;
+    moved.parent = parent;
+    const spot = ringOk(draft, moved) ? null : findRing(draft, moved, false);
+    if (spot) Object.assign(moved, spot);
+    else if (!ringOk(draft, moved)) return false;
+    this.commit(draft);
+    return true;
+  }
+
   /** Adds a default turret on a level part of the deck, or removes it with what is in and on it. */
   setTurret(on: boolean): void {
     const d = this.current;
@@ -349,12 +569,12 @@ export class BuilderModel {
     const draft = cloneDesign(d);
     if (!on) {
       const cupola = partIn(d, 'cupola');
-      this.stash.turret = partIn(d, 'turret') ?? null;
+      this.stash[stashKey(d, 'turret', FIRST_TURRET_ID)] = partIn(d, 'turret', FIRST_TURRET_ID) ?? null;
       draft.turrets = [];
       draft.internals = draft.internals.filter((i) => i.mount === 'hull');
       this.turretFoliage = draft.foliage.filter((f) => isTurretBody(f.mount.body));
       draft.foliage = draft.foliage.filter((f) => !isTurretBody(f.mount.body));
-      const nets: NetCover = d.nets === 'both' ? 'hull' : d.nets === 'turret' ? 'none' : d.nets;
+      const nets = NETS_WITHOUT_TURRET[d.nets];
       this.netsMoved = nets === d.nets ? null : { from: d.nets, to: nets };
       draft.nets = nets;
       this.commit(draft);
@@ -366,24 +586,9 @@ export class BuilderModel {
     const ringRadius = 0.6;
     const zs = Array.from({ length: 41 }, (_, k) => (k - 20) / 10).sort((a, b) => Math.abs(a) - Math.abs(b));
     const ringZ = zs.find((z) => ringFits(solids, z, ringRadius)) ?? 0;
-    draft.turrets = [
-      {
-        id: FIRST_TURRET_ID,
-        parent: null,
-        shape: [
-          { z: 0.75, y: 0, w: 0.65 },
-          { z: 0.5, y: 0.55, w: 0.48 },
-          { z: -0.65, y: 0.55, w: 0.52 },
-          { z: -0.8, y: 0, w: 0.65 },
-        ],
-        ringZ,
-        ringRadius,
-        armor: { front: 40, side: 25, rear: 20, top: 12 },
-        gun: { caliber: 50, length: 45, mantlet: 45 },
-        gunY: 0.28,
-      },
-    ];
-    this.addSight(draft, 'turret');
+    draft.turrets = [defaultTurret(FIRST_TURRET_ID, null, ringZ, ringRadius)];
+    this.selected = FIRST_TURRET_ID;
+    this.addSight(draft, 'turret', FIRST_TURRET_ID);
     // Back onto the turret, unless it has been moved since.
     const cupola = partIn(draft, 'cupola');
     if (cupola && this.cupolaMoved && JSON.stringify(cupola.mount) === JSON.stringify(this.cupolaMoved.to)) {
@@ -418,10 +623,10 @@ export class BuilderModel {
   }
 
   /** A new gun gets the sight it had before, none if it had none, else the usual one. */
-  private addSight(draft: Design, slot: UiGun): void {
-    const before = this.stash[slot];
-    if (before === null || partIn(draft, slot)) return;
-    const sight = before ?? newPart(draft, slot);
+  private addSight(draft: Design, slot: UiGun, turretId: string | null = this.selected): void {
+    const before = this.stash[stashKey(draft, slot, turretId)];
+    if (before === null || partIn(draft, slot, turretId)) return;
+    const sight = before ?? newPart(draft, slot, undefined, turretId);
     if (sight) draft.parts.push(withFreeId(draft, sight));
   }
 
@@ -431,27 +636,27 @@ export class BuilderModel {
    */
   setPart(slot: PartSlot, type: Part['type'] | null): boolean {
     const d = this.current;
-    const old = partIn(d, slot);
+    const old = partIn(d, slot, this.selected);
     if (type === null) {
       if (slot === 'driver' || !old) return false;
-      this.stash[slot] = old;
+      this.stash[stashKey(d, slot, this.selected)] = old;
       const draft = cloneDesign(d);
       draft.parts = draft.parts.filter((p) => p.id !== old.id);
       this.commit(draft);
       return true;
     }
-    if ((slot === 'turret' || slot === 'casemate') && !hasGun(d, slotOf(d, slot))) return false;
+    if ((slot === 'turret' || slot === 'casemate') && !hasGun(d, slotOf(d, slot, this.selected))) return false;
     const draft = cloneDesign(d);
-    const fitted = partIn(draft, slot);
+    const fitted = partIn(draft, slot, this.selected);
     if (fitted) {
       // A sight nobody has moved goes where its new type usually sits.
-      const home = fitted.kind === 'sight' ? newPart(d, slot, fitted.type) : undefined;
+      const home = fitted.kind === 'sight' ? newPart(d, slot, fitted.type, this.selected) : undefined;
       const untouched = home && JSON.stringify(home.mount) === JSON.stringify(fitted.mount);
       fitted.type = type;
-      if (untouched) fitted.mount = newPart(d, slot, type)?.mount ?? fitted.mount;
+      if (untouched) fitted.mount = newPart(d, slot, type, this.selected)?.mount ?? fitted.mount;
     } else {
-      const before = this.stash[slot];
-      const part = before ? { ...before, type } as Part : newPart(d, slot, type);
+      const before = this.stash[stashKey(d, slot, this.selected)];
+      const part = before ? { ...before, type } as Part : newPart(d, slot, type, this.selected);
       if (!part) return false;
       draft.parts.push(withFreeId(draft, part));
     }
@@ -461,12 +666,12 @@ export class BuilderModel {
 
   setPartScale(slot: PartSlot, scale: number): boolean {
     if (!Number.isFinite(scale)) return false;
-    return this.editPart(partIn(this.current, slot)?.id, (p) => void (p.scale = clampTo(scale, 'partScale')));
+    return this.editPart(partIn(this.current, slot, this.selected)?.id, (p) => void (p.scale = clampTo(scale, 'partScale')));
   }
 
   setMagnification(slot: UiGun, magnification: number): boolean {
     if (!Number.isFinite(magnification)) return false;
-    return this.editPart(partIn(this.current, slot)?.id, (p) => {
+    return this.editPart(partIn(this.current, slot, this.selected)?.id, (p) => {
       if (p.kind === 'sight') p.magnification = clampTo(magnification, 'magnification');
     });
   }
@@ -592,8 +797,8 @@ export class BuilderModel {
     const draft = cloneDesign(this.current);
     mutate(draft);
     for (const target of ['hull', 'upper', 'turret'] as const) {
-      const shape = shapeOf(draft, target);
-      const before = shapeOf(this.current, target);
+      const shape = shapeOf(draft, target, this.selected);
+      const before = shapeOf(this.current, target, this.selected);
       if (shape && !buildSolid(shape) && before && buildSolid(before)) return;
     }
     this.commit(draft);
@@ -602,6 +807,7 @@ export class BuilderModel {
   load(d: Design): void {
     this.endDrag();
     this.stash = {};
+    this.selected = null;
     this.cupolaMoved = null;
     this.turretFoliage = [];
     this.netsMoved = null;
@@ -636,14 +842,14 @@ export class BuilderModel {
   }
 
   private reshape(target: ShapeTarget, change: (shape: Shape) => Shape): boolean {
-    const before = shapeOf(this.current, target);
+    const before = shapeOf(this.current, target, this.selected);
     if (!before) return false;
     const shape = change(before);
     if (!buildSolid(shape)) return false;
     const draft = cloneDesign(this.current);
     if (target === 'hull') draft.hull.shape = shape;
     else if (target === 'upper') draft.hull.upper = shape;
-    else turretsOf(draft)[0].shape = shape;
+    else this.turretIn(draft)!.shape = shape;
     this.commit(draft);
     return true;
   }
