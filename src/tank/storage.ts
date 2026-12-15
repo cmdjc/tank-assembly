@@ -116,6 +116,7 @@ function running(v: unknown): Running {
     wheelStyle: oneOf(r.wheelStyle, ['large', 'bogie', 'interleaved'] as const),
     sprocket: oneOf(r.sprocket, ['front', 'rear'] as const),
     trackWidth: num(r.trackWidth, 'trackWidth'),
+    ...(r.style === undefined ? {} : { style: oneOf(r.style, ['wheels', 'wrap'] as const) }),
     ends: { front: end(ends.front), rear: end(ends.rear) },
   };
 }
