@@ -1,6 +1,6 @@
 // Starting tanks. Each call returns a fresh object.
 import { plainCamo } from './camo';
-import { defaultParts, type PartChoices } from './mounting';
+import { defaultParts, snapToSurface, type PartChoices } from './mounting';
 import type { Design, Running, Shape } from './types';
 
 /** A plain-painted design with viewports, a cupola and sights placed on its armor. */
@@ -122,4 +122,48 @@ export function leePreset(): Design {
       { id: 'ammo', kind: 'ammo', pos: [0, 0.45, 0], axis: 'z', mount: 'hull', rounds: 36 },
     ],
   }, { casemateSight: 'periscope' });
+}
+
+/**
+ * Heavy rhomboid tank in the Mark V mould: wrap-around tracks, no turret, a raised commander's cab, a
+ * 57 mm gun in a sponson on each side and an unditching beam. Thin plates and a small engine: slow.
+ */
+export function markVPreset(): Design {
+  const d = withParts({
+    version: 3,
+    name: 'Mark V',
+    hull: {
+      shape: profile(1, [
+        [4, 0.2], [3, 1.6], [-3, 1.6], [-4, 0.2], [-2.5, 0], [2.5, 0],
+      ]),
+      // The cab sits on the roof, rear half.
+      upper: profile(0.8, [
+        [-0.4, 1.4], [-0.7, 2], [-2.4, 2], [-2.6, 1.4],
+      ]),
+      armor: { front: 14, side: 12, rear: 10, top: 10 },
+    },
+    running: { style: 'wrap', wheelCount: 4, wheelRadius: 0.38, wheelStyle: 'large', sprocket: 'rear', trackWidth: 0.5, ends: NO_ENDS() },
+    turrets: [],
+    casemate: { gun: { caliber: 57, length: 25, mantlet: 20 }, y: 0.9 },
+    sponsons: (['left', 'right'] as const).map((side) => ({
+      side,
+      z: 0,
+      y: 1,
+      bulge: 0.7,
+      gun: { caliber: 57, length: 23, mantlet: 20 },
+      armor: 12,
+    })),
+    beam: true,
+    internals: [
+      { id: 'engine', kind: 'engine', pos: [0, 0.6, -1.5], axis: 'z', mount: 'hull', cylinders: 6, bore: 110, stroke: 130 },
+      { id: 'fuel-left', kind: 'fuel', pos: [0.6, 0.6, 1.2], axis: 'z', mount: 'hull', length: 1, radius: 0.2 },
+      { id: 'fuel-right', kind: 'fuel', pos: [-0.6, 0.6, 1.2], axis: 'z', mount: 'hull', length: 1, radius: 0.2 },
+      { id: 'ammo', kind: 'ammo', pos: [0, 0.6, 0.6], axis: 'z', mount: 'hull', rounds: 40 },
+    ],
+  }, { cupola: null });
+  // The cupola goes on the cab roof, not the hull roof.
+  const cupola = { id: 'cupola', kind: 'cupola' as const, type: 'hatch' as const, scale: 1, mount: { body: 'hull', pos: [0, 0, 0] as [number, number, number], normal: [0, 1, 0] as [number, number, number] } };
+  const mount = snapToSurface(d, cupola, [0, 2, -1.5], [0, 1, 0]);
+  if (mount) d.parts.push({ ...cupola, mount });
+  return d;
 }
