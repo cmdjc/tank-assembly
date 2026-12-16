@@ -703,7 +703,7 @@ export function fireGun(t: SimTank, slot: GunSlot, spawn: (s: Shell) => void): b
 }
 
 /** Parameter t in [0,1] where segment a->b first meets the ball (0 if it starts inside), or null. */
-function segmentSphere(a: V3, b: V3, center: V3, radius: number): number | null {
+export function segmentSphere(a: V3, b: V3, center: V3, radius: number): number | null {
   const d = sub3(b, a);
   const from = sub3(a, center);
   const qa = dot3(d, d);
