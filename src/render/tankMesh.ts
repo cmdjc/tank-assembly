@@ -8,7 +8,7 @@ import { BOW_GUN_X, COAX_X, gunSpec, isMg, mgSpec, size } from '../tank/parts';
 import { runningLayout, trackLoop, TRACK_THICKNESS, wrapLoop, type Circle, type RunningLayout } from '../tank/running';
 import { partGroup, setOpenState } from './partMesh';
 import { CUPOLA_SPECS } from '../tank/optics';
-import { beamGroup, foliageMesh, launcherGroup, netGroup } from './camoMesh';
+import { beamGroup, foliageMesh, launcherGroup, mufflerGroup, netGroup, skirtGroup } from './camoMesh';
 import { isPlain, PaintMaterial, shadeOf, tintOf } from './paint';
 import { netParts, type NetPart } from '../tank/camo';
 import type { Design, FaceClass, Gun, Internal, Paint, Running, Shape, V3 } from '../tank/types';
@@ -46,6 +46,10 @@ export interface TankVisual {
   beam: THREE.Group | null;
   /** Smoke launchers, with their muzzle markers (see smokeMuzzles); null without any. */
   smoke: THREE.Group | null;
+  /** Side skirts over the tracks, a child of the root; absent without skirts (hideCamo('skirts') hides them). */
+  skirts?: THREE.Group;
+  /** The muffler or quiet engine on the rear deck, a child of the root; absent without one. */
+  muffler?: THREE.Group;
 }
 
 /** Sets turret `id`'s traverse from its own heading (its static mountYaw is added here), relative to what it stands on; an unknown id does nothing. */
@@ -117,8 +121,8 @@ function named<T extends THREE.Object3D>(o: T, name: string): T {
  * Every face of the solid as flat triangles, coloured by face class. On a painted tank the colours
  * only shade the paint, which `at` (the mesh's place on the tank) keeps running across the meshes.
  */
-function solidMesh(solid: Solid | null, xray: boolean, paint: Paint, at = new THREE.Vector3()): THREE.Mesh {
-  const painted = !isPlain(paint);
+function solidMesh(solid: Solid | null, xray: boolean, paint: Paint, at = new THREE.Vector3(), mud = false): THREE.Mesh {
+  const painted = !isPlain(paint) || mud;
   const positions: number[] = [];
   const colors: number[] = [];
   for (const f of solid?.faces ?? []) {
@@ -135,6 +139,7 @@ function solidMesh(solid: Solid | null, xray: boolean, paint: Paint, at = new TH
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geometry.computeVertexNormals();
   const material = painted ? new PaintMaterial(paint, at) : new THREE.MeshStandardMaterial({ flatShading: true });
+  if (material instanceof PaintMaterial) material.mud = mud;
   Object.assign(material, { vertexColors: true, transparent: xray, opacity: xray ? 0.25 : 1, depthWrite: !xray });
   return new THREE.Mesh(geometry, material);
 }
@@ -182,16 +187,74 @@ function addTypeParts(g: THREE.Group, type: Gun['type'], radius: number, barrel:
   }
 }
 
+/** Muzzle gear a design fits on every barrel. */
+export interface MuzzleGear {
+  flash?: boolean;
+  silencer?: boolean;
+}
+
+const FLASH_LENGTH = 0.14;
+/** How much a silencer lengthens a barrel (m). */
+export const SILENCER_LENGTH = 0.4;
+
+/** Radius of a cannon barrel at its breech. */
+function cannonRadius(gun: Gun): number {
+  const bore = size(gun.caliber) / 1000;
+  return (bore * 0.8 + 0.01) * (gun.type === 'howitzer' ? 1.25 : gun.type === 'autocannon' ? 0.7 : 1);
+}
+
+/** How long a muzzle device of this kind is. */
+const deviceLength = (kind: 'flash' | 'silencer'): number => (kind === 'flash' ? FLASH_LENGTH : SILENCER_LENGTH);
+
+/**
+ * A flash hider (a slotted cone) or a silencer (a long plain tube) for the end of this gun's barrel.
+ * The group's origin is the muzzle and it runs along +z; named 'muzzleFlashHider' or 'muzzleSilencer'.
+ */
+export function muzzleDevice(gun: Gun, kind: 'flash' | 'silencer'): THREE.Group {
+  const radius = isMg(gun) ? Math.max(0.006, (size(gun.caliber) / 1000) * 0.5) : cannonRadius(gun) * 0.9;
+  const length = deviceLength(kind);
+  const g = named(new THREE.Group(), kind === 'flash' ? 'muzzleFlashHider' : 'muzzleSilencer');
+  if (kind === 'silencer') {
+    const r = Math.max(radius * 1.7, 0.02);
+    const tube = new THREE.CylinderGeometry(r, r, length, 12).rotateX(Math.PI / 2).translate(0, 0, length / 2);
+    g.add(named(new THREE.Mesh(tube, mat(RUBBER)), 'silencerTube'));
+    const cap = new THREE.CylinderGeometry(r * 0.8, r, 0.02, 12).rotateX(Math.PI / 2).translate(0, 0, length + 0.01);
+    g.add(new THREE.Mesh(cap, mat(METAL)));
+    return g;
+  }
+  const r = Math.max(radius * 1.5, 0.014);
+  const cone = new THREE.CylinderGeometry(r * 1.25, r * 0.8, length, 10).rotateX(Math.PI / 2).translate(0, 0, length / 2);
+  g.add(named(new THREE.Mesh(cone, mat(METAL)), 'flashCone'));
+  for (let i = 0; i < 4; i++) {
+    const slot = new THREE.Mesh(new THREE.BoxGeometry(r * 2.8, r * 0.3, length * 0.5), mat(RUBBER));
+    slot.rotation.z = (i * Math.PI) / 4;
+    slot.position.set(0, 0, length * 0.55);
+    g.add(slot);
+  }
+  return g;
+}
+
+/** Puts the fitted muzzle devices on the end of a barrel `barrel` m long (a silencer goes beyond a flash hider). */
+function fitMuzzle(g: THREE.Group, gun: Gun, gear: MuzzleGear, barrel: number): void {
+  let tip = barrel;
+  for (const kind of ['flash', 'silencer'] as const) {
+    if (!(kind === 'flash' ? gear.flash : gear.silencer)) continue;
+    const device = muzzleDevice(gun, kind);
+    device.position.z = tip;
+    g.add(device);
+    tip += deviceLength(kind);
+  }
+}
+
 /** Barrel and mantlet; the group origin is on the front plate, the barrel runs along +z. */
-function gunGroup(gun: Gun, y: number, solids: Solid[], paint: Paint, on = new THREE.Vector3()): THREE.Group {
+function gunGroup(gun: Gun, y: number, solids: Solid[], paint: Paint, on = new THREE.Vector3(), muzzle: MuzzleGear = {}): THREE.Group {
   const g = new THREE.Group();
   const height = Number.isFinite(y) ? y : 0;
   g.position.set(0, height, frontZ(solids, height));
   const at = on.clone().add(g.position);
   const { barrel } = gunSpec(gun);
-  const bore = size(gun.caliber) / 1000;
   const type = gun.type;
-  const radius = (bore * 0.8 + 0.01) * (type === 'howitzer' ? 1.25 : type === 'autocannon' ? 0.7 : 1);
+  const radius = cannonRadius(gun);
 
   // The muzzle brake is the last stretch of the barrel: a fatter sleeve with dark vents.
   const brakeLength = Math.min(radius * 3 + 0.04, barrel * 0.3);
@@ -215,6 +278,7 @@ function gunGroup(gun: Gun, y: number, solids: Solid[], paint: Paint, on = new T
   }
   g.add(brakeMesh);
   addTypeParts(g, type, radius, barrel, tubeLength);
+  fitMuzzle(g, gun, muzzle, barrel);
 
   // The mantlet reaches back into the plate so a sloped front or a pointed nose leaves no gap.
   const rim = radius * 2.4;
@@ -230,7 +294,7 @@ function gunGroup(gun: Gun, y: number, solids: Solid[], paint: Paint, on = new T
  * A thin machine gun barrel along +z from the origin, with a flash hider at the muzzle and a small
  * receiver block behind the origin; `ball` adds a ball mount (the bow gun). Sized from the caliber.
  */
-export function mgGunGroup(gun: Gun, paint: Paint, at = new THREE.Vector3(), ball = false): THREE.Group {
+export function mgGunGroup(gun: Gun, paint: Paint, at = new THREE.Vector3(), ball = false, muzzle: MuzzleGear = {}): THREE.Group {
   const g = named(new THREE.Group(), 'mgGun');
   const { barrel } = mgSpec(gun);
   const radius = Math.max(0.006, size(gun.caliber) / 1000 * 0.5);
@@ -243,14 +307,15 @@ export function mgGunGroup(gun: Gun, paint: Paint, at = new THREE.Vector3(), bal
   const receiver = new THREE.BoxGeometry(radius * 5, radius * 6, radius * 14).translate(0, 0, -radius * 5);
   g.add(named(new THREE.Mesh(receiver, mat(RUBBER)), 'mgReceiver'));
   if (ball) g.add(named(new THREE.Mesh(new THREE.SphereGeometry(radius * 4, 10, 8), mat(METAL)), 'mgBall'));
+  fitMuzzle(g, gun, muzzle, barrel);
   return g;
 }
 
 /** gunGroup for a cannon, a thin machine gun at the same place for an MG. */
-function mountedGun(gun: Gun, y: number, solids: Solid[], paint: Paint, on = new THREE.Vector3()): THREE.Group {
-  if (!isMg(gun)) return gunGroup(gun, y, solids, paint, on);
+function mountedGun(gun: Gun, y: number, solids: Solid[], paint: Paint, on = new THREE.Vector3(), muzzle: MuzzleGear = {}): THREE.Group {
+  if (!isMg(gun)) return gunGroup(gun, y, solids, paint, on, muzzle);
   const height = Number.isFinite(y) ? y : 0;
-  const g = mgGunGroup(gun, paint, on.clone().add(new THREE.Vector3(0, height, 0)));
+  const g = mgGunGroup(gun, paint, on.clone().add(new THREE.Vector3(0, height, 0)), false, muzzle);
   g.position.set(0, height, frontZ(solids, height));
   return g;
 }
@@ -427,8 +492,10 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
   const solids = hullSolids(d);
   const paint = d.paint;
   const painted = !isPlain(paint);
-  root.add(named(solidMesh(hull, xray, paint), 'hull'));
-  if (upper) root.add(named(solidMesh({ ...upper, faces: upper.faces.filter((f) => f.cls !== 'bottom') }, xray, paint), 'upper'));
+  const mud = d.mud === true;
+  const muzzle: MuzzleGear = { flash: d.flashHider === true, silencer: d.silencer === true };
+  root.add(named(solidMesh(hull, xray, paint, undefined, mud), 'hull'));
+  if (upper) root.add(named(solidMesh({ ...upper, faces: upper.faces.filter((f) => f.cls !== 'bottom') }, xray, paint, undefined, mud), 'upper'));
   const gearStart = root.children.length;
   const wheels = addRunningGear(root, d.running, boundsOf(solids), painted ? tintOf(paint, WHEEL) : WHEEL, d.hull.shape);
   if (xray) {
@@ -461,8 +528,8 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
     // Paint runs across the tank by hull-frame position.
     const at = chain.length ? new THREE.Vector3(...chain[chain.length - 1].origin) : group.position.clone();
     if (i === 0 && t.parent === null) at.copy(group.position);
-    group.add(named(solidMesh(solid, xray, paint, at), 'turretHull'));
-    const gun = mountedGun(t.gun, t.gunY, solid ? [solid] : [], paint, at);
+    group.add(named(solidMesh(solid, xray, paint, at, mud), 'turretHull'));
+    const gun = mountedGun(t.gun, t.gunY, solid ? [solid] : [], paint, at, muzzle);
     group.add(gun);
     // A turret on an unknown parent stands on the hull.
     (parent ?? root).add(group);
@@ -471,7 +538,7 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
     if (isMg(t.gun)) mgGuns.set(t.id, gun);
     if (t.coax && isMg(t.coax)) {
       // A thin barrel beside the main gun, level with it.
-      const coax = mgGunGroup(t.coax, paint, at);
+      const coax = mgGunGroup(t.coax, paint, at, false, muzzle);
       coax.position.set(gun.position.x + COAX_X, gun.position.y, gun.position.z);
       group.add(coax);
       mgGuns.set(coaxSlot(t.id), coax);
@@ -484,13 +551,13 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
 
   let casemateGun: THREE.Group | null = null;
   if (d.casemate) {
-    casemateGun = mountedGun(d.casemate.gun, d.casemate.y, solids, paint);
+    casemateGun = mountedGun(d.casemate.gun, d.casemate.y, solids, paint, undefined, muzzle);
     root.add(casemateGun);
     if (isMg(d.casemate.gun)) mgGuns.set('casemate', casemateGun);
   }
   if (d.bowGun && isMg(d.bowGun.gun)) {
     const y = Number.isFinite(d.bowGun.y) ? d.bowGun.y : 0;
-    const bow = mgGunGroup(d.bowGun.gun, paint, new THREE.Vector3(BOW_GUN_X, y, 0), true);
+    const bow = mgGunGroup(d.bowGun.gun, paint, new THREE.Vector3(BOW_GUN_X, y, 0), true, muzzle);
     bow.position.set(BOW_GUN_X, y, frontZ(solids, y, BOW_GUN_X));
     root.add(bow);
     mgGuns.set(bowSlot, bow);
@@ -505,8 +572,8 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
     const slot = sponsonSlot(sp.side);
     const group = named(new THREE.Group(), 'sponson');
     group.userData.side = sp.side;
-    group.add(named(solidMesh(solid, xray, paint), 'sponsonHull'));
-    const gun = mountedGun(sp.gun, sp.y, [], paint);
+    group.add(named(solidMesh(solid, xray, paint, undefined, mud), 'sponsonHull'));
+    const gun = mountedGun(sp.gun, sp.y, [], paint, undefined, muzzle);
     const sign = sp.side === 'left' ? 1 : -1;
     gun.position.set(sign * Math.max(Math.abs(box.min[0]), Math.abs(box.max[0])), (box.min[1] + box.max[1]) / 2, (box.min[2] + box.max[2]) / 2);
     gun.rotation.y = (sign * Math.PI) / 2;
@@ -534,7 +601,7 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
     if (p.kind === 'cupola' && p.mg && isMg(p.mg)) {
       // The pintle gun stands on top of the cupola, in the part's frame (y out of the plate).
       const height = CUPOLA_SPECS[p.type]?.size.height ?? 0.2;
-      const pintle = mgGunGroup(p.mg, paint, new THREE.Vector3(...p.mount.pos));
+      const pintle = mgGunGroup(p.mg, paint, new THREE.Vector3(...p.mount.pos), false, muzzle);
       pintle.position.set(0, height, 0);
       group.add(pintle);
       mgGuns.set(cupolaSlot(p.id), pintle);
@@ -591,5 +658,18 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
     root.add(beam);
   }
 
-  return { root, turret, turretGun, turrets, turretGuns, turretNets, casemateGun, sponsonGuns, mgGuns, wheels, internals, parts, foliage, nets, beam, smoke };
+  const visual: TankVisual = { root, turret, turretGun, turrets, turretGuns, turretNets, casemateGun, sponsonGuns, mgGuns, wheels, internals, parts, foliage, nets, beam, smoke };
+  if (d.skirts && solids.length) {
+    const skirts = skirtGroup(solids, paint, d.running, mud);
+    if (xray) fade(skirts);
+    root.add(skirts);
+    visual.skirts = skirts;
+  }
+  if ((d.muffler === 'muffler' || d.muffler === 'quiet') && solids.length) {
+    const muffler = mufflerGroup(solids, d.muffler);
+    if (xray) fade(muffler);
+    root.add(muffler);
+    visual.muffler = muffler;
+  }
+  return visual;
 }
