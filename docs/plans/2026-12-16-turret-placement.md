@@ -2,7 +2,7 @@
 
 Spec: `docs/specs/2026-12-16-turret-placement-design.md`. Branch: `feat/turret-placement`. Status: in progress.
 
-- [ ] Task 1: Data model, storage and geometry (ringX, mountYaw, frame chain, validation)
+- [x] Task 1: Data model, storage and geometry (ringX, mountYaw, frame chain, validation)
 - [ ] Task 2: Sim, combat, damage and spotting use the heading and offset
 - [ ] Task 3: Rendering and fight views (meshes, sights, reticles follow the heading)
 - [ ] Task 4: Builder model and UI (sliders, plan-view drag, refit)
@@ -21,6 +21,10 @@ Files: `src/tank/types.ts`, `turrets.ts`, `geometry.ts`, `design.ts`, `storage.t
   mention a ring that does not fit at its x.
 - Storage: optional on read (0), written always, range checked.
 Tests: frame chain with x and heading, nested chain, fit and overlap, storage defaults and rejection.
+
+Note (Task 1 merged): `TurretFrame.heading` is the cumulative `mountYaw`; `turretHeadingOf(d, id)` returns it. Rotation about +y matches
+`fromTurretFrame`: (x, z) -> (x cos h + z sin h, -x sin h + z cos h). `topAt/topOfSolids/ringFits` take an optional x.
+`turretPivot` returns `[ringX, y, ringZ]` for the first turret. `tankMesh.ts` (turret group position) and the sim ignore `ringX` and heading until Tasks 2-3.
 
 ## Task 2: Sim, combat, damage, spotting
 Files: `sim/world.ts`, `sim/combat.ts`, `tank/damage.ts`, `tank/spotting.ts`, tests.
