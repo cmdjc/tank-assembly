@@ -151,7 +151,7 @@ export type Part =
 
 export type PartKind = Part['kind'];
 
-export type PaintPattern = 'solid' | 'stripes' | 'blotches' | 'splinter';
+export type PaintPattern = 'solid' | 'stripes' | 'blotches' | 'splinter' | 'adaptive';
 
 /** Covers the whole tank. */
 export interface Paint {
@@ -177,7 +177,13 @@ export type Mountable = Part | Foliage;
 export type NetCover = 'none' | 'hull' | 'turret' | 'both';
 
 /** Smoke launchers: none, or a set with two or three salvos (camo.ts). */
-export type SmokeType = 'none' | 'light' | 'heavy';
+export type SmokeType = 'none' | 'light' | 'heavy' | 'dense' | 'engine';
+
+/** Engine silencing: none, a muffler or a quiet engine (camo.ts MUFFLER_SPECS). */
+export type Muffler = 'none' | 'muffler' | 'quiet';
+
+/** A dummy tank to drop: none, a light one (1 use) or a heavy one (2 uses) (camo.ts DECOY_SPECS). */
+export type DecoyType = 'none' | 'light' | 'heavy';
 
 /** What is fitted to hide a tank; once hits have knocked pieces off, what is left of it (camo.ts). */
 export interface Cover {
@@ -205,6 +211,13 @@ export interface Design {
   bowGun?: BowGun;
   /** An unditching beam on the roof (design.ts BEAM); absent means none. */
   beam?: boolean;
+  /** Stealth gear (camo.ts); absent means none. */
+  mud?: boolean;
+  skirts?: boolean;
+  flashHider?: boolean;
+  silencer?: boolean;
+  muffler?: Muffler;
+  decoy?: DecoyType;
 }
 
 /** Inclusive [min, max] for every adjustable design value. */
