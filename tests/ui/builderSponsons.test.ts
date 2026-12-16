@@ -14,7 +14,7 @@ describe('addSponson', () => {
     expect(m.addSponson('right')).toBe(true);
     const [l, r] = [sponsonsOf(m.design).find((s) => s.side === 'left')!, sponsonsOf(m.design).find((s) => s.side === 'right')!];
     for (const s of [l, r]) {
-      expect(s.bulge).toBe(0.6);
+      expect(s.bulge).toBe(1.0);
       expect(s.gun.caliber).toBe(57);
       expect(s.gun.length).toBe(23);
       expect(s.armor).toBe(12);
