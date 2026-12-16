@@ -6,7 +6,7 @@ import { SMOKE, smokeRadius, type SmokeCloud } from '../../src/tank/smoke';
 const puffs = (o: THREE.Object3D): THREE.Sprite[] => o.children as THREE.Sprite[];
 
 describe('smoke clouds drawn', () => {
-  const cloud: SmokeCloud = { id: 1, pos: [5, 2, 40], age: 3 };
+  const cloud: SmokeCloud = { id: 1, pos: [5, 2, 40], age: 3, radius: 10, life: 15 };
 
   it('one group of puffs per cloud, gone with it', () => {
     const v = createSmokeView();
