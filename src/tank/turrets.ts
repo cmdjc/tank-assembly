@@ -1,7 +1,8 @@
 // Helpers for a design's turrets. A turret stands on the hull deck (parent null) or on another turret.
 import { boundsOf, hullSolids, topAt, topOfSolids, turretSolidById } from './geometry';
 import type { Solid } from './geometry';
-import type { Design, GunSlot, PartBody, Sponson, Turret, V3 } from './types';
+import { isMg } from './parts';
+import type { Design, Gun, GunSlot, PartBody, Sponson, Turret, V3 } from './types';
 
 export const turretsOf = (d: Design): readonly Turret[] => d.turrets;
 
@@ -88,10 +89,43 @@ export const isTurretBody = (body: PartBody): boolean => body !== 'hull' && body
 export const isSponsonSlot = (slot: GunSlot): boolean => slot === 'sponson-left' || slot === 'sponson-right';
 
 /** True for a gun slot that is a turret gun rather than the casemate or a sponson gun. */
-export const isTurretSlot = (slot: GunSlot): boolean => slot !== 'casemate' && !isSponsonSlot(slot);
+export const isTurretSlot = (slot: GunSlot): boolean => slot !== 'casemate' && !isSponsonSlot(slot) && !isMgSlot(slot);
 
-/** The per-gun record key (damage, AI orders) of a slot: every turret gun shares 'turret'; sponsons fire with the hull gun. */
-export const gunKey = (slot: GunSlot): 'turret' | 'casemate' => (isTurretSlot(slot) ? 'turret' : 'casemate');
+/** The per-gun record key (damage, AI orders) of a slot: every turret gun and coax shares 'turret'; sponsons, bow and cupola guns count with the hull gun. */
+export const gunKey = (slot: GunSlot): 'turret' | 'casemate' => (isTurretSlot(slot) || parseCoaxSlot(slot) !== null ? 'turret' : 'casemate');
+
+/** The slot of the hull-front machine gun. */
+export const bowSlot: GunSlot = 'bow';
+export const isBowSlot = (slot: GunSlot): boolean => slot === bowSlot;
+
+const CUPOLA_PREFIX = 'cupola:';
+const COAX_PREFIX = 'coax:';
+/** The slot of the machine gun on cupola part `partId`. */
+export const cupolaSlot = (partId: string): GunSlot => CUPOLA_PREFIX + partId;
+/** The slot of the coaxial machine gun of turret `turretId`. */
+export const coaxSlot = (turretId: string): GunSlot => COAX_PREFIX + turretId;
+/** The part id of a cupola slot, or null for any other slot. */
+export const parseCupolaSlot = (slot: GunSlot): string | null => (slot.startsWith(CUPOLA_PREFIX) ? slot.slice(CUPOLA_PREFIX.length) : null);
+/** The turret id of a coax slot, or null for any other slot. */
+export const parseCoaxSlot = (slot: GunSlot): string | null => (slot.startsWith(COAX_PREFIX) ? slot.slice(COAX_PREFIX.length) : null);
+/** True for the machine-gun-only slots: bow, cupola:<id> and coax:<id>. */
+export const isMgSlot = (slot: GunSlot): boolean => isBowSlot(slot) || parseCupolaSlot(slot) !== null || parseCoaxSlot(slot) !== null;
+
+/** Ids a turret may not have: they would clash with gun slot names. */
+export const isReservedTurretId = (id: string): boolean =>
+  id.startsWith('sponson-') || id.startsWith(CUPOLA_PREFIX) || id.startsWith(COAX_PREFIX) || id === bowSlot || id === 'casemate';
+
+/** Every machine gun on the tank, in every slot: sponsons, casemate, turret main guns, coaxes, bow and cupolas. */
+export function mgGunsOf(d: Design): { slot: GunSlot; gun: Gun }[] {
+  const all: { slot: GunSlot; gun: Gun | undefined }[] = [
+    ...sponsonsOf(d).map((s) => ({ slot: sponsonSlot(s.side), gun: s.gun })),
+    { slot: 'casemate', gun: d.casemate?.gun },
+    ...d.turrets.flatMap((t) => [{ slot: turretSlot(t.id), gun: t.gun }, { slot: coaxSlot(t.id), gun: t.coax }]),
+    { slot: bowSlot, gun: d.bowGun?.gun },
+    ...d.parts.map((p) => ({ slot: cupolaSlot(p.id), gun: p.kind === 'cupola' ? p.mg : undefined })),
+  ];
+  return all.flatMap(({ slot, gun }) => (gun && isMg(gun) ? [{ slot, gun }] : []));
+}
 
 /** The id of the first turret, or the one a turret added to this design would get. */
 export const firstTurretId = (d: Design): string => d.turrets[0]?.id ?? FIRST_TURRET_ID;

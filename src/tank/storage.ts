@@ -110,6 +110,16 @@ function gun(v: unknown): Gun {
   return { caliber: num(r.caliber, 'caliber'), length: num(r.length, 'gunLength'), mantlet: num(r.mantlet, 'mantlet') };
 }
 
+/** An optional machine gun field: absent or not a machine gun means none; an mg out of range rejects the save. */
+function optionalMg(v: unknown): Gun | null {
+  return isRecord(v) && v.kind === 'mg' ? gun(v) : null;
+}
+
+function mgField<K extends string>(key: K, v: unknown): Partial<Record<K, Gun>> {
+  const g = optionalMg(v);
+  return g ? ({ [key]: g } as Record<K, Gun>) : {};
+}
+
 function running(v: unknown): Running {
   const r = rec(v);
   const end = (e: unknown) => {
@@ -161,7 +171,7 @@ function part(v: unknown, seen: Set<string>, turretIds: ReadonlySet<string>, old
     case 'driver':
       return { ...base, kind: 'driver', type: oneOf(r.type, typesOf(DRIVER_SPECS)) };
     case 'cupola':
-      return { ...base, kind: 'cupola', type: oneOf(r.type, typesOf(CUPOLA_SPECS)) };
+      return { ...base, kind: 'cupola', type: oneOf(r.type, typesOf(CUPOLA_SPECS)), ...mgField('mg', r.mg) };
     default:
       return {
         ...base,
@@ -222,6 +232,7 @@ function turret(v: unknown, id: string, parent: string | null): Turret {
     armor: armor(r.armor),
     gun: gun(r.gun),
     gunY: num(r.gunY, 'turretY'),
+    ...mgField('coax', r.coax),
     ...cheek('cheek', r.cheek),
   };
 }
@@ -314,6 +325,10 @@ export function parseDesign(data: unknown): Design | null {
     };
     const sponsons = sponsonList(r.sponsons);
     if (sponsons.length) design.sponsons = sponsons;
+    if (isRecord(r.bowGun)) {
+      const g = optionalMg(r.bowGun.gun);
+      if (g) design.bowGun = { gun: g, y: num(r.bowGun.y, 'hullY') };
+    }
     design.parts = listed ? listed.map((p) => part(p, seen, turretIds, old)) : defaultParts(design);
     design.foliage = bunches.map((f) => foliage(f, seen, turretIds, old));
     return design;
