@@ -11,7 +11,7 @@
 **Spec:** `docs/specs/2026-12-16-machine-guns-design.md` · Research: `docs/research/2026-12-16-machine-guns.md`
 Branch: `feat/machine-guns`. Status: not started.
 
-- [ ] Task 1: MG data model: gun kind, spec, ammo box, storage, stats
+- [x] Task 1: MG data model: gun kind, spec, ammo box, storage, stats
 - [ ] Task 2: MG mounts in the data: bow, cupola, coax, heavy-MG turret, sponson/casemate MG
 - [ ] Task 3: MG sim: bullets, held fire, MG ammo, arcs
 - [ ] Task 4: MG hit rules and damage: soft spots only
@@ -68,6 +68,8 @@ Timing assertions must be robust under the parallel full suite (a generous bound
 - [ ] **Step 3: Implement** the types, `mgSpec`, `mgBoxSpec`, `isMg`, stats, validation and storage (clamp, default, drop unknown kinds).
 - [ ] **Step 4: Run** `npm run typecheck && npm test`; expect PASS; refactor.
 - [ ] **Step 5: Commit** `feat: machine gun data model`.
+
+Note (Task 1 merged): `isMg`, `mgSpec` (barrel = caliber*60/1000), `mgBoxSpec` (mass 5 + 0.03*rounds), `Stats.mgRounds`, MG guns in `Stats.guns` with `reload = 1/rate`; `maxCaliber(d)` skips MG guns (so an MG-only tank has `maxCaliber` 0); `mgbox` HP is a placeholder 80 and cannot explode; `mgbox` may sit in a turret. KNOWN GAPS for later tasks: the validate rule "needs at least one ammo rack" still fires for an MG-only tank (Task 2 must relax it when every gun is an MG); `gunSpec` is still called directly on any gun in the sim, UI and renderer, so an MG gets cannon figures there (Task 3 and later tasks must switch those call sites to `mgSpec` for MG-kind guns). The storage convention is: top-level values out of range reject the save, sponson values clamp.
 
 ## Task 2: MG mounts in the data
 
