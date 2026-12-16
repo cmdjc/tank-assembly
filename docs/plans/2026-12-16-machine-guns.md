@@ -15,7 +15,7 @@ Branch: `feat/machine-guns`. Status: not started.
 - [x] Task 2: MG mounts in the data: bow, cupola, coax, heavy-MG turret, sponson/casemate MG
 - [ ] Task 3: MG sim: bullets, held fire, MG ammo, arcs
 - [ ] Task 4: MG hit rules and damage: soft spots only
-- [ ] Task 5: MG rendering
+- [x] Task 5: MG rendering
 - [ ] Task 6: Builder: MG mounts, ammo box, class choice
 - [ ] Task 7: Fight UI: F key, HUD, rings, ammo, sound
 - [ ] Task 8: Mark V female preset, balance, README, e2e
@@ -128,6 +128,8 @@ Note (Task 2 merged): slot helpers in `turrets.ts`: `bowSlot`, `isBowSlot`, `cup
 - [ ] **Step 3: Implement** the meshes and the helpers.
 - [ ] **Step 4: Run** `npm run typecheck && npm test`; PASS; refactor.
 - [ ] **Step 5: Commit** `feat: machine gun meshes`.
+
+Note (Task 5 merged): `mgGunGroup(gun, paint, at?, ball?)`, `TankVisual.mgGuns: Map<slot, Group>` (the sponson, casemate and heavy-MG turret entries are the same group objects as `sponsonGuns`/`casemateGun`/`turretGuns`), `setMgAim(v, slot, yaw, pitch)`, `mgTracer(scene, from, to)` and `mgFlash(scene, at)` in `tracers.ts` (they remove themselves after about 90 ms of real time via setTimeout, not through a per-frame update). Task 7 must call `setMgAim` every frame for EVERY MG slot, including `coax:<id>` (the coax mesh sits 0.14 m left of the main gun and must follow its aim), and call the tracer/flash helpers when a bullet spawns. No screenshot was taken yet (the builder had no MG controls until Task 6).
 
 ## Task 6: Builder: MG mounts, ammo box, class choice
 
