@@ -83,8 +83,13 @@ export interface HitEvent {
 export interface TurretRig {
   id: string;
   parent: string | null;
-  /** Ring centre relative to what it stands on (the hull, or the parent's ring centre), in that frame at yaw 0. */
+  /**
+   * Ring centre (ringX, roof height, ringZ) in the frame of what it stands on (the hull, or the parent
+   * turret's frame, which is turned by the parent's mountYaw and live traverse).
+   */
   offset: V3;
+  /** The heading it faces at traverse yaw 0, relative to what it stands on (rad). Its frame turns by this plus its traverse. */
+  mountYaw: number;
   solid: Solid | null;
   /** rad/s */
   turnRate: number;
@@ -99,7 +104,11 @@ export function slotConfig(d: Design, slot: GunSlot): Gun | undefined {
 
 export interface GunState {
   slot: GunSlot;
-  /** Radians relative to the hull; for a turret gun the turret's world bearing (parent yaws plus its own). */
+  /**
+   * Radians relative to the hull: where the gun points. For a turret gun this is the TOTAL bearing,
+   * the mountYaw and traverse yaw of the turret and of every turret under it, summed (so it equals
+   * the old value for a turret with mountYaw 0). A gun starts at its heading, not at 0.
+   */
   yaw: number;
   /** Radians above the hull's horizontal. */
   pitch: number;
@@ -336,8 +345,11 @@ const step = (cur: number, diff: number, max: number): number => cur + clamp(dif
 
 const hullBody = (body: string): boolean => body === 'hull' || body === 'upper';
 
-/** A turret's own yaw (relative to what it stands on); 0 if unknown. */
+/** A turret's own traverse yaw (from its own heading); 0 if unknown. */
 const ownYaw = (t: SimTank, id: string): number => t.turretYaws[id] ?? 0;
+
+/** A turret frame's rotation relative to what it stands on: its mountYaw plus its traverse. */
+const frameYaw = (t: SimTank, r: TurretRig): number => r.mountYaw + ownYaw(t, r.id);
 
 /** Hull-local point -> the frame of the last of `rigs` (root first), each turned by `yawOf`. */
 function toFrames(rigs: readonly TurretRig[], p: V3, yawOf: (id: string) => number): V3 {
@@ -349,12 +361,12 @@ function fromFrames(rigs: readonly TurretRig[], p: V3, yawOf: (id: string) => nu
 
 /** Hull-local point -> frame of turret `id`, through its parents; unchanged for an unknown id. */
 export function toTurretChain(t: SimTank, id: string, p: V3): V3 {
-  return toFrames(t.turretRigs.get(id)?.chain ?? [], p, (i) => ownYaw(t, i));
+  return toFrames(t.turretRigs.get(id)?.chain ?? [], p, (i) => frameYaw(t, t.turretRigs.get(i)!));
 }
 
 /** Frame of turret `id` -> hull-local point, through its parents; unchanged for an unknown id. */
 export function fromTurretChain(t: SimTank, id: string, p: V3): V3 {
-  return fromFrames(t.turretRigs.get(id)?.chain ?? [], p, (i) => ownYaw(t, i));
+  return fromFrames(t.turretRigs.get(id)?.chain ?? [], p, (i) => frameYaw(t, t.turretRigs.get(i)!));
 }
 
 /** Hull-local point -> turret frame (origin at the pivot, rotating with yaw). */
@@ -381,10 +393,10 @@ function frontZ(solids: Solid[], y: number): number {
 }
 
 /** `disabled` reads from the tank's damage (barrel destroyed, or the tank exploded). */
-function gunState(t: SimTank, slot: GunSlot, mount: V3): GunState {
+function gunState(t: SimTank, slot: GunSlot, mount: V3, heading = 0): GunState {
   return {
     slot,
-    yaw: 0,
+    yaw: heading,
     pitch: 0,
     reload: 0,
     mount,
@@ -405,7 +417,8 @@ export function createGuns(t: SimTank): GunState[] {
     const solid = t.turretRigs.get(turret.id)?.solid;
     if (!solid || !turret.gun) continue;
     const y = Number.isFinite(turret.gunY) ? turret.gunY : 0;
-    out.push(gunState(t, turretSlot(turret.id), [0, y, frontZ([solid], y)]));
+    const heading = (t.turretRigs.get(turret.id)?.chain ?? []).reduce((sum, r) => sum + r.mountYaw, 0);
+    out.push(gunState(t, turretSlot(turret.id), [0, y, frontZ([solid], y)], heading));
   }
   if (d.casemate && t.hullSolids.length) {
     const y = Number.isFinite(d.casemate.y) ? d.casemate.y : 0;
@@ -467,16 +480,18 @@ export function alignGuns(t: SimTank, h: number | null): void {
     const rig = t.turretRigs.get(g.slot);
     if (rig) {
       const parents = rig.chain.slice(0, -1);
-      const parentYaw = parents.reduce((sum, r) => sum + ownYaw(t, r.id), 0);
-      const pivot = fromFrames(parents, rig.offset, (i) => ownYaw(t, i));
+      const yawOfRig = (i: string): number => frameYaw(t, t.turretRigs.get(i)!);
+      // The bearing the parents give this turret's frame, then its own heading on top of that.
+      const parentYaw = parents.reduce((sum, r) => sum + frameYaw(t, r), 0);
+      const pivot = fromFrames(parents, rig.offset, yawOfRig);
       const dx = aim[0] - pivot[0];
       const dz = aim[2] - pivot[2];
       if (Math.hypot(dx, dz) < 1e-4) continue; // aim point on the turret axis: hold
-      wantYaw = angleDiff(Math.atan2(dx, dz), parentYaw);
-      origin = fromFrames(rig.chain, g.mount, (i) => (i === rig.id ? wantYaw : ownYaw(t, i)));
+      wantYaw = angleDiff(Math.atan2(dx, dz), parentYaw + rig.mountYaw);
+      origin = fromFrames(rig.chain, g.mount, (i) => (i === rig.id ? rig.mountYaw + wantYaw : yawOfRig(i)));
       const own = ownYaw(t, rig.id);
       t.turretYaws[rig.id] = h === null ? wantYaw : step(own, angleDiff(wantYaw, own), rig.turnRate * h);
-      g.yaw = parentYaw + t.turretYaws[rig.id];
+      g.yaw = parentYaw + rig.mountYaw + t.turretYaws[rig.id];
     } else {
       const dx = aim[0] - g.mount[0];
       const dz = aim[2] - g.mount[2];

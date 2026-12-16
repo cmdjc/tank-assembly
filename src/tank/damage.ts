@@ -1,5 +1,5 @@
 // Penetration and internal damage. Pure: no three, no Rapier, no sim.
-import { parentChain, turretById, turretFrameChain, turretOriginOf, turretsOf } from './turrets';
+import { parentChain, turretById, turretFrameChain, turretHeadingOf, turretOriginOf, turretsOf } from './turrets';
 import { computeStats, internalBox } from './design';
 import { boundsOf, hullSolids, plateThickness, type Face } from './geometry';
 import { fuelSpec } from './parts';
@@ -68,7 +68,8 @@ export interface Hit {
   /** Plate thickness override for a mantlet in the way (mm); the thicker one counts. */
   mantlet?: number;
   /**
-   * Each turret's own yaw relative to what it stands on (id -> radians; missing is 0). Needed for a
+   * Each turret's traverse yaw from its own heading (id -> radians; missing is 0; its mountYaw is
+   * added from the design). Needed for a
    * turret hit to continue through the rings into the parent turret or the hull.
    */
   turretYaws?: Record<string, number>;
@@ -238,10 +239,10 @@ export function enterTank(
     const down = -from[1] / v[1];
     const base: V3 = [from[0] + v[0] * down, 0, from[2] + v[2] * down];
     if (Math.hypot(base[0], base[2]) > frame.turret.ringRadius) break;
-    const yaw = hit.turretYaws?.[frame.turret.id] ?? (depth === frames.length - 1 ? hit.turretYaw ?? 0 : 0);
-    const parentOrigin: V3 = depth > 0 ? frames[depth - 1].origin : [0, 0, 0];
+    // The frame is turned by its heading (mountYaw) and its traverse; it stands at its offset in the parent's frame.
+    const yaw = (frame.turret.mountYaw ?? 0) + (hit.turretYaws?.[frame.turret.id] ?? (depth === frames.length - 1 ? hit.turretYaw ?? 0 : 0));
     const rb = turretToHullVec(base, yaw);
-    from = [rb[0] + frame.origin[0] - parentOrigin[0], frame.origin[1] - parentOrigin[1], rb[2] + frame.origin[2] - parentOrigin[2]];
+    from = [rb[0] + frame.offset[0], frame.offset[1], rb[2] + frame.offset[2]];
     v = turretToHullVec(v, yaw);
     at += down;
   }
@@ -304,11 +305,12 @@ export function hitPart(s: DamageState, id: string, shell: ShellStats): void {
   s.parts[id] = Math.max(0, (s.parts[id] ?? 0) - shell.damage * INTERNAL_DAMAGE);
 }
 
-/** Position of an internal in the hull frame (turret ones with their turrets unrotated). */
+/** Position of an internal in the hull frame (turret ones at their heading, traverse yaw 0). */
 function hullPos(d: Design, i: Internal): V3 {
   if (i.mount === 'hull') return i.pos;
   const o = turretOriginOf(d, i.mount);
-  return [i.pos[0] + o[0], i.pos[1] + o[1], i.pos[2] + o[2]];
+  const r = turretToHullVec(i.pos, turretHeadingOf(d, i.mount));
+  return [r[0] + o[0], r[1] + o[1], r[2] + o[2]];
 }
 
 /** Leaks drain fuel; a fire burns internals near its source. */
