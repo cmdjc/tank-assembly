@@ -1,11 +1,21 @@
 import type { SimTank } from '../sim/world';
+import { slotConfig } from '../sim/combat';
 import { HP } from '../tank/damage';
+import { isMg } from '../tank/parts';
 import { canFireSlot } from './hudModel';
 
 export type Finish = 'draw' | 'surrender' | 'enemy-surrender';
+/**
+ * A cannon-class gun that can fire counts. A machine gun counts while it is intact and the MG pool has a
+ * round, so a tank with only MGs can attack while it has MG rounds.
+ */
 export function canAttack(t: SimTank) {
   const st = t.status();
-  return t.guns.some((g) => canFireSlot(st, g.slot));
+  return t.guns.some((g) => {
+    const gun = slotConfig(t.design, g.slot);
+    if (gun && isMg(gun) && !(t.damage.mgAmmo >= 1)) return false;
+    return canFireSlot(st, g.slot);
+  });
 }
 
 // One arcade comeback per side. Reloading does not count as being out of action.
