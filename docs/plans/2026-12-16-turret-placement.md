@@ -3,9 +3,9 @@
 Spec: `docs/specs/2026-12-16-turret-placement-design.md`. Branch: `feat/turret-placement`. Status: in progress.
 
 - [x] Task 1: Data model, storage and geometry (ringX, mountYaw, frame chain, validation)
-- [ ] Task 2: Sim, combat, damage and spotting use the heading and offset
+- [x] Task 2: Sim, combat, damage and spotting use the heading and offset
 - [ ] Task 3: Rendering and fight views (meshes, sights, reticles follow the heading)
-- [ ] Task 4: Builder model and UI (sliders, plan-view drag, refit)
+- [x] Task 4: Builder model and UI (sliders, plan-view drag, refit)
 - [ ] Task 5: README, e2e, finish
 
 Dependencies: 1 first. Then 2 and 4 are independent. 3 needs 2. 5 is last.
@@ -31,6 +31,16 @@ Files: `sim/world.ts`, `sim/combat.ts`, `tank/damage.ts`, `tank/spotting.ts`, te
 Frames (`toTurretFrame`/`fromTurretFrame`) include `mountYaw`; gun aim computes the wanted traverse
 relative to the heading; muzzle and landing ring use the world bearing; ray tests use rotated and offset
 solids; mass centre includes `ringX`; spotting `Looker` uses the heading; damage frames match.
+
+Note (Task 2 merged): `SimTank.turretYaws[id]` is the traverse from the turret's own heading (0 at the start; never includes `mountYaw`).
+A turret frame rotates relative to its parent by `mountYaw + turretYaws[id]`. `GunState.yaw` is the TOTAL hull-relative bearing (sum of
+mountYaw + traverse over the chain). `SimTank.turretWorldYaw(id)` returns the same total. `TurretRig.offset` is now the raw
+`(ringX, roofY, ringZ)` in the parent's frame (`fight.ts:124` reads `turretRigs`). `Looker.turretYaws`/`Hit.turretYaws` are traverse only.
+`fight.ts:~1086` passes `tank.turretYaws` to `setTurretYaw`: visual rotation must be `mountYaw + turretYaws[id]`.
+
+Note (Task 4 merged): `placeTurret({x,z,yaw}, id)` in `builderModel.ts`, `planToRingOffset`, `headingDegrees/FromDegrees`; sliders
+`slider-turret-x` and `slider-turret-heading`; ring drag and heading arrows in `shapeEditor.ts` on the Hull/Superstructure tabs (no DOM test:
+Task 5's e2e should cover the sliders and the drag).
 
 ## Task 3: Rendering and fight views
 Files: `render/tankMesh.ts`, `render/camoMesh.ts`, `ui/fight.ts`, `ui/views.ts`, `ui/hudModel.ts`.
