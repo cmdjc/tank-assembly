@@ -1,5 +1,5 @@
 // Penetration and internal damage. Pure: no three, no Rapier, no sim.
-import { isSponsonSlot, parentChain, sponsonSlot, sponsonsOf, turretById, turretFrameChain, turretOriginOf, turretsOf } from './turrets';
+import { bowSlot, coaxSlot, cupolaSlot, isSponsonSlot, parentChain, sponsonSlot, sponsonsOf, turretById, turretFrameChain, turretOriginOf, turretsOf } from './turrets';
 import { computeStats, internalBox } from './design';
 import { boundsOf, hullSolids, plateThickness, type Face } from './geometry';
 import { fuelSpec } from './parts';
@@ -36,6 +36,8 @@ export interface DamageState {
   fuel: number;
   /** Rounds left. */
   ammo: number;
+  /** Machine gun rounds left, one pool for every MG; starts at the rounds of every ammunition box. */
+  mgAmmo: number;
   /** Seconds of fire left. */
   fire: number;
   /** Id of the burning internal. */
@@ -88,6 +90,10 @@ function gunHpRecord(d: Design): Record<string, number> {
   for (const t of turretsOf(d)) guns[t.id] = HP.gun;
   guns.casemate = d.casemate ? HP.gun : 0;
   for (const s of sponsonsOf(d)) guns[sponsonSlot(s.side)] = HP.gun;
+  // The machine guns that have a slot of their own.
+  if (d.bowGun) guns[bowSlot] = HP.gun;
+  for (const t of turretsOf(d)) if (t.coax) guns[coaxSlot(t.id)] = HP.gun;
+  for (const p of d.parts) if (p.kind === 'cupola' && p.mg) guns[cupolaSlot(p.id)] = HP.gun;
   return guns;
 }
 
@@ -101,6 +107,7 @@ export function createDamageState(d: Design): DamageState {
     guns: gunHpRecord(d),
     fuel: stats.fuel,
     ammo: stats.ammo,
+    mgAmmo: stats.mgRounds,
     fire: 0,
     fireAt: null,
     exploded: false,
