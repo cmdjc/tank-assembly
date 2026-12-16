@@ -1,12 +1,13 @@
 // Low-poly mesh of a parametric design, in design coordinates (+z forward, +y up).
-import { sponsonSlot, sponsonsOf, turretFrameChain, turretsOf } from '../tank/turrets';
+import { bowSlot, coaxSlot, cupolaSlot, sponsonSlot, sponsonsOf, turretFrameChain, turretsOf } from '../tank/turrets';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { deckY, internalBox } from '../tank/design';
 import { boundsOf, hullSolids, lowerSolid, raySolids, sponsonSolid, turretSolidById, upperSolid, type Solid } from '../tank/geometry';
-import { gunSpec, size } from '../tank/parts';
+import { BOW_GUN_X, gunSpec, isMg, mgSpec, size } from '../tank/parts';
 import { runningLayout, trackLoop, TRACK_THICKNESS, wrapLoop, type Circle, type RunningLayout } from '../tank/running';
 import { partGroup, setOpenState } from './partMesh';
+import { CUPOLA_SPECS } from '../tank/optics';
 import { beamGroup, foliageMesh, launcherGroup, netGroup } from './camoMesh';
 import { isPlain, PaintMaterial, shadeOf, tintOf } from './paint';
 import { netParts, type NetPart } from '../tank/camo';
@@ -27,6 +28,8 @@ export interface TankVisual {
   casemateGun: THREE.Group | null;
   /** Each sponson's gun by gun slot ('sponson-left' / 'sponson-right'), a child of the root; origin where the barrel leaves the bulge. Rotate .y to the hull-relative yaw, pitch .x (setSponsonAim). */
   sponsonGuns: Map<string, THREE.Group>;
+  /** Every machine gun's group by gun slot ('bow', 'cupola:<id>', 'coax:<id>', and sponson, casemate and turret MGs by their slot); empty without MGs. Aim with setMgAim. */
+  mgGuns: Map<string, THREE.Group>;
   /**
    * 2 * wheelCount meshes named 'roadWheel', then a 'sprocket' and an 'idler' per side
    * (2 * wheelCount + 4 in all). Spin with rotation.x; userData.radius is the rolling radius.
@@ -60,6 +63,14 @@ export function setTurretPitch(v: Pick<TankVisual, 'turretGuns'>, id: string, pi
 /** Lays the sponson gun in `slot` at `yaw` (relative to the hull; the rest is +-pi/2) and `pitch` (positive = up); an unknown slot does nothing. */
 export function setSponsonAim(v: Pick<TankVisual, 'sponsonGuns'>, slot: string, yaw: number, pitch: number): void {
   const g = v.sponsonGuns.get(slot);
+  if (!g) return;
+  g.rotation.y = yaw;
+  g.rotation.x = -pitch;
+}
+
+/** Lays the machine gun in `slot` at `yaw` (relative to what carries it) and `pitch` (positive = up); an unknown slot does nothing. */
+export function setMgAim(v: Pick<TankVisual, 'mgGuns'>, slot: string, yaw: number, pitch: number): void {
+  const g = v.mgGuns.get(slot);
   if (!g) return;
   g.rotation.y = yaw;
   g.rotation.x = -pitch;
@@ -181,6 +192,35 @@ function gunGroup(gun: Gun, y: number, solids: Solid[], paint: Paint, on = new T
   const mantlet = new THREE.CylinderGeometry(radius * 1.7, radius * 2.4, depth * 2, 10);
   mantlet.rotateX(Math.PI / 2);
   g.add(named(new THREE.Mesh(mantlet, gunMetal(isPlain(paint) ? METAL : ARMOR_COLOR.rear, paint, at)), 'mantlet'));
+  return g;
+}
+
+/**
+ * A thin machine gun barrel along +z from the origin, with a flash hider at the muzzle and a small
+ * receiver block behind the origin; `ball` adds a ball mount (the bow gun). Sized from the caliber.
+ */
+export function mgGunGroup(gun: Gun, paint: Paint, at = new THREE.Vector3(), ball = false): THREE.Group {
+  const g = named(new THREE.Group(), 'mgGun');
+  const { barrel } = mgSpec(gun);
+  const radius = Math.max(0.006, size(gun.caliber) / 1000 * 0.5);
+  const hider = Math.min(radius * 5, barrel * 0.2);
+  const tubeLength = barrel - hider;
+  const tube = new THREE.CylinderGeometry(radius, radius * 1.15, tubeLength, 8).rotateX(Math.PI / 2).translate(0, 0, tubeLength / 2);
+  g.add(named(new THREE.Mesh(tube, gunMetal(GUN, paint, at)), 'mgBarrel'));
+  const cone = new THREE.CylinderGeometry(radius * 1.9, radius * 1.3, hider, 8).rotateX(Math.PI / 2).translate(0, 0, tubeLength + hider / 2);
+  g.add(named(new THREE.Mesh(cone, mat(METAL)), 'mgFlashHider'));
+  const receiver = new THREE.BoxGeometry(radius * 5, radius * 6, radius * 14).translate(0, 0, -radius * 5);
+  g.add(named(new THREE.Mesh(receiver, mat(RUBBER)), 'mgReceiver'));
+  if (ball) g.add(named(new THREE.Mesh(new THREE.SphereGeometry(radius * 4, 10, 8), mat(METAL)), 'mgBall'));
+  return g;
+}
+
+/** gunGroup for a cannon, a thin machine gun at the same place for an MG. */
+function mountedGun(gun: Gun, y: number, solids: Solid[], paint: Paint, on = new THREE.Vector3()): THREE.Group {
+  if (!isMg(gun)) return gunGroup(gun, y, solids, paint, on);
+  const height = Number.isFinite(y) ? y : 0;
+  const g = mgGunGroup(gun, paint, on.clone().add(new THREE.Vector3(0, height, 0)));
+  g.position.set(0, height, frontZ(solids, height));
   return g;
 }
 
@@ -322,6 +362,11 @@ function addRunningGear(root: THREE.Group, running: Running, box: { min: V3; max
 
 function internalMesh(i: Internal, d: Design): THREE.Mesh {
   const { min, max } = internalBox(i, d);
+  if (i.kind === 'mgbox') {
+    const box = new THREE.Mesh(new THREE.BoxGeometry(max[0] - min[0], max[1] - min[1], max[2] - min[2]), mat(INTERNAL_COLOR.mgbox));
+    box.position.set((min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2);
+    return box;
+  }
   const along = i.axis === 'x' ? 0 : 2;
   const radius = (max[1] - min[1]) / 2;
   const g = new THREE.CylinderGeometry(radius, radius, max[along] - min[along], 16);
@@ -363,6 +408,7 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
   // One group per turret, a stacked turret under its parent's so yaw composes.
   const turrets = new Map<string, THREE.Group>();
   const turretGuns = new Map<string, THREE.Group>();
+  const mgGuns = new Map<string, THREE.Group>();
   turretsOf(d).forEach((t, i) => {
     const solid = turretSolidById(d, t.id);
     const group = named(new THREE.Group(), 'turret');
@@ -380,12 +426,20 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
     const at = chain.length ? new THREE.Vector3(...chain[chain.length - 1].origin) : group.position.clone();
     if (i === 0 && t.parent === null) at.copy(group.position);
     group.add(named(solidMesh(solid, xray, paint, at), 'turretHull'));
-    const gun = gunGroup(t.gun, t.gunY, solid ? [solid] : [], paint, at);
+    const gun = mountedGun(t.gun, t.gunY, solid ? [solid] : [], paint, at);
     group.add(gun);
     // A turret on an unknown parent stands on the hull.
     (parent ?? root).add(group);
     turrets.set(t.id, group);
     turretGuns.set(t.id, gun);
+    if (isMg(t.gun)) mgGuns.set(t.id, gun);
+    if (t.coax && isMg(t.coax)) {
+      // A thin barrel beside the main gun, level with it.
+      const coax = mgGunGroup(t.coax, paint, at);
+      coax.position.set(gun.position.x + 0.14, gun.position.y, gun.position.z);
+      group.add(coax);
+      mgGuns.set(coaxSlot(t.id), coax);
+    }
   });
   const turret = turrets.get(turretsOf(d)[0]?.id ?? '') ?? null;
   const turretGun = turretGuns.get(turretsOf(d)[0]?.id ?? '') ?? null;
@@ -394,8 +448,16 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
 
   let casemateGun: THREE.Group | null = null;
   if (d.casemate) {
-    casemateGun = gunGroup(d.casemate.gun, d.casemate.y, solids, paint);
+    casemateGun = mountedGun(d.casemate.gun, d.casemate.y, solids, paint);
     root.add(casemateGun);
+    if (isMg(d.casemate.gun)) mgGuns.set('casemate', casemateGun);
+  }
+  if (d.bowGun && isMg(d.bowGun.gun)) {
+    const y = Number.isFinite(d.bowGun.y) ? d.bowGun.y : 0;
+    const bow = mgGunGroup(d.bowGun.gun, paint, new THREE.Vector3(BOW_GUN_X, y, 0), true);
+    bow.position.set(BOW_GUN_X, y, frontZ(solids, y, BOW_GUN_X));
+    root.add(bow);
+    mgGuns.set(bowSlot, bow);
   }
 
   // A sponson is a box on the hull side with a gun at its outer face; paint treats it as hull.
@@ -408,13 +470,14 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
     const group = named(new THREE.Group(), 'sponson');
     group.userData.side = sp.side;
     group.add(named(solidMesh(solid, xray, paint), 'sponsonHull'));
-    const gun = gunGroup(sp.gun, sp.y, [], paint);
+    const gun = mountedGun(sp.gun, sp.y, [], paint);
     const sign = sp.side === 'left' ? 1 : -1;
     gun.position.set(sign * Math.max(Math.abs(box.min[0]), Math.abs(box.max[0])), (box.min[1] + box.max[1]) / 2, (box.min[2] + box.max[2]) / 2);
     gun.rotation.y = (sign * Math.PI) / 2;
     group.add(gun);
     root.add(group);
     sponsonGuns.set(slot, gun);
+    if (isMg(sp.gun)) mgGuns.set(slot, gun);
   }
 
   const internals = new Map<string, THREE.Mesh>();
@@ -432,6 +495,14 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
     const body = bodyGroup(p.mount.body);
     const group = body && partGroup(p, painted ? (c) => tintOf(paint, c) : undefined);
     if (!group) continue;
+    if (p.kind === 'cupola' && p.mg && isMg(p.mg)) {
+      // The pintle gun stands on top of the cupola, in the part's frame (y out of the plate).
+      const height = CUPOLA_SPECS[p.type]?.size.height ?? 0.2;
+      const pintle = mgGunGroup(p.mg, paint, new THREE.Vector3(...p.mount.pos));
+      pintle.position.set(0, height, 0);
+      group.add(pintle);
+      mgGuns.set(cupolaSlot(p.id), pintle);
+    }
     if (xray) fade(group);
     body.add(group);
     parts.set(p.id, group);
@@ -484,5 +555,5 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
     root.add(beam);
   }
 
-  return { root, turret, turretGun, turrets, turretGuns, turretNets, casemateGun, sponsonGuns, wheels, internals, parts, foliage, nets, beam, smoke };
+  return { root, turret, turretGun, turrets, turretGuns, turretNets, casemateGun, sponsonGuns, mgGuns, wheels, internals, parts, foliage, nets, beam, smoke };
 }
