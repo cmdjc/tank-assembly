@@ -4,12 +4,12 @@ import { buildDesignMesh, disposeObject, setPartsOpen, type TankVisual } from '.
 import { maxCaliber } from '../tank/design';
 import { boundsOf, hullSolids, plateThickness } from '../tank/geometry';
 import { CUPOLA_SPECS, DRIVER_SPECS, SIGHT_SPECS, type PartSpec } from '../tank/optics';
-import { ammoSpec, engineSpec, fuelSpec, gunSpec } from '../tank/parts';
+import { GUN_TYPES, ammoSpec, engineSpec, fuelSpec, gunRanges, gunSpec } from '../tank/parts';
 import { casematePreset, leePreset, scoutPreset } from '../tank/presets';
 import { runningLayout } from '../tank/running';
 import { listDesigns, loadDesign, saveDesign, SLOT_COUNT } from '../tank/storage';
 import { MAX_FOLIAGE, MAX_PAINT_COLORS, netParts, SMOKE_SPECS } from '../tank/camo';
-import { LIMITS, MAX_TURRETS, type Armor, type Design, type Internal, type NetCover, type PaintPattern, type Part, type Running, type SmokeType } from '../tank/types';
+import { LIMITS, MAX_TURRETS, type Armor, type Design, type GunType, type Internal, type NetCover, type PaintPattern, type Part, type Running, type SmokeType } from '../tank/types';
 import { describeFoliage, describeNets, describeObstruction, describeObstructions, describeSmoke, PAINT_PRESETS, PATTERN_NAMES } from './camoText';
 import { BuilderModel, cheekOf, clampTo, headingDegrees, headingFromDegrees, partIn, shapeOf, type PartSlot, type ShapeTarget, type UiGun } from './builderModel';
 import { createInternalsView, KIND_NAME, type InternalsLink } from './internalsView';
@@ -145,6 +145,8 @@ interface SliderSpec {
   range: [number, number];
   /** An upper end that follows the design, in place of the range's. */
   max?(d: Design): number;
+  /** A lower end that follows the design, in place of the range's. */
+  min?(d: Design): number;
   step: number;
   get(d: Design): number;
   set(d: Design, value: number): void;
@@ -475,6 +477,7 @@ export function mountBuilder(
     for (const type of ['change', 'pointerup', 'blur']) input.addEventListener(type, end);
     return () => {
       const v = spec.get(model.design);
+      if (spec.min) input.min = String(spec.min(model.design));
       if (spec.max) input.max = String(spec.max(model.design));
       input.value = String(v);
       output.textContent = spec.format(v, model.design);
@@ -507,11 +510,23 @@ export function mountBuilder(
   /** Caliber, barrel length and mantlet sliders for a gun, with its derived numbers underneath. */
   function gunControls(parent: HTMLElement, slot: UiGun): () => void {
     const gun = (d: Design) => (slot === 'turret' ? model.turretIn(d)! : d.casemate!).gun;
+    make('div', parent, 'tk-label', 'Gun type');
+    const typeRow = make('div', parent, 'tk-row');
+    const types = (Object.keys(GUN_TYPES) as GunType[]).map((type) => ({
+      type,
+      b: button(typeRow, `${slot}-type-${type}`, GUN_TYPES[type].label, () => {
+        const message = model.setGunType(slot, type);
+        if (message) notify(message);
+        refresh();
+      }),
+    }));
     const updates = [
       slider(parent, {
         id: `${slot}-caliber`,
         label: 'Caliber (shell diameter)',
         range: LIMITS.caliber,
+        min: (d) => gunRanges(gun(d).type).caliber[0],
+        max: (d) => gunRanges(gun(d).type).caliber[1],
         step: 1,
         get: (d) => gun(d).caliber,
         set: (d, v) => void (gun(d).caliber = v),
@@ -521,6 +536,8 @@ export function mountBuilder(
         id: `${slot}-length`,
         label: 'Barrel length',
         range: LIMITS.gunLength,
+        min: (d) => gunRanges(gun(d).type).length[0],
+        max: (d) => gunRanges(gun(d).type).length[1],
         step: 1,
         get: (d) => gun(d).length,
         set: (d, v) => void (gun(d).length = v),
@@ -540,8 +557,10 @@ export function mountBuilder(
     note.dataset.testid = `${slot}-gun-stats`;
     return () => {
       updates.forEach((u) => u());
-      const spec = gunSpec(gun(model.design));
-      note.textContent = `Penetrates ${spec.penetration.toFixed(0)} mm of armor · reload ${spec.reload.toFixed(1)} s · shell speed ${spec.shellSpeed.toFixed(0)} m/s · gun weighs ${spec.mass.toFixed(0)} kg`;
+      const g = gun(model.design);
+      types.forEach(({ type, b }) => b.classList.toggle('on', g.type === type));
+      const spec = gunSpec(g);
+      note.textContent = `${GUN_TYPES[g.type].label} · Penetrates ${spec.penetration.toFixed(0)} mm of armor · reload ${spec.reload.toFixed(1)} s · shell speed ${spec.shellSpeed.toFixed(0)} m/s · gun weighs ${spec.mass.toFixed(0)} kg`;
     };
   }
 
