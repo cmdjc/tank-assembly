@@ -16,6 +16,7 @@ import { levelScenery, type Bush, type Prop, type Stone, type Tree } from '../ta
 import { mountPoint } from '../tank/mounting';
 import { SMOKE, smokeBlocks, type SmokeCloud } from '../tank/smoke';
 import { canSee, eyesOf, flashSeen, samplePoints, SPOTTING, type Eye } from '../tank/spotting';
+import { engineNoise, hearRange, shotNoiseRange } from '../tank/noise';
 import { GROUND_HALF, Terrain } from '../tank/terrain';
 import type { Armor, Design, Gun, V3 } from '../tank/types';
 
@@ -120,7 +121,19 @@ export interface Contact {
   lastPos: V3;
   /** SimWorld.time of that look. */
   lastSeen: number;
+  /** Not seen but heard: lastPos is only near the enemy (offset), never its true position. */
+  heard?: boolean;
+  /** A decoy lure (Task 5). */
+  lure?: boolean;
+  /** SimWorld.time of the last hearing update of this contact. */
+  heardAt?: number;
 }
+
+/** How long a shot cancels sneaking (s), how long a heard contact stays worth following (s). */
+export const SNEAK_BLOCK = 3;
+export const HEARD_STALE = 15;
+/** Least seconds between two hearing updates of one contact. */
+const HEAR_INTERVAL = 2;
 
 const T = TUNING;
 /** Physics sub-steps between two looks of a tank. */
@@ -322,10 +335,36 @@ export class SimTank {
   stillFor = 0;
   /** Seconds since an enemy last saw this tank or it last fired; a fresh tank starts armed for an ambush. */
   unseenFor = AMBUSH_REARM;
-  /** Sneaking (Task 4 adds the controls). */
+  /** Sneaking: top speed halved, engine noise cut, still-concealment kept. */
   sneak = false;
+  /** SimWorld.time until which a shot blocks sneaking. */
+  sneakBlockedUntil = -Infinity;
+  /** Set by SimWorld: the world clock (s). */
+  clock: () => number = () => 0;
   sneaking(): boolean {
     return this.sneak;
+  }
+  /** Switches sneaking on or off; on does nothing while a recent shot blocks it. */
+  setSneak(on: boolean): void {
+    if (on && this.clock() < this.sneakBlockedUntil) return;
+    this.sneak = on;
+  }
+  /** Seconds a shot of this tank gives it away. */
+  get revealSeconds(): number {
+    return this.design.flashHider ? 1.5 : SPOTTING.REVEAL_SECONDS;
+  }
+  /** Metres at which this tank's muzzle flash is noticed. */
+  get flashRange(): number {
+    return this.design.flashHider ? 400 : SPOTTING.FLASH_RANGE;
+  }
+  /** How loud the engine is now (see tank/noise.ts). */
+  noise(): number {
+    return engineNoise(this.design, this.stats, this.speed(), { sneak: this.sneak, engineAlive: this.mobility.engine && !this.dead });
+  }
+  /** @internal A shot ends sneaking for SNEAK_BLOCK s. */
+  firedShot(): void {
+    this.sneak = false;
+    this.sneakBlockedUntil = this.clock() + SNEAK_BLOCK;
   }
   /** SimWorld.time of the last shell that struck this tank or its foliage. */
   hitAt = -Infinity;
@@ -718,7 +757,7 @@ export class SimTank {
     }
     // steer > 0 turns toward -x, so the +x track speeds up and the -x track slows down.
     this.stuck = Math.max(0, this.stuck - dt);
-    const top = this.stuck ? 0 : this.stats.topSpeed * (this.surface === 'Mud' ? .64 : 1);
+    const top = this.stuck ? 0 : this.stats.topSpeed * (this.surface === 'Mud' ? .64 : 1) * (this.sneak ? 0.5 : 1);
     const turn = steer * Math.min(top, T.TURN_RATE * Math.abs(this.rays[0].local[0]));
     const targetPlus = clamp(top * throttle + turn, -top, top);
     const targetMinus = clamp(top * throttle - turn, -top, top);
@@ -1024,13 +1063,18 @@ export class SimWorld {
       }
       t.unseenFor = 0;
       this.shells.push(s);
-      t.revealedUntil = this.time + SPOTTING.REVEAL_SECONDS;
+      t.revealedUntil = this.time + t.revealSeconds;
+      t.firedShot();
+      this.noteShot(t, 'cannon');
     };
     t.spawnBullet = (b) => {
       t.unseenFor = 0;
       this.bullets.push(b);
-      t.revealedUntil = this.time + SPOTTING.REVEAL_SECONDS;
+      t.revealedUntil = this.time + t.revealSeconds;
+      t.firedShot();
+      this.noteShot(t, 'mg');
     };
+    t.clock = () => this.time;
     // Tanks take turns, so that their sight lines are not all traced in the same step.
     t.lookIn = this.tanks.length % LOOK_TICKS;
     t.lineBlocked = (from, to) => this.blocked(from, to);
@@ -1154,14 +1198,56 @@ export class SimWorld {
         // Concealment is 1 while a shot gives the target away, so it costs the flash nothing.
         visible =
           canSee(eyes, points, blocked, this.concealment(target, observer).factor) ||
-          (this.time < target.revealedUntil && flashSeen(eyes, points, blocked));
+          (this.time < target.revealedUntil && flashSeen(eyes, points, blocked, target.flashRange));
       }
       const contact = contacts.get(target.uid);
       if (visible) {
-        const seen = { uid: target.uid, visible, lastPos: pos, lastSeen: this.time };
+        const seen = { uid: target.uid, visible, lastPos: pos, lastSeen: this.time, heard: false, lure: false };
         if (contact) Object.assign(contact, seen);
         else contacts.set(target.uid, seen);
       } else if (contact) contact.visible = false;
+    }
+  }
+
+  /** Gives `observer` a heard contact on `target`, offset from its true position; false if limited. */
+  private hearContact(observer: SimTank, target: SimTank, force: boolean): void {
+    if (observer.dead || target.dead || observer.team === target.team) return;
+    let contacts = this.known.get(observer.uid);
+    if (!contacts) this.known.set(observer.uid, (contacts = new Map()));
+    const contact = contacts.get(target.uid);
+    if (contact?.visible) return;
+    if (!force && contact?.heardAt !== undefined && this.time - contact.heardAt < HEAR_INTERVAL) return;
+    const pos = target.pose().pos;
+    const at = observer.pose().pos;
+    const d = Math.hypot(pos[0] - at[0], pos[1] - at[1], pos[2] - at[2]);
+    const r = Math.max(10, 0.15 * d);
+    const a = this.rng() * Math.PI * 2;
+    const lastPos: V3 = [pos[0] + Math.cos(a) * r, pos[1], pos[2] + Math.sin(a) * r];
+    const heard = { uid: target.uid, visible: false, lastPos, lastSeen: this.time, heard: true, heardAt: this.time };
+    if (contact) Object.assign(contact, heard);
+    else contacts.set(target.uid, heard);
+  }
+
+  /** Engine noise: every enemy within hearing range of a target it does not see hears it, through walls. */
+  hear(observer: SimTank): void {
+    if (observer.dead) return;
+    const at = observer.pose().pos;
+    for (const target of this.tanks) {
+      if (target.team === observer.team || target.dead) continue;
+      if (this.sees(observer, target)) continue;
+      const pos = target.pose().pos;
+      if (Math.hypot(pos[0] - at[0], pos[1] - at[1], pos[2] - at[2]) <= hearRange(target.noise())) this.hearContact(observer, target, false);
+    }
+  }
+
+  /** A shot by `tank`: every living enemy within the shot's noise range hears it (cannon: always, MG: at most every 2 s). */
+  noteShot(tank: SimTank, kind: 'cannon' | 'mg'): void {
+    const range = shotNoiseRange(tank.design, kind);
+    const at = tank.pose().pos;
+    for (const o of this.tanks) {
+      if (o.team === tank.team || o.dead) continue;
+      const p = o.pose().pos;
+      if (Math.hypot(p[0] - at[0], p[1] - at[1], p[2] - at[2]) <= range) this.hearContact(o, tank, kind === 'cannon');
     }
   }
 
@@ -1271,6 +1357,7 @@ export class SimWorld {
         if (t.lookIn-- > 0) continue;
         t.lookIn = LOOK_TICKS - 1;
         this.look(t);
+        this.hear(t);
       }
     }
   }

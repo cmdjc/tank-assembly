@@ -156,8 +156,8 @@ export function canSee(eyes: readonly Eye[], points: readonly V3[], blocked: Blo
 }
 
 /** True if a muzzle flash at the points would be noticed: any direction, see SPOTTING.FLASH_RANGE. */
-export function flashSeen(eyes: readonly Eye[], points: readonly V3[], blocked: Blocked): boolean {
-  return eyes.some((e) => points.some((p) => length(sub(p, e.pos)) <= SPOTTING.FLASH_RANGE && !blocked(e.pos, p)));
+export function flashSeen(eyes: readonly Eye[], points: readonly V3[], blocked: Blocked, range: number = SPOTTING.FLASH_RANGE): boolean {
+  return eyes.some((e) => points.some((p) => length(sub(p, e.pos)) <= range && !blocked(e.pos, p)));
 }
 
 /**
