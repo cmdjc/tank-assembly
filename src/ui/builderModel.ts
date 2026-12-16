@@ -1,6 +1,6 @@
 // The builder's state and edit rules; no DOM.
 import { FIRST_TURRET_ID, firstTurretId, isTurretBody, parentChain, sponsonsOf, turretById, turretHeadingOf, turretOriginOf, turretSlot, turretsOf } from '../tank/turrets';
-import { MAX_FOLIAGE, MAX_PAINT_COLORS, netParts } from '../tank/camo';
+import { DECOY_SPECS, MAX_FOLIAGE, MAX_PAINT_COLORS, MUFFLER_SPECS, netParts, SMOKE_SPECS } from '../tank/camo';
 import { cloneDesign, computeStats, internalFits, ringFits, sponsonErrors, validate, type Stats } from '../tank/design';
 import { defaultParts, hasGun, mountPoint, partName, resnapParts, snapToSurface, type PartChoices } from '../tank/mounting';
 import { boundsOf, buildSolid, hullSolids, raySolids, SPONSON_HALF_LENGTH, turretSolidById, type Solid } from '../tank/geometry';
@@ -19,6 +19,8 @@ import {
   type Internal,
   type Mount,
   type Mountable,
+  type DecoyType,
+  type Muffler,
   type NetCover,
   type PaintPattern,
   type Part,
@@ -63,6 +65,8 @@ function newPart(d: Design, slot: PartSlot, type?: Part['type'], turretId?: stri
   };
   return partIn({ ...d, parts: defaultParts(d, choices) }, slot, turretId);
 }
+
+const PAINT_PATTERNS: readonly PaintPattern[] = ['solid', 'stripes', 'blotches', 'splinter', 'adaptive'];
 
 /** Colours a pattern takes when it has too few of its own: dark green and earth brown. */
 const SECOND_COLORS = [0x3a4a2a, 0x6e5a3a];
@@ -1012,6 +1016,7 @@ export class BuilderModel {
 
   /** A pattern other than solid gets a second colour if it has only one. */
   setPattern(pattern: PaintPattern): boolean {
+    if (!PAINT_PATTERNS.includes(pattern)) return false;
     const draft = cloneDesign(this.current);
     const { paint } = draft;
     paint.pattern = pattern;
@@ -1090,7 +1095,55 @@ export class BuilderModel {
   }
 
   setSmoke(smoke: SmokeType): boolean {
+    if (!(smoke in SMOKE_SPECS)) return false;
     this.update((d) => void (d.smoke = smoke));
+    return true;
+  }
+
+  /** Stealth gear: each setter is one undo step; false and no change for a no-op or an unknown value. */
+  setMud(on: boolean): boolean {
+    return this.setFlag('mud', on);
+  }
+
+  setSkirts(on: boolean): boolean {
+    return this.setFlag('skirts', on);
+  }
+
+  /** Tank-wide: affects every gun. */
+  setFlashHider(on: boolean): boolean {
+    return this.setFlag('flashHider', on);
+  }
+
+  /** Tank-wide: affects every gun. */
+  setSilencer(on: boolean): boolean {
+    return this.setFlag('silencer', on);
+  }
+
+  setMuffler(muffler: Muffler): boolean {
+    return this.setChoice('muffler', muffler, MUFFLER_SPECS);
+  }
+
+  setDecoy(decoy: DecoyType): boolean {
+    return this.setChoice('decoy', decoy, DECOY_SPECS);
+  }
+
+  /** A gear flag; off deletes the field so a plain design stays plain. */
+  private setFlag(key: 'mud' | 'skirts' | 'flashHider' | 'silencer', on: boolean): boolean {
+    if (typeof on !== 'boolean' || !!this.current[key] === on) return false;
+    this.update((d) => {
+      if (on) d[key] = true;
+      else delete d[key];
+    });
+    return true;
+  }
+
+  /** A gear choice; 'none' deletes the field. */
+  private setChoice<K extends 'muffler' | 'decoy'>(key: K, value: NonNullable<Design[K]>, specs: Record<string, unknown>): boolean {
+    if (typeof value !== 'string' || !Object.hasOwn(specs, value) || (this.current[key] ?? 'none') === value) return false;
+    this.update((d) => {
+      if (value === 'none') delete d[key];
+      else d[key] = value;
+    });
     return true;
   }
 
