@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { mulberry32 } from '../helpers/harness2';
 import { EnemyController } from '../../src/sim/enemyController';
-import { createWorld, type SimTank, type SimWorld } from '../../src/sim/world';
+import { createWorld, HEARD_STALE, type SimTank, type SimWorld } from '../../src/sim/world';
 import { computeStats } from '../../src/tank/design';
 import { hearRange, shotNoiseRange } from '../../src/tank/noise';
 import { leePreset, scoutPreset } from '../../src/tank/presets';
@@ -207,5 +207,25 @@ describe('per-tank reveal and flash', () => {
       w.look(obs);
       expect(w.sees(obs, tgt)).toBe(seen);
     }
+  });
+});
+
+describe('stale heard contacts', () => {
+  it('a stale heard contact is ignored; the same contact at 14 s is not', async () => {
+    const { w, obs, tgt } = await pair(400);
+    w.noteShot(tgt, 'cannon');
+    const c = w.contact(obs, tgt)!;
+    expect(c.heard).toBe(true);
+    expect(c.visible).toBe(false);
+    const ctl = new EnemyController(obs, () => tgt, { reaction: 0.2, rng: mulberry32(1) });
+    const last = () => (ctl as unknown as { lookForTarget(): { visible: SimTank | null; last: { pos: V3; time: number } | null } }).lookForTarget();
+    run(w, HEARD_STALE - 1);
+    expect(w.time - c.lastSeen).toBeLessThan(HEARD_STALE);
+    expect(last().last).toEqual({ pos: c.lastPos, time: c.lastSeen });
+    run(w, 1.5);
+    expect(w.time - c.lastSeen).toBeGreaterThan(HEARD_STALE);
+    expect(c.lastSeen).toBe(c.heardAt);
+    expect(last().last).toBeNull();
+    expect(last().visible).toBeNull();
   });
 });
