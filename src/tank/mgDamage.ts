@@ -45,7 +45,8 @@ const hullBody = (body: string): boolean => body === 'hull' || body === 'upper';
 
 /** The hp an MG bullet takes off a fitted part it reaches, given whether hatches are open. */
 export function softSpotDamage(p: Part, open: boolean): number {
-  if (isOpening(p)) return open ? SLIT_DAMAGE : 0;
+  // A slit has no cover (no open state): always exposed. A visor is covered by its plate until opened.
+  if (isOpening(p)) return !partSpec(p).open || open ? SLIT_DAMAGE : 0;
   if (open && partSpec(p).open) return SLIT_DAMAGE;
   if (p.kind === 'driver') return p.type === 'periscope' ? OPTIC_DAMAGE : 0;
   if (p.kind === 'sight') return p.type === 'armored' ? 0 : OPTIC_DAMAGE;
