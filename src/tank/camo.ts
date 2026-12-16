@@ -1,6 +1,6 @@
 // Camouflage: what paint, foliage, nets and smoke launchers are. Starting values. Pure.
 import { size } from './parts';
-import type { Cover, Design, Foliage, NetCover, Paint, SmokeType, V3 } from './types';
+import type { Cover, DecoyType, Design, Foliage, Muffler, NetCover, Paint, SmokeType, V3 } from './types';
 
 /** The tank green: the side plates' colour on an unpainted model. */
 const TANK_GREEN = 0x5c7a4a;
@@ -69,4 +69,37 @@ export const SMOKE_SPECS: Record<SmokeType, { name: string; salvos: number; mass
   none: { name: 'No launchers', salvos: 0, mass: 0, cost: 0 },
   light: { name: 'Light launchers', salvos: 2, mass: 35, cost: 150 },
   heavy: { name: 'Heavy launchers', salvos: 3, mass: 50, cost: 220 },
+  dense: { name: 'Dense launchers', salvos: 3, mass: 70, cost: 320 },
+  engine: { name: 'Engine smoke', salvos: 4, mass: 40, cost: 200 },
 };
+
+/** What knocked-off mud and skirts are called in `knocked`. */
+export const MUD_ID = 'mud';
+export const SKIRTS_ID = 'skirts';
+/** Skirts cost a little top speed. */
+export const SKIRT_SPEED_FACTOR = 0.97;
+
+/** Simple stealth gear: kg and credits. */
+export const STEALTH_GEAR = {
+  mud: { mass: 40, cost: 15 },
+  skirts: { mass: 300, cost: 60 },
+  flashHider: { mass: 15, cost: 50 },
+  silencer: { mass: 40, cost: 120 },
+} as const;
+
+/** Engine power kept (`powerFactor`) and engine noise made (`noise`, 1 = none fitted). */
+export const MUFFLER_SPECS: Record<Muffler, { name: string; mass: number; cost: number; powerFactor: number; noise: number }> = {
+  none: { name: 'None', mass: 0, cost: 0, powerFactor: 1, noise: 1 },
+  muffler: { name: 'Muffler', mass: 30, cost: 80, powerFactor: 0.97, noise: 0.6 },
+  quiet: { name: 'Quiet engine', mass: 90, cost: 260, powerFactor: 0.88, noise: 0.35 },
+};
+
+/** `uses`: how many decoys can be dropped in a fight. */
+export const DECOY_SPECS: Record<DecoyType, { name: string; uses: number; mass: number; cost: number }> = {
+  none: { name: 'None', uses: 0, mass: 0, cost: 0 },
+  light: { name: 'Light decoy', uses: 1, mass: 25, cost: 70 },
+  heavy: { name: 'Heavy decoy', uses: 2, mass: 45, cost: 130 },
+};
+
+/** Paint that adapts to the ground costs this much more than any other. */
+export const ADAPTIVE_PAINT_COST = 400;
