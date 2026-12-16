@@ -81,13 +81,13 @@ export function internalBox(i: Internal, d: Design): { min: V3; max: V3 } {
 export function deckY(d: Design): number | null {
   const turret = turretsOf(d)[0];
   if (!turret) return null;
-  const top = topOfSolids(hullSolids(d), turret.ringZ);
+  const top = topOfSolids(hullSolids(d), turret.ringZ, turret.ringX);
   return top && Number.isFinite(top.y) ? top.y : null;
 }
 
 export function turretPivot(d: Design): V3 | null {
   const y = deckY(d);
-  return y === null ? null : [0, y, turretsOf(d)[0].ringZ];
+  return y === null ? null : [turretsOf(d)[0].ringX, y, turretsOf(d)[0].ringZ];
 }
 
 function armorMass(s: Solid | null, armor: Armor): number {
@@ -263,21 +263,26 @@ function checkGun(errors: string[], what: string, g: Gun): void {
 }
 
 /** The deck must be wide and level enough along the whole ring, and the ring must clear the cheeks. */
-export function ringFits(hull: Solid[], z: number, radius: number): boolean {
+export function ringFits(hull: Solid[], z: number, radius: number, x = 0): boolean {
   // Cheeks are checked as circles below; the square test here is on the deck without them.
   const uncut = hull.map((s) => ({ ...s, faces: s.faces.filter((f) => f.cls !== 'cheek') }));
   const heights: number[] = [];
   const decks = new Set<Solid>();
   for (const at of [z - radius, z, z + radius]) {
-    const top = topOfSolids(uncut, at);
-    if (!top || !(top.halfWidth >= radius - EPS)) return false;
+    const top = topOfSolids(uncut, at, x);
+    if (!top || !(top.halfWidth >= Math.abs(x) + radius - EPS)) return false;
     heights.push(top.y);
-    decks.add(hull[uncut.findIndex((s) => topOfSolids([s], at)?.y === top.y)]);
+    decks.add(hull[uncut.findIndex((s) => topOfSolids([s], at, x)?.y === top.y)]);
+  }
+  for (const side of [x - radius, x + radius]) {
+    const top = topOfSolids(uncut, z, side);
+    if (!top) return false;
+    heights.push(top.y);
   }
   const clear = [...decks].every((s) =>
     s.faces
       .filter((f) => f.cls === 'cheek')
-      .every((f) => f.normal[0] * -f.verts[0][0] + f.normal[2] * (z - f.verts[0][2]) <= -radius + EPS),
+      .every((f) => f.normal[0] * (x - f.verts[0][0]) + f.normal[2] * (z - f.verts[0][2]) <= -radius + EPS),
   );
   return clear && Math.max(...heights) - Math.min(...heights) <= 0.15 + EPS;
 }
@@ -385,6 +390,8 @@ function checkTurrets(errors: string[], d: Design, hull: Solid[]): void {
     checkCheek(errors, label, t.cheek);
     checkGun(errors, `${label} gun`, t.gun);
     checkLimit(errors, `${label} ring radius`, t.ringRadius, 'ringRadius');
+    checkLimit(errors, `${label} ring x`, t.ringX, 'turretX');
+    checkLimit(errors, `${label} heading`, t.mountYaw, 'mountYaw');
     if (solid) {
       const { min, max } = bounds(solid);
       if (!(t.gunY >= min[1] && t.gunY <= max[1])) errors.push(`${single ? 'The turret' : label} gun height must be within the turret.`);
@@ -400,14 +407,14 @@ function checkTurrets(errors: string[], d: Design, hull: Solid[]): void {
       }
     } else if (parent) {
       const roof = turretSolidById(d, parent.id);
-      if (roof && !ringFits([roof], t.ringZ, t.ringRadius)) errors.push(`Turret "${t.id}" ring does not fit on the roof of turret "${parent.id}".`);
-    } else if (hull.length && !ringFits(hull, t.ringZ, t.ringRadius)) {
+      if (roof && !ringFits([roof], t.ringZ, t.ringRadius, t.ringX)) errors.push(`Turret "${t.id}" ring does not fit on the roof of turret "${parent.id}".`);
+    } else if (hull.length && !ringFits(hull, t.ringZ, t.ringRadius, t.ringX)) {
       errors.push(single ? 'The turret ring does not fit on a level part of the hull deck.' : `Turret "${t.id}" ring does not fit on a level part of the hull deck.`);
     }
   }
   turrets.forEach((a, i) =>
     turrets.slice(i + 1).forEach((b) => {
-      if (a.parent === b.parent && Math.abs(a.ringZ - b.ringZ) < a.ringRadius + b.ringRadius - EPS) {
+      if (a.parent === b.parent && Math.hypot(a.ringX - b.ringX, a.ringZ - b.ringZ) < a.ringRadius + b.ringRadius - EPS) {
         errors.push(`The rings of turrets "${a.id}" and "${b.id}" overlap.`);
       }
     }),

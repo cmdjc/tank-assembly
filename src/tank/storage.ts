@@ -208,6 +208,8 @@ function turret(v: unknown, id: string, parent: string | null): Turret {
     parent,
     shape: shape(r.shape, 'turret'),
     ringZ: num(r.ringZ, 'turretZ'),
+    ringX: r.ringX === undefined ? 0 : num(r.ringX, 'turretX'),
+    mountYaw: r.mountYaw === undefined ? 0 : num(r.mountYaw, 'mountYaw'),
     ringRadius: num(r.ringRadius, 'ringRadius'),
     armor: armor(r.armor),
     gun: gun(r.gun),
