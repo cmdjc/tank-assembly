@@ -1,5 +1,5 @@
 import type { Finish } from './lastChance';
-import type { CompRow } from './hudModel';
+import { controlsHelp, type CompRow } from './hudModel';
 
 const CSS = `
 .hud { position:absolute; inset:0; pointer-events:none; font:13px sans-serif; color:#f2f2f2; text-shadow:0 0 3px #000; }
@@ -101,7 +101,7 @@ const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
 /** Fight HUD overlay: reload bars, speed, enemy count, component status, hit feed, pause menu. */
 export function createHud(
   root: HTMLElement,
-  opts: { onPause(): void; onResume(): void; onQuit(): void; onMenu(): void; daily?: boolean; onSurrender?(): void; onSmoke?(): void },
+  opts: { onPause(): void; onResume(): void; onQuit(): void; onMenu(): void; daily?: boolean; onSurrender?(): void; onSmoke?(): void; mgs?: boolean },
 ): Hud {
   const wrap = el('div', 'hud');
   wrap.dataset.testid = 'hud';
@@ -142,11 +142,7 @@ export function createHud(
   feed.dataset.testid = 'hud-feed';
   const status = el('div', 'hud-status');
   status.dataset.testid = 'hud-status';
-  const help = el(
-    'div',
-    'hud-help',
-    'W/S drive  A/D steer  Mouse aim  Left click turret gun  Right click / Space hull gun  1-4 views  H hatches  G smoke  V wipe  Z / wheel zoom  Esc pause',
-  );
+  const help = el('div', 'hud-help', controlsHelp(!!opts.mgs));
   wrap.append(top, right, status, comps, feed, help);
 
   let pauseOverlay: HTMLElement | null = null;
@@ -227,6 +223,7 @@ export function createHud(
           );
         } else {
           card.appendChild(el('h2', undefined, 'Paused'));
+          if (opts.mgs) card.appendChild(el('p', 'hud-controls', controlsHelp(true)));
           card.append(
             button('Resume', opts.onResume, 'resume'),
             button(opts.daily ? 'Return to rivalry' : 'Quit to builder', opts.onQuit, 'quit'),

@@ -2,7 +2,7 @@ import { glass } from './glass';
 import { isSponsonSlot, isTurretSlot } from '../tank/turrets';
 import { rubble } from '../render/rubble';
 import { tracks } from '../render/ruts';
-import { puffTexture, tracers } from '../render/tracers';
+import { mgFlash, mgTracer, puffTexture, tracers } from '../render/tracers';
 import { LastChance, type Finish } from './lastChance';
 import { precipitation, shadow } from '../render/effects';
 import { detail, type Profile, type Region } from '../rivalry';
@@ -12,7 +12,7 @@ import * as THREE from 'three';
 import { createWorld, type SimTank, type SimWorld } from '../sim/world';
 import { alignGuns, firstCover, slotConfig, toTurretChain, type Cover, type HitEvent } from '../sim/combat';
 import { EnemyController } from '../sim/enemyController';
-import { buildDesignMesh, disposeObject, setPartsOpen, setSponsonAim, setTurretPitch, setTurretYaw, type TankVisual } from '../render/tankMesh';
+import { buildDesignMesh, disposeObject, setMgAim, setPartsOpen, setSponsonAim, setTurretPitch, setTurretYaw, type TankVisual } from '../render/tankMesh';
 import { buildScenery, VIEW_DISTANCE } from '../render/scenery';
 import { hideCamo, smokeMuzzles } from '../render/camoMesh';
 import { createSmokeView } from '../render/smokeMesh';
@@ -28,7 +28,8 @@ import { gunSpec } from '../tank/parts';
 import type { LevelDef } from '../tank/levels';
 import type { Design, V3 } from '../tank/types';
 import { createHud, type HudFeedLine, type HudView } from './hud';
-import { aimLimit, canFireSlot, componentRows, gunLabel, gunSlots, healthFraction, leftClickFires, ringColor, smokeStatus } from './hudModel';
+import { aimLimit, canFireSlot, componentRows, gunLabel, gunSlots, hasMgs, healthFraction, leftClickFires, reloadOf, ringColor, ringScale, ringSpeed, smokeStatus } from './hudModel';
+import { createFireKey, createThrottle, createTracerGate, mgAimOf, mgHitText } from './mgFire';
 import { hitMessage } from './hitMessage';
 import { errMsg, showError } from './fatal';
 
@@ -430,6 +431,8 @@ export function startFight(
 
     // Tanks.
     const models: Model[] = [];
+    const tracerGate = createTracerGate(3);
+    const burstReady = createThrottle(0.12);
     const addTank = (design: Design, pos: V3, team: 'player' | 'enemy', yaw = 0): SimTank => {
       const tank = w.spawnOnGround(design, pos, team, yaw);
       const kit = team === 'player' ? profile?.kit : profile?.rivalKit;
@@ -470,6 +473,18 @@ export function startFight(
         // Behind optics your own flash would fill the picture; from outside it is a small one.
         if (team !== 'player') muzzleFlash(new THREE.Vector3(...s.pos), 1);
         else if (choice.name === 'chase') muzzleFlash(new THREE.Vector3(...s.pos), 0.86);
+      };
+      // A tracer for every 3rd bullet of each gun, and a small flash with it; the rest are not drawn.
+      const spawnBullet = tank.spawnBullet;
+      tank.spawnBullet = (b, slot) => {
+        spawnBullet(b, slot);
+        if (team !== 'player' && !shown(tank)) return;
+        if (tracerGate(`${tank.uid}:${slot}`)) {
+          const to: V3 = [b.pos[0] + b.vel[0] * 0.04, b.pos[1] + b.vel[1] * 0.04, b.pos[2] + b.vel[2] * 0.04];
+          mgTracer(scene, b.pos, to);
+          mgFlash(scene, b.pos);
+        }
+        if (burstReady(w.time)) sound.burst(team !== 'player');
       };
       return tank;
     };
@@ -751,6 +766,7 @@ export function startFight(
     const hud = createHud(container, {
       onPause: () => setPaused(true),
       onSmoke: rally ? undefined : smokeAction,
+      mgs: !rally && hasMgs(opts.design),
       onSurrender: rally
         ? undefined
         : () => {
@@ -773,6 +789,7 @@ export function startFight(
 
     // Input.
     const keys = new Set<string>();
+    const fireKey = createFireKey();
     let fireMain = false;
     let fireHull = false;
     // Keep short taps until one simulation step, even if release arrives first.
@@ -797,6 +814,7 @@ export function startFight(
         if (!e.repeat && !rally) hullTap = true;
       }
       keys.add(e.code);
+      fireKey.down(e);
       if (e.repeat) return;
       if (e.code === 'KeyV') {
         lens.wipe();
@@ -808,9 +826,13 @@ export function startFight(
       else if (e.code === 'KeyG') smokeAction();
       else setView(views.chooseView(choice, e.code, me.design));
     };
-    const onKeyUp = (e: KeyboardEvent): void => void keys.delete(e.code);
+    const onKeyUp = (e: KeyboardEvent): void => {
+      keys.delete(e.code);
+      fireKey.up(e);
+    };
     const onBlur = (): void => {
       keys.clear();
+      fireKey.blur();
       fireMain = false;
       fireHull = hullTap = false;
     };
@@ -938,8 +960,8 @@ export function startFight(
         mk.mesh.visible = !!m && !me.dead && predicted;
         const gun = slotConfig(me.design, mk.slot);
         if (!m || !gun) continue;
-        mk.mesh.position.set(...impactPoint(m.pos, m.dir, gunSpec(gun).shellSpeed, shownEnemies(), w));
-        mk.mesh.scale.setScalar(mk.mesh.position.distanceTo(camera.position) * scale);
+        mk.mesh.position.set(...impactPoint(m.pos, m.dir, ringSpeed(me.design, mk.slot) ?? gunSpec(gun).shellSpeed, shownEnemies(), w));
+        mk.mesh.scale.setScalar(mk.mesh.position.distanceTo(camera.position) * scale * ringScale(me.design, mk.slot));
         mk.mesh.quaternion.copy(camera.quaternion);
       }
     };
@@ -950,6 +972,19 @@ export function startFight(
         if (e.shooter === me.uid) report('dealt', hitMessage(e));
         else if (e.target === me.uid) report('taken', hitMessage(e));
       }
+    };
+
+    // Machine gun strikes: a few sparks, and a feed line now and then; the world's list is emptied each step.
+    const mgFeedReady = createThrottle(0.8);
+    const onMgHits = (): void => {
+      for (const e of w.mgHits) {
+        const at = new THREE.Vector3(...e.point);
+        if (e.shooter !== me.uid && e.target !== me.uid && !shownEnemies().some((t) => t.uid === e.target)) continue;
+        sparks(at, e.bounced ? 3 : 6, 0xffee99, 4);
+        const text = mgHitText(e);
+        if (text && (e.shooter === me.uid || e.target === me.uid) && mgFeedReady(simTime)) report(e.shooter === me.uid ? 'dealt' : 'taken', text);
+      }
+      w.mgHits.length = 0;
     };
 
     let endTimer = 0;
@@ -975,9 +1010,12 @@ export function startFight(
       }
       if (!rally && hullRequested()) me.fireHull();
       hullTap = false;
+      // The machine guns fire while F is held; a pause or the end of the fight has already cleared it.
+      me.fireMgs(!rally && fireKey.held);
       for (const c of controllers) c.update(FIXED_DT);
       w.step(FIXED_DT);
       onHits(w.stepCombat(FIXED_DT));
+      onMgHits();
       simTime += FIXED_DT;
       if (profile) {
         const foe = enemies[0];
@@ -1091,6 +1129,12 @@ export function startFight(
             vis.casemateGun.rotation.y = g.yaw;
             vis.casemateGun.rotation.x = -g.pitch;
           }
+        }
+        // Every machine gun mesh, in the frame of what carries it.
+        for (const g of v.tank.guns) {
+          if (!vis.mgGuns.has(g.slot)) continue;
+          const aim = mgAimOf(v.tank, g);
+          setMgAim(vis, g.slot, aim.yaw, aim.pitch);
         }
         const speed = v.tank.speed();
         for (const wheel of vis.wheels) wheel.rotation.x += (speed * dt) / ((wheel.userData.radius as number) || 0.4);
@@ -1244,7 +1288,7 @@ export function startFight(
       const gun = part.kind === 'sight' ? slotConfig(me.design, part.gun) : undefined;
       if (muzzle && gun) {
         // The reticle is where a shot would go now, so it trails the cursor while the gun is still turning.
-        const mark = sightMark(eye.pos, muzzle, gunSpec(gun).shellSpeed, shownEnemies(), w);
+        const mark = sightMark(eye.pos, muzzle, (part.kind === 'sight' ? ringSpeed(me.design, part.gun) : null) ?? gunSpec(gun).shellSpeed, shownEnemies(), w);
         const p = tmp.set(...mark.point).project(camera);
         if (p.z < 1) model.reticle = { x: p.x, y: p.y };
         if (part.kind === 'sight' && part.type === 'rangefinder') model.range = `RANGE ${rangeText(mark.range)}`;
@@ -1271,7 +1315,7 @@ export function startFight(
         return {
           label: gunLabel(me.design, g.slot),
           reload: Math.max(0, g.reload),
-          reloadTotal: cfg ? gunSpec(cfg).reload : 0,
+          reloadTotal: cfg ? reloadOf(me.design, g.slot) : 0,
           usable: canFireSlot(st, g.slot),
         };
       });
