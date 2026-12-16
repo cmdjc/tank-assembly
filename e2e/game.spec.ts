@@ -20,6 +20,7 @@ interface HookFight {
   enemies: HookTank[];
   state(): { won: boolean | null; playerAlive: boolean; enemiesAlive: number };
   zoom(): number;
+  project(p: V3): { x: number; y: number } | null;
 }
 /** The level's ground and props, as the sim world holds them. */
 interface HookWorld {
@@ -383,36 +384,39 @@ test.describe('tank assembly', () => {
     expect(range).toBeGreaterThan(300);
     expect(range).toBeLessThan(500);
 
-    // W and the left mouse button are real input events. The mouse never moves over the canvas, so the game
-    // keeps the aim set through the hook; an in-page loop (one call per rendered frame) points the guns at the
-    // enemy, standing in for the mouse so the test does not depend on the camera.
-    await page.evaluate(() => {
-      const tick = (): void => {
-        const f = (window as W).__game?.fight;
-        if (!f || f.state().won !== null) return;
-        // The enemy's ammo rack: a penetrating hit there can blow the tank up, so the fight ends reliably.
-        const enemy = f.enemies[0];
+    // W and the left mouse button are real input events, and so is the pointer: a click aims at the point under
+    // the cursor, so the test keeps the mouse over the enemy's ammo rack (a penetrating hit there can blow the
+    // tank up, so the fight ends reliably). `project` gives the rack's place on the screen.
+    const pointAtRack = async (): Promise<void> => {
+      const at = await game(page, (g) => {
+        const enemy = g.fight!.enemies[0];
         const rack = enemy.design.internals.find((i) => i.kind === 'ammo')!;
-        f.player!.aimAt(enemy.toWorld(rack.pos as V3));
-        requestAnimationFrame(tick);
-      };
-      requestAnimationFrame(tick);
-    });
+        return g.fight!.project(enemy.toWorld(rack.pos as V3));
+      });
+      if (at) await page.mouse.move(at.x, at.y);
+    };
+    await pointAtRack();
     await page.mouse.down();
     await page.keyboard.down('KeyW');
     // Drive on a little while firing; the guns reach all the way.
-    await page.waitForFunction(
-      (z) => {
+    const driven = (z: number): Promise<boolean> =>
+      page.evaluate((z0) => {
         const f = (window as W).__game!.fight!;
-        return f.player!.pose().pos[2] - z > 5 || f.state().won !== null;
-      },
-      start.pos[2],
-      { timeout: 45_000 },
-    );
+        return f.player!.pose().pos[2] - z0 > 5 || f.state().won !== null;
+      }, z);
+    for (let i = 0; i < 180 && !(await driven(start.pos[2])); i++) {
+      await pointAtRack();
+      await page.waitForTimeout(250);
+    }
     await page.keyboard.up('KeyW');
     const moved = await game(page, (g) => g.fight!.player!.pose().pos);
     expect(Math.hypot(moved[0] - start.pos[0], moved[2] - start.pos[2])).toBeGreaterThan(2);
 
+    // Keep the pointer on the rack until the fight ends.
+    for (let i = 0; i < 320 && !(await page.getByTestId('result').isVisible()); i++) {
+      await pointAtRack();
+      await page.waitForTimeout(250);
+    }
     await expect(page.getByTestId('result')).toBeVisible({ timeout: 80_000 });
     await page.mouse.up();
     await expect(page.getByTestId('result').getByRole('heading')).toHaveText('Victory!');

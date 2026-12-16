@@ -80,6 +80,8 @@ export interface FightHandle {
   view(): { name: views.ViewName; status: views.StationStatus };
   /** Per enemy, in the order of `enemies`: whether its tank is drawn, and whether a last-seen marker is. */
   sighting(): { shown: boolean; marker: boolean }[];
+  /** Where a world point is on the screen, in client pixels (for pointing the real mouse at it); null while it is behind the camera or the fight is still loading. */
+  project(p: V3): { x: number; y: number } | null;
   /** Simulated seconds stepped so far; stops advancing when paused or after the fight has ended. */
   simTime(): number;
 }
@@ -321,6 +323,8 @@ export function startFight(
   let choice: views.ViewChoice = { name: 'chase', sight: 0 };
   /** The player's enemies as the screen has them this frame. */
   let sighting: { shown: boolean; marker: boolean }[] = [];
+  /** Set once the camera exists; see `FightHandle.project`. */
+  let projector: ((p: V3) => { x: number; y: number } | null) | null = null;
 
   const handle: FightHandle = {
     ready: Promise.resolve(),
@@ -337,6 +341,7 @@ export function startFight(
       status: choice.name === 'chase' || !player ? 'ok' : stationOf(player, choice).status,
     }),
     sighting: () => sighting.map((s) => ({ ...s })),
+    project: (p) => projector?.(p) ?? null,
     state() {
       return {
         won,
@@ -815,6 +820,12 @@ export function startFight(
       fireHull = hullTap = false;
     };
     const canvas = renderer.domElement;
+    projector = (p) => {
+      const v = new THREE.Vector3(p[0], p[1], p[2]).project(camera);
+      if (v.z < -1 || v.z > 1) return null;
+      const r = canvas.getBoundingClientRect();
+      return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height };
+    };
     // The system cursor moves independently of the WebGL frame rate.
     if (!rally) canvas.style.cursor = 'crosshair';
     const pointer = new THREE.Vector2();
