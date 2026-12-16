@@ -1,0 +1,94 @@
+// Helpers for a design's turrets. A turret stands on the hull deck (parent null) or on another turret.
+import { boundsOf, hullSolids, topAt, topOfSolids, turretSolidById } from './geometry';
+import type { Solid } from './geometry';
+import type { Design, GunSlot, PartBody, Turret, V3 } from './types';
+
+export const turretsOf = (d: Design): readonly Turret[] => d.turrets;
+
+export const turretById = (d: Design, id: string): Turret | undefined => d.turrets.find((t) => t.id === id);
+
+/** The gun slot of the gun in turret `id`. */
+export const turretSlot = (id: string): GunSlot => id;
+
+/**
+ * The turret `id` and the turrets under it, from the one on the hull deck down to `id` itself. Stops
+ * at an unknown parent and never loops on a cycle; an unknown `id` gives an empty chain.
+ */
+export function parentChain(d: Design, id: string): Turret[] {
+  const chain: Turret[] = [];
+  const seen = new Set<string>();
+  let t = turretById(d, id);
+  while (t && !seen.has(t.id)) {
+    seen.add(t.id);
+    chain.unshift(t);
+    t = t.parent === null ? undefined : turretById(d, t.parent);
+  }
+  return chain;
+}
+
+export interface TurretFrame {
+  turret: Turret;
+  /** The turret's ring centre in the hull frame (turret yaw is not applied). */
+  origin: V3;
+}
+
+const turretSolidList = (d: Design, id: string): Solid[] => [turretSolidById(d, id)].filter((s): s is Solid => s !== null);
+
+const finiteOr = (v: number | undefined, fallback: number): number => (v !== undefined && Number.isFinite(v) ? v : fallback);
+
+/**
+ * The frames of the turret `id` and the turrets under it, root first. A turret stands on its parent's
+ * roof at its own ringZ (parent yaw 0); the root stands on the hull deck. A missing roof counts as y 0.
+ */
+export function turretFrameChain(d: Design, id: string): TurretFrame[] {
+  const frames: TurretFrame[] = [];
+  let base: V3 = [0, 0, 0];
+  parentChain(d, id).forEach((turret, i) => {
+    const z = finiteOr(turret.ringZ, 0);
+    const roof = i === 0 ? topOfSolids(hullSolids(d), z) : topAt(turretSolidById(d, frames[i - 1].turret.id) ?? { faces: [], volume: 0 }, z);
+    const origin: V3 = [base[0], base[1] + finiteOr(roof?.y, 0), base[2] + z];
+    frames.push({ turret, origin });
+    base = origin;
+  });
+  return frames;
+}
+
+/** The turret's ring centre in the hull frame; [0, 0, 0] for an unknown id. */
+export function turretOriginOf(d: Design, id: string): V3 {
+  const chain = turretFrameChain(d, id);
+  return chain.length ? chain[chain.length - 1].origin : [0, 0, 0];
+}
+
+/** A turret's roof (its highest point, yaw 0) in the hull frame, with the ring centre it stands on. */
+export interface TurretRoof {
+  id: string;
+  origin: V3;
+  y: number;
+}
+
+/** The roof of every turret; a turret with no buildable solid is left out. */
+export function turretRoofs(d: Design): TurretRoof[] {
+  return d.turrets.flatMap((t) => {
+    const box = boundsOf(turretSolidList(d, t.id));
+    const origin = turretOriginOf(d, t.id);
+    return box ? [{ id: t.id, origin, y: origin[1] + box.max[1] }] : [];
+  });
+}
+
+/** The highest turret roof, or null for a tank without a turret. */
+export const highestRoof = (d: Design): TurretRoof | null => turretRoofs(d).reduce<TurretRoof | null>((best, r) => (!best || r.y > best.y ? r : best), null);
+
+/** The id given to a design's first turret, and to the one the builder adds to a turretless tank. */
+export const FIRST_TURRET_ID = 't1';
+
+/** True for a body that is a turret rather than the hull or the superstructure. */
+export const isTurretBody = (body: PartBody): boolean => body !== 'hull' && body !== 'upper';
+
+/** True for a gun slot that is a turret gun rather than the casemate gun. */
+export const isTurretSlot = (slot: GunSlot): boolean => slot !== 'casemate';
+
+/** The per-gun record key (damage, AI orders) of a slot: every turret gun shares 'turret'. */
+export const gunKey = (slot: GunSlot): 'turret' | 'casemate' => (isTurretSlot(slot) ? 'turret' : 'casemate');
+
+/** The id of the first turret, or the one a turret added to this design would get. */
+export const firstTurretId = (d: Design): string => d.turrets[0]?.id ?? FIRST_TURRET_ID;

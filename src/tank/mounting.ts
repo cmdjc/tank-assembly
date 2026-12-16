@@ -1,5 +1,6 @@
 // Where viewports, cupolas, sights and foliage may sit on the armor, and how they stay there. Pure.
-import { boundsOf, contains, hullSolids, lowerSolid, topOfSolids, turretSolidOf, upperSolid, type Face, type Solid } from './geometry';
+import { isTurretBody, turretById, turretOriginOf, turretSlot, turretsOf } from './turrets';
+import { boundsOf, contains, hullSolids, lowerSolid, turretSolidById, upperSolid, type Face, type Solid } from './geometry';
 import type { CupolaType, Design, GunSlot, Mount, Mountable, Part, PartBody, SightType, V3, ViewportType } from './types';
 
 /** How far off a plate a part may be and still count as on it (m). */
@@ -24,7 +25,7 @@ const round = (a: V3): V3 => a.map((v) => Math.round(v * 1e4) / 1e4 + 0) as V3;
 const KIND_NAME: Record<Mountable['kind'], string> = { driver: 'Driver viewport', cupola: 'Cupola', sight: 'Gun sight', foliage: 'Foliage' };
 export const partName = (p: Mountable): string => `${KIND_NAME[p.kind]} "${p.id}"`;
 
-export const hasGun = (d: Design, slot: GunSlot): boolean => (slot === 'turret' ? d.turret : d.casemate) !== null;
+export const hasGun = (d: Design, slot: GunSlot): boolean => (slot === 'casemate' ? d.casemate !== null : turretById(d, slot) !== undefined);
 
 /** The bodies this part may be bolted to, among those the design has. */
 export function allowedBodies(d: Design, p: Mountable): PartBody[] {
@@ -32,11 +33,11 @@ export function allowedBodies(d: Design, p: Mountable): PartBody[] {
     p.kind === 'driver'
       ? ['hull', 'upper']
       : p.kind === 'cupola' || p.kind === 'foliage'
-        ? ['turret', 'upper', 'hull']
-        : p.gun === 'turret'
-          ? ['turret']
+        ? [...turretsOf(d).map((t) => t.id), 'upper', 'hull']
+        : p.gun !== 'casemate'
+          ? [p.gun]
           : ['hull', 'upper'];
-  return bodies.filter((b) => (b === 'turret' ? d.turret !== null : b !== 'upper' || d.hull.upper !== null));
+  return bodies.filter((b) => (isTurretBody(b) ? turretById(d, b) !== undefined : b !== 'upper' || d.hull.upper !== null));
 }
 
 /** Whether this part can be fitted to a plate of this class and slope. */
@@ -52,21 +53,14 @@ function takes(p: Mountable, f: Face): boolean {
   return front || top;
 }
 
-/** Where the turret frame's origin sits on the hull; a turret without a deck sits on top of the hull. */
-function turretOrigin(d: Design): V3 {
-  if (!d.turret) return [0, 0, 0];
-  const solids = hullSolids(d);
-  const deck = topOfSolids(solids, d.turret.ringZ)?.y;
-  return [0, deck !== undefined && Number.isFinite(deck) ? deck : (boundsOf(solids)?.max[1] ?? 0), d.turret.ringZ];
-}
-
-const originOf = (d: Design, body: PartBody): V3 => (body === 'turret' ? turretOrigin(d) : [0, 0, 0]);
+/** Where a body's frame origin sits on the hull (turret yaw 0): a turret's ring centre, else the hull's. */
+const originOf = (d: Design, body: PartBody): V3 => (isTurretBody(body) ? turretOriginOf(d, body) : [0, 0, 0]);
 
 /** The mount's point in hull coordinates, with the turret facing forward. */
 export const mountPoint = (d: Design, m: Mount): V3 => add(m.pos, originOf(d, m.body));
 
 const solidOf = (d: Design, body: PartBody): Solid | null =>
-  body === 'turret' ? turretSolidOf(d) : body === 'upper' ? upperSolid(d) : lowerSolid(d);
+  isTurretBody(body) ? turretSolidById(d, body) : body === 'upper' ? upperSolid(d) : lowerSolid(d);
 
 /** Distance of p, projected onto the face's plane, outside the face's outline. */
 function outside(f: Face, p: V3): number {
@@ -79,15 +73,17 @@ function outside(f: Face, p: V3): number {
   );
 }
 
-/** A test for points of a body that are not hidden: inside another hull block or under the turret ring. */
+/** A test for points of a body that are not hidden: inside another hull block or under a turret ring. */
 function exposure(d: Design, body: PartBody): (p: V3) => boolean {
-  if (body === 'turret') return () => true;
-  const other = body === 'hull' ? upperSolid(d) : lowerSolid(d);
-  const t = d.turret;
-  const deck = t && turretOrigin(d)[1];
+  const own = isTurretBody(body) ? turretOriginOf(d, body) : null;
+  // The turrets standing on this body: on the hull deck, or on this turret's roof.
+  const carried = turretsOf(d)
+    .filter((t) => (own ? t.parent === body : t.parent === null))
+    .map((t) => ({ t, deck: turretOriginOf(d, t.id)[1] - (own?.[1] ?? 0) }));
+  const other = own ? null : body === 'hull' ? upperSolid(d) : lowerSolid(d);
   return (p) => {
     if (other && contains(other, p, -MOUNT_TOLERANCE)) return false;
-    return !(t && deck !== null && p[1] > deck - 0.05 && Math.hypot(p[0], p[2] - t.ringZ) < t.ringRadius - MOUNT_TOLERANCE);
+    return !carried.some(({ t, deck }) => p[1] > deck - 0.05 && Math.hypot(p[0], p[2] - t.ringZ) < t.ringRadius - MOUNT_TOLERANCE);
   };
 }
 
@@ -171,10 +167,12 @@ export function snapToSurface(d: Design, p: Mountable, point: V3, normal?: V3): 
 function resnap<T extends Mountable>(d: Design, p: T): T {
   if (onSurface(d, p)) return p;
   const { body, pos, normal } = p.mount;
-  // Turret parts stay with the turret; hull and superstructure are one surface.
-  const bodies = allowedBodies(d, p).filter((b) => (b === 'turret') === (body === 'turret'));
+  const allowed = allowedBodies(d, p);
+  // Turret parts stay with their own turret; hull and superstructure are one surface.
+  const same = allowed.filter((b) => b === body);
+  const bodies = same.length ? same : allowed.filter((b) => isTurretBody(b) === isTurretBody(body));
   let point = mountPoint(d, p.mount);
-  if (body === 'turret' && !d.turret) point = [pos[0], pos[1] + (boundsOf(hullSolids(d))?.max[1] ?? 0), pos[2]];
+  if (isTurretBody(body) && !turretById(d, body)) point = [pos[0], pos[1] + (boundsOf(hullSolids(d))?.max[1] ?? 0), pos[2]];
   const mount = snapAmong(d, p, bodies, point, normal) ?? snapToSurface(d, p, point, normal);
   // With nowhere to go the part stays put, and validation says so.
   return mount ? { ...p, mount } : p;
@@ -212,9 +210,10 @@ export function defaultParts(d: Design, choices: PartChoices = {}): Part[] {
   const hull = boundsOf(solids);
   if (!hull) return [];
   const [halfWidth, top, front] = [hull.max[0], hull.max[1], hull.max[2]];
-  const origin = turretOrigin(d);
-  const turret = turretSolidOf(d);
-  const turretBox = turret && boundsOf([turret]);
+  const first = turretsOf(d)[0];
+  const origin = first ? turretOriginOf(d, first.id) : turretOriginOf(d, '');
+  const turretSolid = first ? turretSolidById(d, first.id) : null;
+  const turretBox = turretSolid && boundsOf([turretSolid]);
   const used = new Set(d.internals.map((i) => i.id));
   const freeId = (base: string): string => {
     let id = base;
@@ -238,18 +237,25 @@ export function defaultParts(d: Design, choices: PartChoices = {}): Part[] {
     const point: V3 = turretBox ? add(origin, [-0.2, turretBox.max[1], -0.25]) : [-0.45 * halfWidth, top, 0];
     fit({ id: freeId('cupola'), kind: 'cupola', type: choices.cupola ?? 'slit', scale: 1, mount: blank }, point, UP);
   }
-  for (const gun of ['turret', 'casemate'] as const) {
-    if (!hasGun(d, gun)) continue;
-    const type = (gun === 'turret' ? choices.turretSight : choices.casemateSight) ?? 'telescopic';
+  const sights: { slot: GunSlot; turretId: string | null }[] = [
+    ...turretsOf(d).map((t) => ({ slot: turretSlot(t.id), turretId: t.id })),
+    { slot: 'casemate' as GunSlot, turretId: null },
+  ];
+  for (const { slot, turretId } of sights) {
+    if (!hasGun(d, slot)) continue;
+    const type = (turretId !== null ? choices.turretSight : choices.casemateSight) ?? 'telescopic';
     const onRoof = type === 'periscope' || type === 'rangefinder';
     let point: V3;
-    if (gun === 'turret') {
-      if (!turretBox) continue;
-      point = add(origin, onRoof ? [0.22, turretBox.max[1], 0.2] : [0.25, d.turret!.gunY, turretBox.max[2]]);
+    if (turretId !== null) {
+      const box = boundsOf([turretSolidById(d, turretId)!]);
+      if (!box) continue;
+      const o = turretOriginOf(d, turretId);
+      point = add(o, onRoof ? [0.22, box.max[1], 0.2] : [0.25, turretById(d, turretId)!.gunY, box.max[2]]);
     } else {
       point = onRoof ? [0.35 * halfWidth, top, 0.4 * front] : [0.35 * halfWidth, d.casemate!.y + 0.2, front];
     }
-    const part: Part = { id: freeId(`sight-${gun}`), kind: 'sight', type, gun, magnification: choices.magnification ?? 4, scale: 1, mount: blank };
+    const base = turretId === null ? 'sight-casemate' : turretId === first?.id ? 'sight-turret' : `sight-${turretId}`;
+    const part: Part = { id: freeId(base), kind: 'sight', type, gun: slot, magnification: choices.magnification ?? 4, scale: 1, mount: blank };
     fit(part, point, onRoof ? UP : FORWARD);
   }
   return parts;

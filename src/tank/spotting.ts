@@ -1,5 +1,6 @@
 // What a crew can see: each working viewport, cupola and sight is an eye with a view cone. Pure.
-import { boundsOf, hullSolids, turretSolidOf } from './geometry';
+import { highestRoof, isTurretBody, turretFrameChain, turretsOf } from './turrets';
+import { boundsOf, hullSolids } from './geometry';
 import { obscured, obstruction } from './obstruction';
 import { partSpec, partView, type View } from './optics';
 import type { Cover, Design, GunSlot, Part, V3 } from './types';
@@ -35,8 +36,11 @@ export interface Looker {
   /** hp by part id; 0 or less is destroyed. */
   parts: Readonly<Record<string, number>>;
   open: boolean;
+  /** The first turret's yaw (rad). */
   turretYaw: number;
-  /** Where the turret frame's origin sits on the hull. */
+  /** Each turret's yaw (rad) relative to what it stands on, by id; a turret not listed turns as `turretYaw` (the first) or not at all. */
+  turretYaws?: Readonly<Record<string, number>>;
+  /** Where the first turret frame's origin sits on the hull. */
   turretOrigin: V3;
   /** Gun angles relative to the hull (rad). */
   guns: readonly { slot: GunSlot; yaw: number; pitch: number }[];
@@ -60,6 +64,24 @@ function turned(p: V3, yaw: number): V3 {
   return [p[0] * c + p[2] * s, p[1], -p[0] * s + p[2] * c];
 }
 
+const yawOf = (l: Looker, id: string): number => l.turretYaws?.[id] ?? (id === l.design.turrets[0]?.id ? l.turretYaw : 0);
+
+/** A turret's yaw relative to the hull: its own and those of the turrets under it. */
+const hullYaw = (l: Looker, id: string): number => turretFrameChain(l.design, id).reduce((sum, f) => sum + yawOf(l, f.turret.id), 0);
+
+/** A point in the frame of body `body` (a turret turned by its yaw, on top of those under it) in the hull frame. */
+function toHull(l: Looker, body: string, local: V3): V3 {
+  const chain = turretFrameChain(l.design, body);
+  let p = local;
+  for (let i = chain.length - 1; i >= 0; i--) {
+    const { turret, origin } = chain[i];
+    const parent = i > 0 ? chain[i - 1].origin : ([0, 0, 0] as V3);
+    const root = i === 0 && turret.id === l.design.turrets[0]?.id ? l.turretOrigin : origin;
+    p = add(turned(p, yawOf(l, turret.id)), i === 0 ? root : sub(origin, parent));
+  }
+  return p;
+}
+
 /**
  * The way a part looks, hull-local: a sight along its gun (null without that gun), a driver's
  * viewport the way its plate faces (forward on a roof), a cupola all round.
@@ -68,7 +90,7 @@ function facing(p: Part, l: Looker): V3 | null {
   if (p.kind === 'sight') {
     const gun = l.guns.find((g) => g.slot === p.gun);
     if (!gun) return null;
-    const yaw = p.gun === 'turret' ? l.turretYaw : gun.yaw;
+    const yaw = p.gun === 'casemate' ? gun.yaw : hullYaw(l, p.gun);
     const flat = Math.cos(gun.pitch);
     return [Math.sin(yaw) * flat, Math.sin(gun.pitch), Math.cos(yaw) * flat];
   }
@@ -90,7 +112,7 @@ export function eyesOf(l: Looker): Eye[] {
     if (!forward) continue;
     // The part stands out of its plate; it looks from its outer end.
     let local = add(p.mount.pos, scale(p.mount.normal, partSpec(p).size.height));
-    if (p.mount.body === 'turret') local = add(turned(local, l.turretYaw), l.turretOrigin);
+    if (isTurretBody(p.mount.body)) local = toHull(l, p.mount.body, local);
     const pos = l.toWorld(local);
     const direction = (v: V3): V3 => sub(l.toWorld(add(local, v)), pos);
     eyes.push({ partId: p.id, pos, forward: direction(forward), up: direction([0, 1, 0]), view });
@@ -140,7 +162,9 @@ export function samplePoints(d: Design, turretOrigin: V3): V3[] {
   const { min, max } = b;
   const y = (min[1] + max[1]) / 2;
   const z = (min[2] + max[2]) / 2;
-  const turret = turretSolidOf(d);
-  const roof: V3 = turret ? [0, turretOrigin[1] + boundsOf([turret])!.max[1], turretOrigin[2]] : [0, max[1], z];
+  const top = highestRoof(d);
+  // The first turret keeps the origin the caller gives; others are placed from the design.
+  const first = turretsOf(d)[0];
+  const roof: V3 = top ? (top.id === first?.id ? [0, top.y - top.origin[1] + turretOrigin[1], turretOrigin[2]] : [0, top.y, top.origin[2]]) : [0, max[1], z];
   return [roof, [0, y, z], [0, y, max[2]], [0, y, min[2]], [max[0], y, z], [min[0], y, z]];
 }

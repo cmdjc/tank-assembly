@@ -2,6 +2,7 @@
  * Pure enemy decision logic. Conventions: forward +z, heading = atan2(fwd.x, fwd.z), steer > 0 decreases heading.
  * No Three, no Rapier: the controller in sim builds an AiView from a SimTank.
  */
+import { gunKey, isTurretSlot } from './turrets';
 import { shellDrop } from './ballistics';
 import type { GunSlot } from './design';
 import { GROUND_HALF } from './terrain';
@@ -156,7 +157,7 @@ export function decideAction(v: AiView, rng: () => number, inaccuracy = 0): AiAc
   const dist = Math.hypot(dx, dz);
   const bearing = Math.atan2(dx, dz);
   const hasAmmo = self.ammo >= 1;
-  const turretGun = self.guns.some((g) => g.slot === 'turret');
+  const turretGun = self.guns.some((g) => isTurretSlot(g.slot));
   const casemateOnly = !turretGun && self.guns.some((g) => g.slot === 'casemate');
 
   // Hull: face the target. Positive error = heading must increase = steer negative.
@@ -200,7 +201,7 @@ export function decideAction(v: AiView, rng: () => number, inaccuracy = 0): AiAc
       const height = aimAt[1] - g.pos[1] + (g.shellSpeed ? shellDrop(hd, g.shellSpeed) : 0);
       const pitchErr = Math.abs(Math.atan2(height, hd) - Math.asin(Math.max(-1, Math.min(1, g.dir[1]))));
       const within = AI.FIRE_WITHIN / hd;
-      if (yawErr < Math.min(AI.FIRE_ANGLE, within) && pitchErr < Math.min(AI.FIRE_PITCH, within)) fire[g.slot] = true;
+      if (yawErr < Math.min(AI.FIRE_ANGLE, within) && pitchErr < Math.min(AI.FIRE_PITCH, within)) fire[gunKey(g.slot)] = true;
     }
   }
   return { throttle, steer, aimAt, fire };

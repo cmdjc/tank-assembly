@@ -9,7 +9,7 @@ const sight = (type: SightType, magnification = 4, scale = 1): Part => ({
   id: 's',
   kind: 'sight',
   type,
-  gun: 'turret',
+  gun: 't1',
   magnification,
   scale,
   mount,

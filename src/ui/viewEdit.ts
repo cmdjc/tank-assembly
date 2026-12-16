@@ -1,5 +1,7 @@
 // Direct editing in the 3D preview: hover highlights, then drag a hull edge, a gun barrel or a
 // track end wheel. All design changes go through BuilderModel.
+import { turretById, turretOriginOf } from '../tank/turrets';
+import { gunGroupFor, turretDrawn } from './turretPick';
 import * as THREE from 'three';
 import type { TankVisual } from '../render/tankMesh';
 import { internalBox } from '../tank/design';
@@ -19,7 +21,7 @@ type Slot = 'turret' | 'casemate';
 type Hover =
   | { kind: 'edge'; body: ShapeTarget; edge: Edge; side: 1 | -1; vertex: number | null }
   | { kind: 'cheek'; body: ShapeTarget; side: 1 | -1 }
-  | { kind: 'barrel'; slot: Slot }
+  | { kind: 'barrel'; slot: Slot; turret: string | null }
   | { kind: 'end'; which: 'front' | 'rear' }
   | { kind: 'internal'; id: string }
   | { kind: 'part'; id: string };
@@ -114,12 +116,13 @@ export function createViewEdit(opts: {
     return ray;
   };
 
-  const offsetOf = (body: ShapeTarget): V3 => {
-    const t = opts.visual()?.turret;
-    return body === 'turret' && t ? [t.position.x, t.position.y, t.position.z] : [0, 0, 0];
+  /** Where a body's frame starts in the design frame: 'turret' is the selected turret, else a turret id or the hull. */
+  const offsetOf = (body: string): V3 => {
+    const id = body === 'turret' ? model.selectedTurretId : body === 'hull' || body === 'upper' ? null : body;
+    return id && turretDrawn(opts.visual(), id) ? turretOriginOf(model.design, id) : [0, 0, 0];
   };
   /** Shape coordinates of a body to the design frame. */
-  const design = (body: ShapeTarget, v: V3): THREE.Vector3 => {
+  const design = (body: string, v: V3): THREE.Vector3 => {
     const o = offsetOf(body);
     return new THREE.Vector3(v[0] + o[0], v[1] + o[1], v[2] + o[2]);
   };
@@ -135,13 +138,13 @@ export function createViewEdit(opts: {
   const cheekCache = new WeakMap<object, Solid | null>();
   /** The body's solid with its cheeks cut (cached per shape array, which every edit replaces). */
   const trimmed = (d: Design, body: ShapeTarget): Solid | null => {
-    const shape = shapeOf(d, body)!;
-    if (!cheekCache.has(shape)) cheekCache.set(shape, buildSolid(shape, cheekOf(d, body)));
+    const shape = shapeOf(d, body, model.selectedTurretId)!;
+    if (!cheekCache.has(shape)) cheekCache.set(shape, buildSolid(shape, cheekOf(d, body, model.selectedTurretId)));
     return cheekCache.get(shape)!;
   };
   /** An edge's line in shape coordinates, cut back to where a cheek leaves it; null if none is left. */
   const drawnEdge = (d: Design, body: ShapeTarget, edge: Edge, side: 1 | -1): [V3, V3] | null => {
-    const [a, b] = edgeSegment(shapeOf(d, body)!, edge, side);
+    const [a, b] = edgeSegment(shapeOf(d, body, model.selectedTurretId)!, edge, side);
     const solid = trimmed(d, body);
     return solid ? clipToCheeks(solid, a, b) : [a, b];
   };
@@ -150,10 +153,10 @@ export function createViewEdit(opts: {
   function cheekHandles(): { body: ShapeTarget; side: 1 | -1; at: THREE.Vector3 }[] {
     const body = opts.cheekTarget();
     const d = model.design;
-    const shape = body && shapeOf(d, body);
-    if (!body || !shape || (body === 'turret' && !opts.visual()?.turret)) return [];
+    const shape = body && shapeOf(d, body, model.selectedTurretId);
+    if (!body || !shape || (body === 'turret' && !turretDrawn(opts.visual(), model.selectedTurretId))) return [];
     return cheekSides.flatMap((side) => {
-      const at = cheekHandle(shape, cheekOf(d, body), side);
+      const at = cheekHandle(shape, cheekOf(d, body, model.selectedTurretId), side);
       return at ? [{ body, side, at: design(body, at) }] : [];
     });
   }
@@ -190,10 +193,10 @@ export function createViewEdit(opts: {
     });
   };
 
-  const gunOf = (d: Design, slot: Slot): Gun | null => (slot === 'turret' ? d.turret?.gun : d.casemate?.gun) ?? null;
-  const gunGroup = (slot: Slot): THREE.Group | null => {
-    const v = opts.visual();
-    return (slot === 'turret' ? v?.turretGun : v?.casemateGun) ?? null;
+  const gunOf = (d: Design, slot: Slot, turretId: string | null = model.selectedTurretId): Gun | null =>
+    (slot === 'turret' ? (turretId ? turretById(d, turretId)?.gun : undefined) : d.casemate?.gun) ?? null;
+  const gunGroup = (slot: Slot, turretId: string | null = model.selectedTurretId): THREE.Group | null => {
+    return gunGroupFor(opts.visual(), slot, turretId);
   };
 
   function pickObject(e: PointerEvent): Hover | null {
@@ -202,13 +205,17 @@ export function createViewEdit(opts: {
     rayAt(e);
     const owners = new Map<THREE.Object3D, Hover>();
     const targets: THREE.Object3D[] = [...occluders()];
-    for (const slot of ['turret', 'casemate'] as const) {
-      const g = gunGroup(slot);
+    const guns: { slot: Slot; turret: string | null }[] = [
+      ...model.design.turrets.map((t) => ({ slot: 'turret' as const, turret: t.id })),
+      { slot: 'casemate', turret: null },
+    ];
+    for (const { slot, turret } of guns) {
+      const g = gunGroup(slot, turret);
       for (const n of ['barrel', 'muzzleBrake']) {
         const o = g?.getObjectByName(n);
         if (o) {
           targets.push(o);
-          owners.set(o, { kind: 'barrel', slot });
+          owners.set(o, { kind: 'barrel', slot, turret });
         }
       }
     }
@@ -245,8 +252,8 @@ export function createViewEdit(opts: {
     const mouse: [number, number] = [e.clientX - r.left, e.clientY - r.top];
     const candidates: { dist: number; t: number; hover: Hover; at: THREE.Vector3 }[] = [];
     for (const body of ['hull', 'upper', 'turret'] as const) {
-      const shape = shapeOf(d, body);
-      if (!shape || (body === 'turret' && !opts.visual()?.turret)) continue;
+      const shape = shapeOf(d, body, model.selectedTurretId);
+      if (!shape || (body === 'turret' && !turretDrawn(opts.visual(), model.selectedTurretId))) continue;
       for (const edge of edgesCached(shape)) {
         for (const side of edge.kind === 'cross' ? ([1] as const) : ([1, -1] as const)) {
           const line = drawnEdge(d, body, edge, side);
@@ -337,7 +344,7 @@ export function createViewEdit(opts: {
     if (h && v) {
       if (h.kind === 'cheek') {
         // Outline both plates: they change together.
-        const plates = shapeOf(d, h.body) ? (trimmed(d, h.body)?.faces.filter((f) => f.cls === 'cheek') ?? []) : [];
+        const plates = shapeOf(d, h.body, model.selectedTurretId) ? (trimmed(d, h.body)?.faces.filter((f) => f.cls === 'cheek') ?? []) : [];
         for (const f of plates) {
           f.verts.forEach((a, i) => {
             const b = f.verts[(i + 1) % f.verts.length];
@@ -345,7 +352,7 @@ export function createViewEdit(opts: {
           });
         }
       } else if (h.kind === 'edge') {
-        const shape = shapeOf(d, h.body);
+        const shape = shapeOf(d, h.body, model.selectedTurretId);
         if (shape && edgesCached(shape).some((x) => x.kind === h.edge.kind && x.points.join() === h.edge.points.join())) {
           const line = drawnEdge(d, h.body, h.edge, h.side);
           if (line) {
@@ -365,8 +372,8 @@ export function createViewEdit(opts: {
       } else if (h.kind === 'part') {
         highlightPart(h.id, YELLOW, 0.6);
       } else if (h.kind === 'barrel') {
-        const g = gunOf(d, h.slot);
-        const group = gunGroup(h.slot);
+        const g = gunOf(d, h.slot, h.turret);
+        const group = gunGroup(h.slot, h.turret);
         if (g && group) {
           group.updateWorldMatrix(true, false);
           const barrel = gunSpec(g).barrel;
@@ -430,7 +437,7 @@ export function createViewEdit(opts: {
     if (![...b.min, ...b.max].every(Number.isFinite)) return;
     const size = new THREE.Vector3(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]).addScalar(0.06);
     const m = new THREE.Mesh(new THREE.BoxGeometry(size.x, size.y, size.z), glow(color, opacity));
-    m.position.copy(world(design(part.mount === 'turret' ? 'turret' : 'hull', [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2])));
+    m.position.copy(world(design(part.mount, [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2])));
     m.renderOrder = 19;
     overlay.add(m);
   }
@@ -455,17 +462,17 @@ export function createViewEdit(opts: {
       return `${name} · on the ${plateName(part.mount)} · ${at} · ${figure}${drag ? '' : ' · drag over the armor'}`;
     }
     if (h.kind === 'cheek') {
-      const shape = shapeOf(d, h.body);
+      const shape = shapeOf(d, h.body, model.selectedTurretId);
       if (!shape) return '';
       const name = { hull: 'Hull', upper: 'Superstructure', turret: 'Turret' }[h.body];
-      const cheek = cheekOf(d, h.body);
-      const info = cheekInfo(shape, cheek, h.body === 'turret' ? d.turret!.armor : d.hull.armor);
+      const cheek = cheekOf(d, h.body, model.selectedTurretId);
+      const info = cheekInfo(shape, cheek, h.body === 'turret' ? model.turretIn(d)!.armor : d.hull.armor);
       if (!info) return `${name} front corner · drag inward and back to cut a cheek`;
       const ricochet = info.angle > 70 ? 'shells from ahead ricochet' : `${info.effective.toFixed(0)} mm effective`;
       return `${name} cheek ${cheek.depth.toFixed(2)} m deep, ${cheek.width.toFixed(2)} m wide · ${info.angle.toFixed(0)}° from head-on, ${info.thickness} mm → ${ricochet}`;
     }
     if (h.kind === 'edge') {
-      const shape = shapeOf(d, h.body);
+      const shape = shapeOf(d, h.body, model.selectedTurretId);
       if (!shape) return '';
       if (!drag) {
         return h.edge.kind === 'cross'
@@ -475,10 +482,10 @@ export function createViewEdit(opts: {
             : 'Drag sideways to widen or narrow';
       }
       const armor = d.hull.armor;
-      const parts = plateInfo(shape, h.edge, h.body === 'turret' ? d.turret!.armor : armor).map(
+      const parts = plateInfo(shape, h.edge, h.body === 'turret' ? model.turretIn(d)!.armor : armor).map(
         (p) => `${p.cls} plate ${p.angle.toFixed(0)}° from vertical, ${(p.cls === 'front' ? armor.front : p.cls === 'rear' ? armor.rear : armor.side)} mm`,
       );
-      const eff = plateInfo(shape, h.edge, h.body === 'turret' ? d.turret!.armor : armor).map((p) => `${p.effective.toFixed(0)} mm effective`);
+      const eff = plateInfo(shape, h.edge, h.body === 'turret' ? model.turretIn(d)!.armor : armor).map((p) => `${p.effective.toFixed(0)} mm effective`);
       if (h.edge.kind === 'side') {
         const w = shape[h.edge.points[0]].w;
         return `Width ${(2 * w).toFixed(2)} m`;
@@ -499,7 +506,7 @@ export function createViewEdit(opts: {
       return `${i.kind} "${i.id}" · ${what} · ${pos}${problem ? ` · ${problem}` : ''}${drag ? '' : ' · drag to move, Shift: raise or lower'}`;
     }
     if (h.kind === 'barrel') {
-      const g = gunOf(d, h.slot);
+      const g = gunOf(d, h.slot, h.turret);
       if (!g) return '';
       const spec = gunSpec(g);
       const s = model.stats();
@@ -548,19 +555,19 @@ export function createViewEdit(opts: {
       const at = cheekHandles().find((c) => c.side === h.side)?.at;
       // Drag in the level plane through the handle.
       const hit = at && planeHit(ray, new THREE.Plane(new THREE.Vector3(0, 1, 0), -at.y));
-      return hit ? { ...base, hit0: hit, s0: at.y, cheek0: cheekOf(d, h.body) } : null;
+      return hit ? { ...base, hit0: hit, s0: at.y, cheek0: cheekOf(d, h.body, model.selectedTurretId) } : null;
     }
     if (h.kind === 'internal') {
       const part = d.internals.find((i) => i.id === h.id);
       if (!part) return null;
-      const off = offsetOf(part.mount === 'turret' ? 'turret' : 'hull');
+      const off = offsetOf(part.mount);
       const hit = planeHit(ray, new THREE.Plane(new THREE.Vector3(0, 1, 0), -(part.pos[1] + off[1])));
       const y0 = lineParam(ray, new THREE.Vector3(part.pos[0] + off[0], 0, part.pos[2] + off[2]), new THREE.Vector3(0, 1, 0));
       if (!hit) return null;
       return { ...base, hit0: hit, p0: part.pos, d0: [part.pos[0] - (hit.x - off[0]), part.pos[2] - (hit.z - off[2])], s0: y0 ?? part.pos[1] + off[1] };
     }
     if (h.kind === 'edge') {
-      const shape = shapeOf(d, h.body)!;
+      const shape = shapeOf(d, h.body, model.selectedTurretId)!;
       const off = offsetOf(h.body);
       if (h.edge.kind === 'cross') {
         // Drag in the plane through the point of the edge under the pointer, so the edge stays under it.
@@ -577,8 +584,10 @@ export function createViewEdit(opts: {
       return { ...base, hit0: hit, widths0: idx.map((i) => shape[i].w) };
     }
     if (h.kind === 'barrel') {
-      const g = gunOf(d, h.slot);
-      const group = gunGroup(h.slot);
+      // The barrel drawn and picked is the one the edit acts on.
+      if (h.turret) model.selectTurret(h.turret);
+      const g = gunOf(d, h.slot, h.turret);
+      const group = gunGroup(h.slot, h.turret);
       if (!g || !group) return null;
       const s = axisParam(ray, group);
       return s === null ? null : { ...base, s0: s, barrel0: gunSpec(g).barrel };
@@ -626,7 +635,7 @@ export function createViewEdit(opts: {
     } else if (h.kind === 'internal') {
       const part = d.internals.find((i) => i.id === h.id);
       if (!part) return;
-      const off = offsetOf(part.mount === 'turret' ? 'turret' : 'hull');
+      const off = offsetOf(part.mount);
       const snap5 = (v: number): number => Math.round(v * 20) / 20;
       if (e.shiftKey) {
         const yNow = lineParam(ray, new THREE.Vector3(part.pos[0] + off[0], 0, part.pos[2] + off[2]), new THREE.Vector3(0, 1, 0));
@@ -640,7 +649,7 @@ export function createViewEdit(opts: {
       if (!hit) return;
       model.setCheek(h.body, dragCheek(drag.cheek0, h.side * (hit.x - drag.hit0.x), hit.z - drag.hit0.z));
     } else if (h.kind === 'edge') {
-      const shape = shapeOf(d, h.body);
+      const shape = shapeOf(d, h.body, model.selectedTurretId);
       if (!shape) return;
       const off = offsetOf(h.body);
       if (h.edge.kind === 'cross') {
@@ -664,8 +673,8 @@ export function createViewEdit(opts: {
         approach((t) => model.setWidths(h.body, idx, target.map((w, k) => now[k] + (w - now[k]) * t)));
       }
     } else if (h.kind === 'barrel') {
-      const g = gunOf(d, h.slot);
-      const group = gunGroup(h.slot);
+      const g = gunOf(d, h.slot, h.turret);
+      const group = gunGroup(h.slot, h.turret);
       if (!g || !group) return;
       const s = axisParam(ray, group);
       if (s === null) return;
@@ -730,7 +739,7 @@ export function createViewEdit(opts: {
     },
     refresh() {
       if (!drag && hover?.kind === 'edge') {
-        const shape = shapeOf(model.design, hover.body);
+        const shape = shapeOf(model.design, hover.body, model.selectedTurretId);
         const still = shape && edgesCached(shape).some((x) => x.kind === (hover as { edge: Edge }).edge.kind && x.points.join() === (hover as { edge: Edge }).edge.points.join());
         if (!still) hover = null;
       }

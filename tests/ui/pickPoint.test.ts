@@ -191,9 +191,9 @@ describe('sightMark against fired shells', () => {
     const aim = pickPoint(eye.pos, unit(to[0] - eye.pos[0], to[1] - eye.pos[1], to[2] - eye.pos[2]), [b], w);
     a.aimAt(aim);
     for (let i = 0; i < 200; i++) w.stepCombat(DT);
-    const speed = gunSpec(a.design.turret!.gun).shellSpeed;
-    const mark = sightMark(eye.pos, a.muzzle('turret')!, speed, [b], w).point;
-    expect(a.fire('turret')).toBe(true);
+    const speed = gunSpec(a.design.turrets[0].gun).shellSpeed;
+    const mark = sightMark(eye.pos, a.muzzle('t1')!, speed, [b], w).point;
+    expect(a.fire('t1')).toBe(true);
     const hits: HitEvent[] = [];
     for (let i = 0; i < 180; i++) hits.push(...w.stepCombat(DT));
     w.rapier.free();
