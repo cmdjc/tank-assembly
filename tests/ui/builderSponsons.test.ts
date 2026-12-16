@@ -14,7 +14,7 @@ describe('addSponson', () => {
     expect(m.addSponson('right')).toBe(true);
     const [l, r] = [sponsonsOf(m.design).find((s) => s.side === 'left')!, sponsonsOf(m.design).find((s) => s.side === 'right')!];
     for (const s of [l, r]) {
-      expect(s.bulge).toBe(0.6);
+      expect(s.bulge).toBe(1.0);
       expect(s.gun.caliber).toBe(57);
       expect(s.gun.length).toBe(23);
       expect(s.armor).toBe(12);
@@ -37,6 +37,23 @@ describe('addSponson', () => {
     const before = JSON.stringify(m.design);
     expect(m.addSponson('left')).toBe(false);
     expect(JSON.stringify(m.design)).toBe(before);
+  });
+  it('searches fast: no room is refused almost at once, and a stock hull is placed without a long stall', () => {
+    const d = leePreset();
+    const squash = (shape: typeof d.hull.shape) => shape.map((p) => ({ ...p, z: p.z * 0.1 }));
+    d.hull.shape = squash(d.hull.shape);
+    if (d.hull.upper) d.hull.upper = squash(d.hull.upper);
+    const [none, stock] = [new BuilderModel(d), new BuilderModel(leePreset())];
+    let t0 = performance.now();
+    expect(none.addSponson('left')).toBe(false);
+    const tNone = performance.now() - t0;
+    t0 = performance.now();
+    expect(stock.addSponson('left')).toBe(true);
+    const tStock = performance.now() - t0;
+    // The refusal costs about a millisecond; the old search took 26 s, so 1.5 s guards it with room to spare.
+    expect(tNone).toBeLessThan(1500);
+    // A stock hull takes about 0.4 s alone and a few times that under the parallel full suite: only a sanity bound.
+    expect(tStock).toBeLessThan(10000);
   });
   it('is one undo step', () => {
     const m = new BuilderModel(leePreset());

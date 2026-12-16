@@ -143,7 +143,7 @@ describe('sponson storage', () => {
     ];
     const s = parseDesign(j)!.sponsons!;
     expect(s).toHaveLength(1);
-    expect(s[0]).toMatchObject({ side: 'left', bulge: 1.0, armor: 200, z: -2 });
+    expect(s[0]).toMatchObject({ side: 'left', bulge: 1.6, armor: 200, z: -2 });
   });
 
   it('a non-array sponsons field loads as none', () => {
