@@ -11,6 +11,7 @@ Sight is the only sense in the game today. Add hearing (engine and shot noise), 
 - Mechanics: sneak/quiet mode, engine noise and hearing, flash and sound suppressors, hull-down and ambush bonus.
 - Payoff: ambush kills (moderate: x1.5 damage on the first shot from an unseen, concealed tank). No new stealth-objective levels.
 - Enemies hear, and some enemy designs carry gear (like the smoke tanks today).
+- Blanket: a camouflage blanket the tank throws over itself (see Blanket). Behaviour: deploy, then hide while still. Strong: range down to one third. A builder option; the player and some level 3 enemies use it.
 - Gear: mud/dust coating, track skirts and mud flaps, engine muffler / quiet engine, decoy, smoke upgrades, adaptive camo pattern, sound dampening for guns. No thermal cloak.
 
 ## Data (all optional on `Design`, defaulting to none; `Design.version` stays 3)
@@ -41,6 +42,10 @@ Foliage, nets, beam and the existing smoke types are unchanged. Storage: a missi
 - New hull-down score (0..1, `WEIGHT.hullDown = 0.3`, subject to `keep`): terrain height 3 m toward the observer is compared to the tank's hull height; score = fraction of the hull height below that ground, clamped, 0 on flat ground.
 - Ambush: when a tank fires a shell and, at that moment, no living enemy has a visible contact on it, the tank is not revealed, and `concealment(shooter).amount >= 0.2`, the shell's `damage` (not penetration) is x1.5 (`AMBUSH_BONUS`). After any shot the tank is revealed for its reveal time and ambush re-arms only after 6 s unseen. A plain tank never gets it.
 - MG bullets do not carry the ambush bonus.
+
+## Blanket
+
+`Design.blanket?: boolean` (80 kg / 90). Key `B` (player) starts throwing it: the tank must be still (speed below `STILL_SPEED` 0.3 m/s) and takes 3 s (`deploying`, no driving allowed meanwhile; driving input cancels it). When `on`, concealment is stronger than the current floor: `left` is multiplied by 0.6 and the factor floor drops from 0.5 to `BLANKET_FLOOR = 0.34` (one third range), the tank counts as fully still, and its own optics suffer an extra 0.5 obstruction loss and its turret traverse is halved. The blanket comes off (state `off`, can be thrown again, 3 s) when the tank drives (speed above 0.3 or throttle/steer input), fires any gun, or switches to a view that needs hatches opened is not a trigger. A shell hit on the tank destroys it for the rest of the fight (`'blanket'` in `DamageState.knocked`). Hearing is unaffected; firing noise still applies. Enemy AI: a tank with a blanket that has seen nothing for 8 s stands still and throws it (sentry), and takes it off (drives or fires) when a target is visible or within 150 m. A blanket does not stack with the ambush rule differently: being `on` gives `amount` 1 so ambush applies to the first shot, as for any concealed tank.
 
 ## Decoys
 
