@@ -30,6 +30,10 @@ export interface TurretFrame {
   turret: Turret;
   /** The turret's ring centre in the hull frame (turret yaw is not applied). */
   origin: V3;
+  /** Where the ring centre stands in the parent's frame (traverse yaw 0 of the parent's own turning): (ringX, roof height, ringZ). */
+  offset: V3;
+  /** Cumulative mountYaw of this turret and the turrets under it (traverse yaw 0), radians. */
+  heading: number;
 }
 
 const turretSolidList = (d: Design, id: string): Solid[] => [turretSolidById(d, id)].filter((s): s is Solid => s !== null);
@@ -38,17 +42,26 @@ const finiteOr = (v: number | undefined, fallback: number): number => (v !== und
 
 /**
  * The frames of the turret `id` and the turrets under it, root first. A turret stands on its parent's
- * roof at its own ringZ (parent yaw 0); the root stands on the hull deck. A missing roof counts as y 0.
+ * roof (hull deck for the root) at its own (ringX, ringZ), in the parent's frame at traverse yaw 0.
+ * That frame is turned by the parent's cumulative heading, with the sim's convention
+ * (`fromTurretFrame` in sim/combat.ts, about +y: local (x, z) -> (x cos h + z sin h, -x sin h + z cos h)),
+ * so a heading of +90 degrees sends local +z to hull +x. A missing roof counts as y 0.
  */
 export function turretFrameChain(d: Design, id: string): TurretFrame[] {
   const frames: TurretFrame[] = [];
   let base: V3 = [0, 0, 0];
+  let parentHeading = 0;
   parentChain(d, id).forEach((turret, i) => {
+    const x = finiteOr(turret.ringX, 0);
     const z = finiteOr(turret.ringZ, 0);
-    const roof = i === 0 ? topOfSolids(hullSolids(d), z) : topAt(turretSolidById(d, frames[i - 1].turret.id) ?? { faces: [], volume: 0 }, z);
-    const origin: V3 = [base[0], base[1] + finiteOr(roof?.y, 0), base[2] + z];
-    frames.push({ turret, origin });
+    const roof = i === 0 ? topOfSolids(hullSolids(d), z, x) : topAt(turretSolidById(d, frames[i - 1].turret.id) ?? { faces: [], volume: 0 }, z, x);
+    const c = Math.cos(parentHeading);
+    const s = Math.sin(parentHeading);
+    const origin: V3 = [base[0] + x * c + z * s, base[1] + finiteOr(roof?.y, 0), base[2] - x * s + z * c];
+    const heading = parentHeading + finiteOr(turret.mountYaw, 0);
+    frames.push({ turret, origin, offset: [x, finiteOr(roof?.y, 0), z], heading });
     base = origin;
+    parentHeading = heading;
   });
   return frames;
 }
@@ -57,6 +70,12 @@ export function turretFrameChain(d: Design, id: string): TurretFrame[] {
 export function turretOriginOf(d: Design, id: string): V3 {
   const chain = turretFrameChain(d, id);
   return chain.length ? chain[chain.length - 1].origin : [0, 0, 0];
+}
+
+/** The turret's heading at traverse yaw 0 (sum of mountYaw down its chain, radians); 0 for an unknown id. */
+export function turretHeadingOf(d: Design, id: string): number {
+  const chain = turretFrameChain(d, id);
+  return chain.length ? chain[chain.length - 1].heading : 0;
 }
 
 /** A turret's roof (its highest point, yaw 0) in the hull frame, with the ring centre it stands on. */

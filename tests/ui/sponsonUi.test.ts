@@ -5,7 +5,7 @@ import { leePreset } from '../../src/tank/presets';
 import type { Design, Sponson } from '../../src/tank/types';
 import { aimLimit, componentRows, gunLabel, gunSlots, healthFraction, ringColor, SPONSON_RING } from '../../src/ui/hudModel';
 
-const sponson = (side: 'left' | 'right'): Sponson => ({ side, z: 0, y: 0.8, bulge: 0.6, gun: { caliber: 57, length: 23, mantlet: 0 }, armor: 12 });
+const sponson = (side: 'left' | 'right'): Sponson => ({ side, z: 0, y: 0.8, bulge: 0.6, gun: { type: 'cannon', caliber: 57, length: 23, mantlet: 0 }, armor: 12 });
 const withSponsons = (sides: ('left' | 'right')[] = ['left', 'right']): Design => ({ ...leePreset(), sponsons: sides.map(sponson) });
 
 describe('sponson guns in the HUD', () => {

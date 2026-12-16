@@ -45,10 +45,10 @@ export interface TankVisual {
   smoke: THREE.Group | null;
 }
 
-/** Turns turret `id` (relative to what it stands on); an unknown id does nothing. */
+/** Sets turret `id`'s traverse from its own heading (its static mountYaw is added here), relative to what it stands on; an unknown id does nothing. */
 export function setTurretYaw(v: Pick<TankVisual, 'turrets'>, id: string, yaw: number): void {
   const t = v.turrets.get(id);
-  if (t) t.rotation.y = yaw;
+  if (t) t.rotation.y = ((t.userData.mountYaw as number | undefined) ?? 0) + yaw;
 }
 
 /** Raises turret `id`'s gun by `pitch` radians (positive = up); an unknown id does nothing. */
@@ -142,6 +142,35 @@ function gunMetal(color: number, paint: Paint, at: THREE.Vector3): THREE.MeshSta
   return m;
 }
 
+/** A short ring around the barrel from z0 to z1, named for tests. */
+function ring(name: string, r: number, z0: number, z1: number, color: number): THREE.Mesh {
+  const geo = new THREE.CylinderGeometry(r, r, z1 - z0, 10);
+  geo.rotateX(Math.PI / 2).translate(0, 0, (z0 + z1) / 2);
+  return named(new THREE.Mesh(geo, mat(color)), name);
+}
+
+/** The extras that tell the gun classes apart; all sit inside the barrel length. */
+function addTypeParts(g: THREE.Group, type: Gun['type'], radius: number, barrel: number, tubeLength: number): void {
+  if (type === 'highVelocity') {
+    const len = Math.min(radius * 2, barrel * 0.12);
+    const brake = ring('muzzle-brake', radius * 1.7, barrel - len, barrel, METAL);
+    for (const z of [0.3, 0.7]) {
+      const slot = new THREE.Mesh(new THREE.BoxGeometry(radius * 3.6, radius * 0.4, len * 0.12), mat(RUBBER));
+      slot.position.set(0, 0, barrel - len + len * z);
+      brake.add(slot);
+    }
+    g.add(brake);
+  } else if (type === 'howitzer') {
+    const len = radius * 0.5;
+    g.add(ring('bore-evacuator', radius * 1.35, barrel * 0.66 - len / 2, barrel * 0.66 + len / 2, METAL));
+    g.add(ring('muzzle-collar', radius * 1.2, tubeLength - radius * 1.2, tubeLength, RUBBER));
+  } else if (type === 'autocannon') {
+    const len = Math.min(radius * 6, barrel * 0.2);
+    g.add(ring('sleeve', radius * 1.5, barrel / 3 - len / 2, barrel / 3 + len / 2, METAL));
+    g.add(ring('flash-hider', radius * 1.25, barrel - radius * 1.5, barrel, RUBBER));
+  }
+}
+
 /** Barrel and mantlet; the group origin is on the front plate, the barrel runs along +z. */
 function gunGroup(gun: Gun, y: number, solids: Solid[], paint: Paint, on = new THREE.Vector3()): THREE.Group {
   const g = new THREE.Group();
@@ -150,7 +179,8 @@ function gunGroup(gun: Gun, y: number, solids: Solid[], paint: Paint, on = new T
   const at = on.clone().add(g.position);
   const { barrel } = gunSpec(gun);
   const bore = size(gun.caliber) / 1000;
-  const radius = bore * 0.8 + 0.01;
+  const type = gun.type;
+  const radius = (bore * 0.8 + 0.01) * (type === 'howitzer' ? 1.25 : type === 'autocannon' ? 0.7 : 1);
 
   // The muzzle brake is the last stretch of the barrel: a fatter sleeve with dark vents.
   const brakeLength = Math.min(radius * 3 + 0.04, barrel * 0.3);
@@ -173,6 +203,7 @@ function gunGroup(gun: Gun, y: number, solids: Solid[], paint: Paint, on = new T
     brakeMesh.add(slotUp);
   }
   g.add(brakeMesh);
+  addTypeParts(g, type, radius, barrel, tubeLength);
 
   // The mantlet reaches back into the plate so a sloped front or a pointed nose leaves no gap.
   const rim = radius * 2.4;
@@ -369,13 +400,18 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
     group.userData.turretId = t.id;
     const chain = turretFrameChain(d, t.id);
     const parent = t.parent === null ? undefined : turrets.get(t.parent);
+    const frame = chain[chain.length - 1];
+    const ringX = Number.isFinite(t.ringX) ? t.ringX : 0;
     if (i === 0 && t.parent === null) {
-      group.position.set(0, deckY(d) ?? topOf([...d.hull.shape, ...(d.hull.upper ?? [])]), Number.isFinite(t.ringZ) ? t.ringZ : 0);
+      group.position.set(ringX, deckY(d) ?? topOf([...d.hull.shape, ...(d.hull.upper ?? [])]), Number.isFinite(t.ringZ) ? t.ringZ : 0);
     } else {
-      const own = chain[chain.length - 1]?.origin ?? [0, 0, 0];
-      const under = chain.length > 1 ? chain[chain.length - 2].origin : [0, 0, 0];
-      group.position.set(own[0] - under[0], own[1] - under[1], own[2] - under[2]);
+      // The ring centre in the parent's frame (the parent's group is turned, so its rotation carries this).
+      const o = frame?.offset ?? [0, 0, 0];
+      group.position.set(o[0], o[1], o[2]);
     }
+    const mountYaw = Number.isFinite(t.mountYaw) ? t.mountYaw : 0;
+    group.userData.mountYaw = mountYaw;
+    group.rotation.y = mountYaw;
     // Paint runs across the tank by hull-frame position.
     const at = chain.length ? new THREE.Vector3(...chain[chain.length - 1].origin) : group.position.clone();
     if (i === 0 && t.parent === null) at.copy(group.position);

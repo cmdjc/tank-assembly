@@ -3,6 +3,7 @@
 import { defaultPaint, MAX_FOLIAGE, MAX_PAINT_COLORS, SMOKE_SPECS } from './camo';
 import { buildSolid } from './geometry';
 import { defaultParts } from './mounting';
+import { GUN_TYPES, gunRanges } from './parts';
 import { CUPOLA_SPECS, DRIVER_SPECS, SIGHT_SPECS } from './optics';
 import {
   LIMITS,
@@ -11,6 +12,7 @@ import {
   type Design,
   type Foliage,
   type Gun,
+  type GunType,
   type Internal,
   type Mount,
   type Paint,
@@ -101,9 +103,19 @@ function cheek<K extends 'cheek' | 'upperCheek'>(key: K, v: unknown): Partial<Re
   return { [key]: { depth: num(r.depth, 'cheekDepth'), width: num(r.width, 'cheekWidth') } } as Record<K, Cheek>;
 }
 
+const GUN_TYPE_NAMES = Object.keys(GUN_TYPES) as GunType[];
+
 function gun(v: unknown): Gun {
   const r = rec(v);
-  return { caliber: num(r.caliber, 'caliber'), length: num(r.length, 'gunLength'), mantlet: num(r.mantlet, 'mantlet') };
+  const type = r.type === undefined ? 'cannon' : oneOf(r.type, GUN_TYPE_NAMES);
+  const range = gunRanges(type);
+  const inRange = (v: number, [lo, hi]: [number, number]) => (v >= lo && v <= hi ? v : bad());
+  return {
+    type,
+    caliber: inRange(num(r.caliber, 'caliber'), range.caliber),
+    length: inRange(num(r.length, 'gunLength'), range.length),
+    mantlet: num(r.mantlet, 'mantlet'),
+  };
 }
 
 function running(v: unknown): Running {
@@ -212,6 +224,8 @@ function turret(v: unknown, id: string, parent: string | null): Turret {
     parent,
     shape: shape(r.shape, 'turret'),
     ringZ: num(r.ringZ, 'turretZ'),
+    ringX: r.ringX === undefined ? 0 : num(r.ringX, 'turretX'),
+    mountYaw: r.mountYaw === undefined ? 0 : num(r.mountYaw, 'mountYaw'),
     ringRadius: num(r.ringRadius, 'ringRadius'),
     armor: armor(r.armor),
     gun: gun(r.gun),
@@ -247,7 +261,7 @@ function sponson(v: unknown): Sponson {
     z: clampLimit(r.z, 'sponsonZ'),
     y: clampLimit(r.y, 'sponsonY'),
     bulge: clampLimit(r.bulge, 'sponsonBulge'),
-    gun: { caliber: clampLimit(g.caliber, 'caliber'), length: clampLimit(g.length, 'gunLength'), mantlet: clampLimit(g.mantlet, 'mantlet') },
+    gun: { type: g.type === undefined ? 'cannon' : oneOf(g.type, GUN_TYPE_NAMES), caliber: clampLimit(g.caliber, 'caliber'), length: clampLimit(g.length, 'gunLength'), mantlet: clampLimit(g.mantlet, 'mantlet') },
     armor: clampLimit(r.armor, 'armor'),
   };
 }

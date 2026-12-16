@@ -7,7 +7,7 @@ import { leePreset } from '../../src/tank/presets';
 import { sponsonSlot } from '../../src/tank/turrets';
 import type { Design, Sponson } from '../../src/tank/types';
 
-const sponson = (side: 'left' | 'right', gun = { caliber: 57, length: 23, mantlet: 30 }): Sponson => ({ side, z: 0, y: 0.8, bulge: 0.6, gun, armor: 12 });
+const sponson = (side: 'left' | 'right', gun = { type: 'cannon' as const, caliber: 57, length: 23, mantlet: 30 }): Sponson => ({ side, z: 0, y: 0.8, bulge: 0.6, gun, armor: 12 });
 const withSponsons = (sides: ('left' | 'right')[] = ['left', 'right']): Design => ({ ...leePreset(), sponsons: sides.map((s) => sponson(s)) });
 const named = (o: THREE.Object3D, name: string): THREE.Object3D[] => {
   const out: THREE.Object3D[] = [];
@@ -40,7 +40,7 @@ describe('sponsons in the mesh', () => {
   });
   it('makes the barrel as long as caliber x length says', () => {
     const d = withSponsons(['left']);
-    d.sponsons![0].gun = { caliber: 75, length: 40, mantlet: 30 };
+    d.sponsons![0].gun = { type: 'cannon', caliber: 75, length: 40, mantlet: 30 };
     const v = buildDesignMesh(d);
     const box = new THREE.Box3().setFromObject(named(v.sponsonGuns.get('sponson-left')!, 'barrel')[0]);
     expect(box.max.z - box.min.z).toBeGreaterThan(gunSpec(d.sponsons![0].gun).barrel * 0.6);

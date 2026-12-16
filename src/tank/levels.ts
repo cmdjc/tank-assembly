@@ -49,7 +49,7 @@ export function gruntDesign(): Design {
   d.name = 'Grunt';
   d.hull.armor = { front: 20, side: 15, rear: 12, top: 10 };
   turretsOf(d)[0].armor = { front: 25, side: 15, rear: 12, top: 10 };
-  turretsOf(d)[0].gun = { caliber: 40, length: 35, mantlet: 25 };
+  turretsOf(d)[0].gun = { type: 'cannon', caliber: 40, length: 35, mantlet: 25 };
   d.parts = defaultParts(d, { driver: 'slit', cupola: 'hatch', magnification: 3 });
   return d;
 }
@@ -66,7 +66,7 @@ export function stalkerDesign(): Design {
   const d = casematePreset();
   d.name = 'Stalker';
   d.hull.armor = { front: 50, side: 25, rear: 20, top: 12 };
-  d.casemate!.gun = { caliber: 60, length: 40, mantlet: 55 };
+  d.casemate!.gun = { type: 'cannon', caliber: 60, length: 40, mantlet: 55 };
   d.parts = defaultParts(d, { driver: 'block', cupola: 'slit', casemateSight: 'periscope' });
   return d;
 }
@@ -77,8 +77,8 @@ export function bulwarkDesign(): Design {
   d.name = 'Bulwark';
   d.hull.armor = { front: 75, side: 45, rear: 35, top: 20 };
   turretsOf(d)[0].armor = { front: 70, side: 40, rear: 30, top: 18 };
-  turretsOf(d)[0].gun = { caliber: 50, length: 50, mantlet: 70 };
-  d.casemate!.gun = { caliber: 75, length: 40, mantlet: 70 };
+  turretsOf(d)[0].gun = { type: 'cannon', caliber: 50, length: 50, mantlet: 70 };
+  d.casemate!.gun = { type: 'cannon', caliber: 75, length: 40, mantlet: 70 };
   d.parts = defaultParts(d, { driver: 'block', cupola: 'armored', casemateSight: 'periscope', magnification: 5 });
   return d;
 }
