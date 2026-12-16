@@ -15,7 +15,7 @@ import { slotConfig } from './combat';
 import { boundsOf } from '../tank/geometry';
 import { gunSpec, isMg } from '../tank/parts';
 import type { V3 } from '../tank/types';
-import type { SimTank, TankInput } from './world';
+import { HEARD_STALE, type SimTank, type TankInput } from './world';
 
 export interface EnemyControllerOpts {
   /** Seconds between decision refreshes. */
@@ -99,6 +99,8 @@ export class EnemyController {
       any = true;
       const contact = this.tank.contactOf(t);
       if (!contact) continue;
+      // A heard contact that has gone quiet for HEARD_STALE s is dropped.
+      if (contact.heard && !contact.visible && this.tank.clock() - contact.lastSeen > HEARD_STALE) continue;
       if (contact.visible) {
         const p = t.pose().pos;
         const d = Math.hypot(p[0] - at[0], p[2] - at[2]);
