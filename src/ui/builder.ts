@@ -4,12 +4,12 @@ import { buildDesignMesh, disposeObject, setPartsOpen, type TankVisual } from '.
 import { BEAM, maxCaliber } from '../tank/design';
 import { boundsOf, hullSolids, plateThickness } from '../tank/geometry';
 import { CUPOLA_SPECS, DRIVER_SPECS, SIGHT_SPECS, type PartSpec } from '../tank/optics';
-import { ammoSpec, engineSpec, fuelSpec, gunSpec } from '../tank/parts';
+import { ammoSpec, engineSpec, fuelSpec, gunSpec, isMg, mgBoxSpec, mgSpec } from '../tank/parts';
 import { casematePreset, leePreset, markVPreset, scoutPreset } from '../tank/presets';
 import { runningLayout } from '../tank/running';
 import { listDesigns, loadDesign, saveDesign, SLOT_COUNT } from '../tank/storage';
 import { MAX_FOLIAGE, MAX_PAINT_COLORS, netParts, SMOKE_SPECS } from '../tank/camo';
-import { LIMITS, MAX_TURRETS, type Armor, type Design, type Internal, type NetCover, type PaintPattern, type Part, type Running, type Sponson, type SmokeType } from '../tank/types';
+import { LIMITS, MAX_TURRETS, type Armor, type Design, type Gun, type Internal, type NetCover, type PaintPattern, type Part, type Running, type Sponson, type SmokeType } from '../tank/types';
 import { describeFoliage, describeNets, describeObstruction, describeObstructions, describeSmoke, PAINT_PRESETS, PATTERN_NAMES } from './camoText';
 import { BuilderModel, cheekOf, clampTo, partIn, shapeOf, wheelControlsActive, type PartSlot, type ShapeTarget, type UiGun } from './builderModel';
 import { createInternalsView, KIND_NAME, type InternalsLink } from './internalsView';
@@ -504,20 +504,58 @@ export function mountBuilder(
   const metres = (v: number): string => `${v.toFixed(2)} m`;
   const all = (updates: (() => void)[]) => () => updates.forEach((u) => u());
 
-  /** Caliber, barrel length and mantlet sliders for a gun, with its derived numbers underneath. */
+  const mm1 = (v: number): string => `${v.toFixed(1)} mm`;
+
+  /** A Cannon / Machine gun choice; `testid` may change with the design (set `select.dataset.testid` in the update). */
+  function classSelect(parent: HTMLElement, label: string, choose: (cls: 'cannon' | 'mg') => void): { select: HTMLSelectElement; update(gun: Gun | undefined, testid: string): void } {
+    const row = make('label', parent, 'tk-slider');
+    make('span', row, '', label);
+    const select = make('select', row);
+    for (const [value, text] of [['cannon', 'Cannon'], ['mg', 'Machine gun']]) {
+      const o = make('option', select, '', text);
+      o.value = value;
+    }
+    select.addEventListener('change', () => {
+      choose(select.value as 'cannon' | 'mg');
+      refresh();
+    });
+    return {
+      select,
+      update(gun, testid) {
+        select.dataset.testid = testid;
+        select.value = gun && isMg(gun) ? 'mg' : 'cannon';
+      },
+    };
+  }
+
+  /** The derived numbers of a machine gun, in a sentence. */
+  const mgNote = (g: Gun): string => {
+    const spec = mgSpec(g);
+    return `Machine gun: ${spec.rate.toFixed(1)} rounds/s · cannot penetrate armor, it strips open hatches, slits, optics, camouflage and tracks · weighs ${spec.mass.toFixed(1)} kg · fired with the F key`;
+  };
+
+  /** Class, caliber, barrel length and mantlet sliders for a gun, with its derived numbers underneath. */
   function gunControls(parent: HTMLElement, slot: UiGun): () => void {
     const gun = (d: Design) => (slot === 'turret' ? model.turretIn(d)! : d.casemate!).gun;
+    const cls = classSelect(parent, slot === 'turret' ? 'Gun class' : 'Hull gun class', (c) => {
+      if (slot === 'turret') {
+        const id = model.selectedTurretId;
+        if (id !== null) model.setTurretClass(id, c);
+      } else model.setCasemateClass(c);
+    });
+    const cannon = make('div', parent);
+    const mg = make('div', parent);
     const updates = [
-      slider(parent, {
+      slider(cannon, {
         id: `${slot}-caliber`,
         label: 'Caliber (shell diameter)',
         range: LIMITS.caliber,
         step: 1,
-        get: (d) => gun(d).caliber,
+        get: (d) => (isMg(gun(d)) ? LIMITS.caliber[0] : gun(d).caliber),
         set: (d, v) => void (gun(d).caliber = v),
         format: mm,
       }),
-      slider(parent, {
+      slider(cannon, {
         id: `${slot}-length`,
         label: 'Barrel length',
         range: LIMITS.gunLength,
@@ -526,7 +564,7 @@ export function mountBuilder(
         set: (d, v) => void (gun(d).length = v),
         format: (v, d) => `${v} calibers, ${((v * gun(d).caliber) / 1000).toFixed(2)} m`,
       }),
-      slider(parent, {
+      slider(cannon, {
         id: `${slot}-mantlet`,
         label: 'Mantlet (armor around the gun)',
         range: LIMITS.mantlet,
@@ -536,11 +574,29 @@ export function mountBuilder(
         format: mm,
       }),
     ];
+    const mgCaliber = slider(mg, {
+      id: `${slot}-mg-caliber`,
+      label: 'Machine gun caliber',
+      range: LIMITS.mgCaliber,
+      step: 0.1,
+      get: (d) => (isMg(gun(d)) ? gun(d).caliber : LIMITS.mgCaliber[0]),
+      set: (d, v) => void (gun(d).caliber = v),
+      format: mm1,
+    });
     const note = make('p', parent, 'tk-note');
     note.dataset.testid = `${slot}-gun-stats`;
     return () => {
-      updates.forEach((u) => u());
-      const spec = gunSpec(gun(model.design));
+      const g = gun(model.design);
+      cls.update(g, slot === 'turret' ? `turret-class-${model.selectedTurretId}` : 'mg-class-casemate');
+      cannon.hidden = isMg(g);
+      mg.hidden = !isMg(g);
+      if (isMg(g)) mgCaliber();
+      else updates.forEach((u) => u());
+      if (isMg(g)) {
+        note.textContent = mgNote(g);
+        return;
+      }
+      const spec = gunSpec(g);
       note.textContent = `Penetrates ${spec.penetration.toFixed(0)} mm of armor · reload ${spec.reload.toFixed(1)} s · shell speed ${spec.shellSpeed.toFixed(0)} m/s · gun weighs ${spec.mass.toFixed(0)} kg`;
     };
   }
@@ -561,6 +617,7 @@ export function mountBuilder(
         model.removeSponson(side);
         refresh();
       });
+      const cls = classSelect(section, `${name} sponson class`, (c) => void model.setSponsonClass(side, c));
       const controls = make('div', section);
       const of = (d: Design) => sponsonsOf(d).find((s) => s.side === side);
       const one = (id: string, label: string, range: [number, number], step: number, get: (s: Sponson) => number, patch: (v: number) => Parameters<BuilderModel['setSponson']>[1], format: (v: number, s: Sponson) => string) =>
@@ -574,23 +631,80 @@ export function mountBuilder(
           apply: (v) => void model.setSponson(side, patch(v)),
           format: (v, d) => { const s = of(d); return s ? format(v, s) : ''; },
         });
+      const cannonOnly: HTMLElement[] = [];
+      const mgOnly: HTMLElement[] = [];
+      const tagged = (list: HTMLElement[], u: () => void): (() => void) => {
+        list.push(controls.lastElementChild as HTMLElement);
+        return u;
+      };
       const updates = [
         one('z', 'position along the hull', LIMITS.sponsonZ, 0.05, (s) => s.z, (v) => ({ z: v }), (v) => metres(v)),
         one('y', 'height', LIMITS.sponsonY, 0.05, (s) => s.y, (v) => ({ y: v }), (v) => metres(v)),
         one('bulge', 'bulge', LIMITS.sponsonBulge, 0.05, (s) => s.bulge, (v) => ({ bulge: v }), (v) => metres(v)),
-        one('caliber', 'caliber', LIMITS.caliber, 1, (s) => s.gun.caliber, (v) => ({ gun: { caliber: v } }), (v) => mm(v)),
-        one('length', 'barrel length', LIMITS.gunLength, 1, (s) => s.gun.length, (v) => ({ gun: { length: v } }), (v, s) => `${v} calibers, ${((v * s.gun.caliber) / 1000).toFixed(2)} m`),
+        tagged(cannonOnly, one('caliber', 'caliber', LIMITS.caliber, 1, (s) => (isMg(s.gun) ? LIMITS.caliber[0] : s.gun.caliber), (v) => ({ gun: { caliber: v } }), (v) => mm(v))),
+        tagged(cannonOnly, one('length', 'barrel length', LIMITS.gunLength, 1, (s) => s.gun.length, (v) => ({ gun: { length: v } }), (v, s) => `${v} calibers, ${((v * s.gun.caliber) / 1000).toFixed(2)} m`)),
+        tagged(mgOnly, one('mg-caliber', 'machine gun caliber', LIMITS.mgCaliber, 0.1, (s) => (isMg(s.gun) ? s.gun.caliber : LIMITS.mgCaliber[0]), (v) => ({ gun: { caliber: v } }), (v) => mm1(v))),
         one('armor', 'armor', LIMITS.armor, 1, (s) => s.armor, (v) => ({ armor: v }), (v) => mm(v)),
       ];
       return () => {
-        const on = of(model.design) !== undefined;
-        add.hidden = on;
-        remove.hidden = !on;
-        controls.hidden = !on;
-        if (on) updates.forEach((u) => u());
+        const s = of(model.design);
+        add.hidden = s !== undefined;
+        remove.hidden = s === undefined;
+        cls.select.parentElement!.hidden = s === undefined;
+        controls.hidden = s === undefined;
+        if (!s) return;
+        cls.update(s.gun, `mg-class-sponson-${side}`);
+        cannonOnly.forEach((e) => (e.hidden = isMg(s.gun)));
+        mgOnly.forEach((e) => (e.hidden = !isMg(s.gun)));
+        updates.forEach((u) => u());
       };
     });
     return all(sides);
+  }
+
+  /** Machine guns: the bow gun in the hull front, with its caliber and height. */
+  function buildBowGun(body: HTMLElement): () => void {
+    make('h3', body, '', 'Machine guns');
+    make('p', body, 'tk-note', 'Machine guns cannot penetrate armor. They strip open hatches, slits, optics, camouflage and tracks, and are fired with the F key from an MG ammo box (Internals tab). More can go on a sponson, a cupola, beside a turret gun, or in place of a turret gun.');
+    const head = make('div', body, 'tk-row');
+    const add = button(head, 'bow-add', 'Add a bow machine gun', () => {
+      if (!model.addBowGun()) notify('There is no room for a bow machine gun on this hull.');
+      refresh();
+    });
+    const remove = button(head, 'bow-remove', 'Remove the bow machine gun', () => {
+      model.removeBowGun();
+      refresh();
+    });
+    const controls = make('div', body);
+    const updates = [
+      slider(controls, {
+        id: 'bow-caliber',
+        label: 'Bow machine gun caliber',
+        range: LIMITS.mgCaliber,
+        step: 0.1,
+        get: (d) => d.bowGun?.gun.caliber ?? LIMITS.mgCaliber[0],
+        set: () => {},
+        apply: (v) => void model.setBowGun({ gun: { caliber: v } }),
+        format: mm1,
+      }),
+      slider(controls, {
+        id: 'bow-y',
+        label: 'Bow machine gun height on the front plate',
+        range: LIMITS.hullY,
+        step: 0.01,
+        get: (d) => d.bowGun?.y ?? 0,
+        set: () => {},
+        apply: (v) => void model.setBowGun({ y: v }),
+        format: metres,
+      }),
+    ];
+    return () => {
+      const on = model.design.bowGun !== undefined;
+      add.hidden = on;
+      remove.hidden = !on;
+      controls.hidden = !on;
+      if (on) updates.forEach((u) => u());
+    };
   }
 
   /** Depth and width sliders for one body's cheeks. */
@@ -657,6 +771,7 @@ export function mountBuilder(
     add('engine', '+ Engine', 'add-engine');
     add('fuel', '+ Fuel tank', 'add-fuel');
     add('ammo', '+ Ammo rack', 'add-ammo');
+    add('mgbox', '+ MG ammo box', 'mgbox-add');
     const pickRow = make('div', body, 'tk-choices');
     pickRow.dataset.testid = 'internals-turret-pick';
     let pickBuilt = '';
@@ -697,7 +812,7 @@ export function mountBuilder(
           format: (v) => `${v.toFixed(digits)} ${unit}`.trim(),
         });
       make('h3', details, '', `${KIND_NAME[i.kind]} "${i.id}"${i.mount !== 'hull' ? (model.design.turrets.length > 1 ? ` (in turret ${i.mount})` : ' (in the turret)') : ''}`);
-      if (i.kind === 'ammo' && model.design.turrets.length) {
+      if ((i.kind === 'ammo' || i.kind === 'mgbox') && model.design.turrets.length) {
         make('div', details, 'tk-label', 'Mounted in');
         const mountRow = make('div', details, 'tk-choices');
         for (const where of ['hull', ...model.design.turrets.map((t) => t.id)]) {
@@ -717,6 +832,19 @@ export function mountBuilder(
       } else if (i.kind === 'fuel') {
         detailUpdates.push(num('length', 'Tank length', LIMITS.fuelLength, 0.05, 'm', 2));
         detailUpdates.push(num('radius', 'Tank radius', LIMITS.fuelRadius, 0.01, 'm', 2));
+      } else if (i.kind === 'mgbox') {
+        detailUpdates.push(
+          slider(details, {
+            id: 'internal-mg-rounds',
+            label: 'Rounds',
+            range: LIMITS.mgRounds,
+            step: 50,
+            get: (d) => field(d, 'rounds'),
+            set: () => {},
+            apply: (v) => void model.setMgBoxRounds(id, v),
+            format: (v) => `${v.toFixed(0)}`,
+          }),
+        );
       } else {
         detailUpdates.push(num('rounds', 'Rounds', LIMITS.rounds, 1, ''));
       }
@@ -809,9 +937,45 @@ export function mountBuilder(
             ? `${engineSpec(sel).power.toFixed(0)} kW · ${engineSpec(sel).litres.toFixed(1)} L · burns ${engineSpec(sel).burn.toFixed(2)} L/s flat out · weighs ${engineSpec(sel).mass.toFixed(0)} kg`
             : sel.kind === 'fuel'
               ? `Holds ${fuelSpec(sel).litres.toFixed(0)} L · weighs ${fuelSpec(sel).mass.toFixed(0)} kg`
-              : `${sel.rounds} rounds for the biggest gun (${maxCaliber(d)} mm) · weighs ${ammoSpec(sel, maxCaliber(d)).mass.toFixed(0)} kg`;
+              : sel.kind === 'mgbox'
+                ? `${sel.rounds} machine gun rounds, fed to every machine gun on the tank · weighs ${mgBoxSpec(sel).mass.toFixed(0)} kg`
+                : `${sel.rounds} rounds for the biggest gun (${maxCaliber(d)} mm) · weighs ${ammoSpec(sel, maxCaliber(d)).mass.toFixed(0)} kg`;
       }
       if (problems) problems.textContent = fault(sel.id).join(' ');
+    };
+  }
+
+  /** A pintle machine gun on the commander's cupola: a toggle and its caliber. Returns an update given the cupola's id. */
+  function buildCupolaMg(parent: HTMLElement): (partId: string) => void {
+    const box = make('div', parent);
+    make('h3', box, '', 'Cupola machine gun');
+    make('p', box, 'tk-note', 'A pintle gun that turns right round, fired with the F key. It needs an MG ammo box (Internals tab).');
+    let id = '';
+    const toggle = button(box, 'cupola-mg', '', () => {
+      const has = (model.design.parts.find((p) => p.id === id) as { mg?: unknown } | undefined)?.mg !== undefined;
+      if (has) model.removeCupolaMg(id);
+      else model.addCupolaMg(id);
+      refresh();
+    });
+    const caliber = slider(box, {
+      id: 'cupola-mg-caliber',
+      label: 'Cupola machine gun caliber',
+      range: LIMITS.mgCaliber,
+      step: 0.1,
+      get: (d) => (d.parts.find((p) => p.id === id) as { mg?: Gun } | undefined)?.mg?.caliber ?? LIMITS.mgCaliber[0],
+      set: () => {},
+      apply: (v) => void model.setCupolaMg(id, { caliber: v }),
+      format: mm1,
+    });
+    const sliderRow = box.lastElementChild as HTMLElement;
+    return (partId) => {
+      id = partId;
+      const mg = (model.design.parts.find((p) => p.id === id) as { mg?: Gun } | undefined)?.mg;
+      toggle.dataset.testid = `cupola-mg-${id}`;
+      toggle.textContent = mg ? 'Remove cupola machine gun' : 'Add a cupola machine gun';
+      toggle.classList.toggle('on', mg !== undefined);
+      sliderRow.hidden = !mg;
+      if (mg) caliber();
     };
   }
 
@@ -877,6 +1041,7 @@ export function mountBuilder(
               })
             : null;
         const zoomRow = zoom ? (fitted.lastElementChild as HTMLElement) : null;
+        const cupolaMg = slot === 'cupola' ? buildCupolaMg(fitted) : null;
         const info = make('div', fitted);
         info.dataset.testid = `optics-${slot}-info`;
         return () => {
@@ -914,6 +1079,7 @@ export function mountBuilder(
           const magnifies = part.kind === 'sight' && part.type === 'telescopic';
           if (zoomRow) zoomRow.hidden = !magnifies;
           if (magnifies) zoom!();
+          cupolaMg?.(part.id);
           info.replaceChildren();
           for (const line of describePart(part)) make('p', info, 'tk-note', line);
           const taken = describeObstruction(part, d);
@@ -1283,6 +1449,24 @@ export function mountBuilder(
         });
         make('h3', section, '', 'Turret armor plate thickness');
         const armor = armorControls(section, 'turret-', (d) => model.turretIn(d)!.armor, 'Top');
+        make('h3', section, '', 'Coaxial machine gun');
+        make('p', section, 'tk-note', 'A machine gun beside the main gun that aims wherever it does, fired with the F key.');
+        const coaxToggle = button(section, 'coax', '', () => {
+          const id = model.selectedTurretId;
+          if (id !== null) model.setCoax(id, model.turretIn()?.coax === undefined);
+          refresh();
+        });
+        const coaxCaliber = slider(section, {
+          id: 'coax-caliber',
+          label: 'Coaxial machine gun caliber',
+          range: LIMITS.mgCaliber,
+          step: 0.1,
+          get: (d) => model.turretIn(d)?.coax?.caliber ?? LIMITS.mgCaliber[0],
+          set: () => {},
+          apply: (v) => void (model.selectedTurretId !== null && model.setCoaxCaliber(model.selectedTurretId, v)),
+          format: mm1,
+        });
+        const coaxCaliberRow = section.lastElementChild as HTMLElement;
         const updates = [...ring, cheeks, gun, height, ...armor];
         return () => {
           const d = model.design;
@@ -1327,6 +1511,12 @@ export function mountBuilder(
           [...mountedRow.children].forEach((c, i) => c.classList.toggle('on', options[i]?.[0] === current.parent));
           [...list.children].forEach((c, i) => c.classList.toggle('on', d.turrets[i]?.id === selected));
           updates.forEach((u) => u());
+          const coax = current.coax;
+          coaxToggle.dataset.testid = `coax-${current.id}`;
+          coaxToggle.textContent = coax ? 'Remove coaxial machine gun' : 'Add a coaxial machine gun';
+          coaxToggle.classList.toggle('on', coax !== undefined);
+          coaxCaliberRow.hidden = !coax;
+          if (coax) coaxCaliber();
         };
       },
     },
@@ -1353,6 +1543,7 @@ export function mountBuilder(
           format: metres,
         });
         const sponsons = buildSponsons(body);
+        const bow = buildBowGun(body);
         return () => {
           const on = model.design.casemate !== null;
           toggle.textContent = on ? 'Remove hull gun' : 'Add a hull gun';
@@ -1360,6 +1551,7 @@ export function mountBuilder(
           section.hidden = !on;
           if (on) [gun, height].forEach((u) => u());
           sponsons();
+          bow();
         };
       },
     },
@@ -1433,11 +1625,12 @@ export function mountBuilder(
       ['Range', `${(s.range / 1000).toFixed(1)} km on ${s.fuel.toFixed(0)} L`],
       ['Armor front / side / rear', `${[s.armor.front, s.armor.side, s.armor.rear].map((a) => (a > 0 ? Math.round(a) : 'none')).join(' / ')} mm`],
       ...s.guns.map((g): [string, string] => [
-        isTurretSlot(g.slot) ? 'Turret gun' : 'Hull gun',
+        g.slot === 'bow' || g.slot.startsWith('cupola:') || g.slot.startsWith('coax:') ? 'Machine gun' : isTurretSlot(g.slot) ? 'Turret gun' : 'Hull gun',
         `${g.penetration.toFixed(0)} mm pen, ${g.reload.toFixed(1)} s reload`,
       ]),
       ...(s.turretTurnRate > 0 ? [['Turret turn rate', `${((s.turretTurnRate * 180) / Math.PI).toFixed(0)}° per second`] as [string, string]] : []),
       ['Ammunition', `${s.ammo} rounds`],
+      ...(s.mgRounds > 0 ? [['Machine gun ammunition', `${s.mgRounds} rounds`] as [string, string]] : []),
     ];
     statList.replaceChildren();
     for (const [key, text, over] of rows) {
