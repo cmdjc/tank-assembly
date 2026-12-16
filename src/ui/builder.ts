@@ -548,7 +548,7 @@ export function mountBuilder(
   /** Sponsons: a side gun in a box on each side of the hull, with its own sliders. */
   function buildSponsons(body: HTMLElement): () => void {
     make('h3', body, '', 'Sponsons');
-    make('p', body, 'tk-note', 'A gun in a box on the side of the hull, fixed to swing about 25 degrees. It fires with the hull gun button. One per side.');
+    make('p', body, 'tk-note', 'A gun in a box on the side of the hull, that sticks out past the track and swings 180 degrees, from straight ahead through sideways to straight astern. It fires with the hull gun button. One per side.');
     const sides = (['left', 'right'] as const).map((side) => {
       const name = side === 'left' ? 'Left' : 'Right';
       const section = make('div', body);

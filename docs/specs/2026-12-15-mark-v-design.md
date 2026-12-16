@@ -16,7 +16,7 @@ a raised cab, an unditching beam; and ship a Mark V preset.
   drawn on the hull's upper edge. Wheel count/radius are ignored in this style (small rollers drawn for looks). Ground
   contacts are spaced along the flat belly.
 - `Design.sponsons: Sponson[]` (max 2, mirrored pair): `{ id, z, y, bulge, gun, armor }`. Slot id `sponson-left|right`.
-  Arc ±25° around the side direction, rate like the casemate. Mass, cost, per-gun HP via the multi-turret gun model.
+  Arc ±90° around the side direction (180° in total, straight ahead to straight astern), rate like the casemate. Mass, cost, per-gun HP via the multi-turret gun model.
 - `Design.beam: boolean`: costs credits and mass; while carried, a stuck lasts half as long. It is lost when the roof takes a hit that knocks off gear.
 - Preset `Mark V`: rhomboid profile, wrap tracks, two 57 mm sponsons, upper cab with a cupola, thin armor (8–14 mm class), 150 hp-class engine.
 
