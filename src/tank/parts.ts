@@ -49,6 +49,9 @@ export function gunSpec(g: Gun) {
   };
 }
 
+/** The fixed barrel length (calibers) and mantlet (mm) every machine gun is built with. */
+export const MG_GUN = { length: 60, mantlet: 10 } as const;
+
 export const isMg = (g: Gun): boolean => g.kind === 'mg';
 
 /** A machine gun's figures; its bullets can never penetrate: at most 7.5 mm, below the thinnest plate. */
