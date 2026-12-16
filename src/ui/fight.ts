@@ -1,5 +1,5 @@
 import { glass } from './glass';
-import { isTurretSlot } from '../tank/turrets';
+import { isSponsonSlot, isTurretSlot } from '../tank/turrets';
 import { rubble } from '../render/rubble';
 import { tracks } from '../render/ruts';
 import { puffTexture, tracers } from '../render/tracers';
@@ -12,7 +12,7 @@ import * as THREE from 'three';
 import { createWorld, type SimTank, type SimWorld } from '../sim/world';
 import { alignGuns, firstCover, slotConfig, toTurretChain, type Cover, type HitEvent } from '../sim/combat';
 import { EnemyController } from '../sim/enemyController';
-import { buildDesignMesh, disposeObject, setPartsOpen, setTurretPitch, setTurretYaw, type TankVisual } from '../render/tankMesh';
+import { buildDesignMesh, disposeObject, setPartsOpen, setSponsonAim, setTurretPitch, setTurretYaw, type TankVisual } from '../render/tankMesh';
 import { buildScenery, VIEW_DISTANCE } from '../render/scenery';
 import { hideCamo, smokeMuzzles } from '../render/camoMesh';
 import { createSmokeView } from '../render/smokeMesh';
@@ -971,9 +971,9 @@ export function startFight(
       me.setInput({ throttle, steer });
       if (fireMain && !rally) {
         if (leftClickFires(me.design) === 'turrets') me.fireTurrets();
-        else me.fire('casemate');
+        else me.fireHull();
       }
-      if (!rally && hullRequested()) me.fire('casemate');
+      if (!rally && hullRequested()) me.fireHull();
       hullTap = false;
       for (const c of controllers) c.update(FIXED_DT);
       w.step(FIXED_DT);
@@ -988,7 +988,7 @@ export function startFight(
         if (w.contact(foe, me)?.visible) otherSeen = Math.max(otherSeen, detail(foe.design, profile.rivalKit, dist));
         for (const t of [me, foe]) {
           if (t.surface === 'Mud' && !t.stuck && Math.abs(t.speed()) > 1 && Math.random() < FIXED_DT * 0.07) {
-            t.stuck = 1.4;
+            t.bog(1.4);
             if (t === me) flash('Stuck in mud');
           }
         }
@@ -1086,6 +1086,7 @@ export function startFight(
         for (const [id, yaw] of Object.entries(v.tank.turretYaws)) setTurretYaw(vis, id, yaw);
         for (const g of v.tank.guns) {
           if (isTurretSlot(g.slot)) setTurretPitch(vis, g.slot, g.pitch);
+          if (isSponsonSlot(g.slot)) setSponsonAim(vis, g.slot, g.yaw, g.pitch);
           if (g.slot === 'casemate' && vis.casemateGun) {
             vis.casemateGun.rotation.y = g.yaw;
             vis.casemateGun.rotation.x = -g.pitch;

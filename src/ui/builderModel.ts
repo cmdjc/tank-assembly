@@ -1,9 +1,9 @@
 // The builder's state and edit rules; no DOM.
-import { FIRST_TURRET_ID, firstTurretId, isTurretBody, parentChain, turretById, turretHeadingOf, turretOriginOf, turretSlot, turretsOf } from '../tank/turrets';
+import { FIRST_TURRET_ID, firstTurretId, isTurretBody, parentChain, sponsonsOf, turretById, turretHeadingOf, turretOriginOf, turretSlot, turretsOf } from '../tank/turrets';
 import { MAX_FOLIAGE, MAX_PAINT_COLORS, netParts } from '../tank/camo';
-import { cloneDesign, computeStats, internalFits, ringFits, validate, type Stats } from '../tank/design';
+import { cloneDesign, computeStats, internalFits, ringFits, sponsonErrors, validate, type Stats } from '../tank/design';
 import { defaultParts, hasGun, mountPoint, partName, resnapParts, snapToSurface, type PartChoices } from '../tank/mounting';
-import { boundsOf, buildSolid, hullSolids, raySolids, turretSolidById, type Solid } from '../tank/geometry';
+import { boundsOf, buildSolid, hullSolids, raySolids, SPONSON_HALF_LENGTH, turretSolidById, type Solid } from '../tank/geometry';
 import { GUN_TYPES, clampGun } from '../tank/parts';
 import { endsFit } from '../tank/running';
 import {
@@ -21,10 +21,13 @@ import {
   type NetCover,
   type PaintPattern,
   type Part,
+  type Running,
   type Shape,
   type ShapePoint,
   type SightType,
   type SmokeType,
+  type Gun,
+  type Sponson,
   type Turret,
   type V3,
   type ViewportType,
@@ -286,6 +289,9 @@ function takeOutTurret(draft: Design, id: string, notes: string[]): void {
   }
   if (!draft.turrets.length) draft.nets = NETS_WITHOUT_TURRET[draft.nets];
 }
+
+/** Wheel count and radius only matter for wheeled running gear. */
+export const wheelControlsActive = (r: Running): boolean => r.style !== 'wrap';
 
 export class BuilderModel {
   private current: Design;
@@ -635,6 +641,81 @@ export class BuilderModel {
     return null;
   }
 
+  /**
+   * Adds a default sponson on `side`: a 57 mm gun in a 1.0 m bulge (a smaller one, down to 0.3 m, where that is what fits) at the middle of the hull's length and
+   * height, moved to the nearest spot where `validate` finds nothing wrong with it. False, and no change,
+   * when that side already has one or no spot fits.
+   */
+  addSponson(side: Sponson['side']): boolean {
+    const d = this.current;
+    if (sponsonsOf(d).some((s) => s.side === side)) return false;
+    const box = boundsOf(hullSolids(d));
+    if (!box) return false;
+    const mid = (box.min[1] + box.max[1]) / 2;
+    const near = (to: number) => (a: number, b: number) => Math.abs(a - to) - Math.abs(b - to);
+    const ys = Array.from({ length: 41 }, (_, k) => Math.round(k * 5) / 100).filter((y) => y >= LIMITS.sponsonY[0] && y <= Math.min(LIMITS.sponsonY[1], box.max[1])).sort(near(mid));
+    const zs = Array.from({ length: 41 }, (_, k) => (k - 20) / 10).sort(near(0));
+    // Position, hull length and side errors do not depend on the bulge and a thicker bulge can only add a
+    // track overlap, so a spot that fails at the thinnest bulge fails at all of them. Of a spot that passes,
+    // the widest valid bulge is taken.
+    const valid = (z: number, y: number, bulge: number): boolean => {
+      const sponson: Sponson = { side, z, y, bulge, gun: { type: 'cannon', caliber: 57, length: 23, mantlet: 30 }, armor: 12 };
+      return sponsonErrors({ ...d, sponsons: [...sponsonsOf(d), sponson] }).length === 0;
+    };
+    const BULGES = [1.0, 0.8, 0.6, 0.45, 0.3];
+    for (const y of ys) {
+      if (y < box.min[1] || y > box.max[1]) continue;
+      for (const z of zs) {
+        if (z - SPONSON_HALF_LENGTH < box.min[2] || z + SPONSON_HALF_LENGTH > box.max[2]) continue;
+        if (!valid(z, y, BULGES[BULGES.length - 1])) continue;
+        const bulge = BULGES.find((b) => valid(z, y, b)) ?? BULGES[BULGES.length - 1];
+        const draft = cloneDesign(d);
+        draft.sponsons = [...sponsonsOf(d), { side, z, y, bulge, gun: { type: 'cannon', caliber: 57, length: 23, mantlet: 30 }, armor: 12 }];
+        this.commit(draft);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Takes the sponson on `side` off. False, and no change, when there is none. */
+  removeSponson(side: Sponson['side']): boolean {
+    if (!sponsonsOf(this.current).some((s) => s.side === side)) return false;
+    this.update((d) => {
+      const rest = sponsonsOf(d).filter((s) => s.side !== side);
+      if (rest.length) d.sponsons = rest;
+      else delete d.sponsons;
+    });
+    return true;
+  }
+
+  /**
+   * Changes values of the sponson on `side` (never its side), clamped to the limits. False, and no change,
+   * when there is none or a value is not finite (a gun's `type` is ignored). It may leave the design invalid: `validate` says so.
+   */
+  setSponson(side: Sponson['side'], patch: Partial<Omit<Sponson, 'gun'>> & { gun?: Partial<Gun> }): boolean {
+    if (!sponsonsOf(this.current).some((s) => s.side === side)) return false;
+    const { gun: given, side: _side, ...own } = patch;
+    // A sponson gun is a cannon for now: a `type` in the patch (a spread gun carries one) changes nothing.
+    const { type: _type, ...gun } = given ?? {};
+    if (![...Object.values(own), ...Object.values(gun)].every((v) => Number.isFinite(v))) return false;
+    this.update((d) => {
+      const s = sponsonsOf(d).find((x) => x.side === side)!;
+      const limits = { z: 'sponsonZ', y: 'sponsonY', bulge: 'sponsonBulge', armor: 'armor' } as const;
+      for (const [key, value] of Object.entries(own) as [keyof typeof limits, number][]) if (key in limits) s[key] = clampTo(value, limits[key]);
+      for (const [key, value] of Object.entries(gun) as [keyof Omit<Gun, 'type'>, number][]) s.gun[key] = clampTo(value, key === 'length' ? 'gunLength' : key);
+    });
+    return true;
+  }
+
+  /** Switches between road wheels and a wrap-around track; other running values are kept. */
+  setRunningStyle(style: 'wheels' | 'wrap'): void {
+    this.update((d) => {
+      if (style === 'wrap') d.running.style = 'wrap';
+      else delete d.running.style; // absent means wheels
+    });
+  }
+
   /** Adds a default turret on a level part of the deck, or removes it with what is in and on it. */
   setTurret(on: boolean): void {
     const d = this.current;
@@ -841,6 +922,11 @@ export class BuilderModel {
   setNets(nets: NetCover): boolean {
     if (!turretsOf(this.current)[0] && netParts(nets).includes('turret')) return false;
     this.update((d) => void (d.nets = nets));
+    return true;
+  }
+
+  setBeam(on: boolean): boolean {
+    this.update((d) => void (d.beam = on));
     return true;
   }
 
