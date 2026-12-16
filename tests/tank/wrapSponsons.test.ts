@@ -12,7 +12,7 @@ const rhomboid: Shape = [
   { z: 1.2, y: 0.4, w: 0.8 },
 ];
 const sponson = (patch: Partial<Sponson> = {}): Sponson => ({
-  side: 'left', z: 0, y: 1.5, bulge: 0.5, gun: { caliber: 57, length: 30, mantlet: 20 }, armor: 12, ...patch,
+  side: 'left', z: 0, y: 1.5, bulge: 0.5, gun: { type: 'cannon', caliber: 57, length: 30, mantlet: 20 }, armor: 12, ...patch,
 });
 const wrapTank = (s: Sponson): Design => {
   const d = leePreset();
@@ -36,7 +36,7 @@ describe('sponsons on a wrap track', () => {
       { z: -4, y: 0.2, w: 1 }, { z: -2.5, y: 0, w: 1 }, { z: 2.5, y: 0, w: 1 },
     ];
     const mk = (side: 'left' | 'right', y: number, z = 0): Sponson =>
-      ({ side, z, y, bulge: 0.7, gun: { caliber: 57, length: 23, mantlet: 15 }, armor: 12 });
+      ({ side, z, y, bulge: 0.7, gun: { type: 'cannon', caliber: 57, length: 23, mantlet: 15 }, armor: 12 });
     const build = (y: number, z = 0): Design => ({
       ...d, turrets: [], hull: { ...d.hull, shape, upper: null }, running: { ...d.running, style: 'wrap' },
       sponsons: [mk('left', y, z), mk('right', y, z)],

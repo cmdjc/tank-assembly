@@ -4,14 +4,14 @@ import { buildDesignMesh, disposeObject, setPartsOpen, type TankVisual } from '.
 import { BEAM, maxCaliber } from '../tank/design';
 import { boundsOf, hullSolids, plateThickness } from '../tank/geometry';
 import { CUPOLA_SPECS, DRIVER_SPECS, SIGHT_SPECS, type PartSpec } from '../tank/optics';
-import { ammoSpec, engineSpec, fuelSpec, gunSpec } from '../tank/parts';
+import { GUN_TYPES, ammoSpec, engineSpec, fuelSpec, gunRanges, gunSpec } from '../tank/parts';
 import { casematePreset, leePreset, markVPreset, scoutPreset } from '../tank/presets';
 import { runningLayout } from '../tank/running';
 import { listDesigns, loadDesign, saveDesign, SLOT_COUNT } from '../tank/storage';
 import { MAX_FOLIAGE, MAX_PAINT_COLORS, netParts, SMOKE_SPECS } from '../tank/camo';
-import { LIMITS, MAX_TURRETS, type Armor, type Design, type Internal, type NetCover, type PaintPattern, type Part, type Running, type Sponson, type SmokeType } from '../tank/types';
+import { LIMITS, MAX_TURRETS, type Armor, type Design, type GunType, type Internal, type NetCover, type PaintPattern, type Part, type Running, type Sponson, type SmokeType } from '../tank/types';
 import { describeFoliage, describeNets, describeObstruction, describeObstructions, describeSmoke, PAINT_PRESETS, PATTERN_NAMES } from './camoText';
-import { BuilderModel, cheekOf, clampTo, partIn, shapeOf, wheelControlsActive, type PartSlot, type ShapeTarget, type UiGun } from './builderModel';
+import { BuilderModel, cheekOf, clampTo, headingDegrees, headingFromDegrees, partIn, shapeOf, wheelControlsActive, type PartSlot, type ShapeTarget, type UiGun } from './builderModel';
 import { createInternalsView, KIND_NAME, type InternalsLink } from './internalsView';
 import { plateName } from './partDrag';
 import { describePart } from './partText';
@@ -47,6 +47,10 @@ const CSS = `
 .tk-editor .hint { fill:#9fb0c0; font-size:11px; }
 .tk-editor .wheel { fill:#ffffff0a; stroke:#66707c; } .tk-editor .drive { stroke-dasharray:4 2; }
 .tk-editor .shape { fill:#7c9a6040; stroke:#a9cc86; stroke-width:2; }
+.tk-editor .ring { fill:none; stroke:#9aa88a; stroke-width:1.5; cursor:grab; pointer-events:none; }
+.tk-editor .ring.on { stroke:#e0c060; stroke-width:2.5; }
+.tk-editor .ring-heading { stroke:#9aa88a; stroke-width:2; pointer-events:none; }
+.tk-editor .ring-heading.on { stroke:#e0c060; stroke-width:3; }
 .tk-editor .ghost { fill:#7c9a601a; stroke:#7d8f6c; stroke-dasharray:5 3; }
 .tk-editor line.barrel { stroke:#7d8f6c; stroke-width:3; }
 .tk-editor .internal { fill:none; stroke:#8a7b52; stroke-dasharray:3 3; }
@@ -142,6 +146,8 @@ interface SliderSpec {
   range: [number, number];
   /** An upper end that follows the design, in place of the range's. */
   max?(d: Design): number;
+  /** A lower end that follows the design, in place of the range's. */
+  min?(d: Design): number;
   step: number;
   get(d: Design): number;
   set(d: Design, value: number): void;
@@ -474,6 +480,7 @@ export function mountBuilder(
     for (const type of ['change', 'pointerup', 'blur']) input.addEventListener(type, end);
     return () => {
       const v = spec.get(model.design);
+      if (spec.min) input.min = String(spec.min(model.design));
       if (spec.max) input.max = String(spec.max(model.design));
       input.value = String(v);
       input.disabled = spec.disabled?.(model.design) ?? false;
@@ -507,11 +514,23 @@ export function mountBuilder(
   /** Caliber, barrel length and mantlet sliders for a gun, with its derived numbers underneath. */
   function gunControls(parent: HTMLElement, slot: UiGun): () => void {
     const gun = (d: Design) => (slot === 'turret' ? model.turretIn(d)! : d.casemate!).gun;
+    make('div', parent, 'tk-label', 'Gun type');
+    const typeRow = make('div', parent, 'tk-row');
+    const types = (Object.keys(GUN_TYPES) as GunType[]).map((type) => ({
+      type,
+      b: button(typeRow, `${slot}-type-${type}`, GUN_TYPES[type].label, () => {
+        const message = model.setGunType(slot, type);
+        if (message) notify(message);
+        refresh();
+      }),
+    }));
     const updates = [
       slider(parent, {
         id: `${slot}-caliber`,
         label: 'Caliber (shell diameter)',
         range: LIMITS.caliber,
+        min: (d) => gunRanges(gun(d).type).caliber[0],
+        max: (d) => gunRanges(gun(d).type).caliber[1],
         step: 1,
         get: (d) => gun(d).caliber,
         set: (d, v) => void (gun(d).caliber = v),
@@ -521,6 +540,8 @@ export function mountBuilder(
         id: `${slot}-length`,
         label: 'Barrel length',
         range: LIMITS.gunLength,
+        min: (d) => gunRanges(gun(d).type).length[0],
+        max: (d) => gunRanges(gun(d).type).length[1],
         step: 1,
         get: (d) => gun(d).length,
         set: (d, v) => void (gun(d).length = v),
@@ -540,8 +561,10 @@ export function mountBuilder(
     note.dataset.testid = `${slot}-gun-stats`;
     return () => {
       updates.forEach((u) => u());
-      const spec = gunSpec(gun(model.design));
-      note.textContent = `Penetrates ${spec.penetration.toFixed(0)} mm of armor · reload ${spec.reload.toFixed(1)} s · shell speed ${spec.shellSpeed.toFixed(0)} m/s · gun weighs ${spec.mass.toFixed(0)} kg`;
+      const g = gun(model.design);
+      types.forEach(({ type, b }) => b.classList.toggle('on', g.type === type));
+      const spec = gunSpec(g);
+      note.textContent = `${GUN_TYPES[g.type].label} · Penetrates ${spec.penetration.toFixed(0)} mm of armor · reload ${spec.reload.toFixed(1)} s · shell speed ${spec.shellSpeed.toFixed(0)} m/s · gun weighs ${spec.mass.toFixed(0)} kg`;
     };
   }
 
@@ -1249,7 +1272,31 @@ export function mountBuilder(
         let parentKey = '';
         make('p', section, 'tk-note', 'Each turret turns on a ring on the hull deck, or on the roof of another turret. Drag its points in the views below, or its barrel in the 3D view. Ammo racks can be placed inside it on the Internals tab.');
         make('h3', section, '', 'Ring');
+        const place = (change: { x?: number; z?: number; yaw?: number }): void => {
+          const message = model.placeTurret(change);
+          if (message) notify(message);
+        };
         const ring = [
+          slider(section, {
+            id: 'turret-x',
+            label: 'Position X (m, sideways)',
+            range: LIMITS.turretX,
+            step: 0.05,
+            get: (d) => model.turretIn(d)!.ringX,
+            set: (d, v) => void (model.turretIn(d)!.ringX = v),
+            apply: (v) => place({ x: v }),
+            format: metres,
+          }),
+          slider(section, {
+            id: 'turret-heading',
+            label: 'Heading (deg, 0 forward, 180 rear)',
+            range: [-180, 180],
+            step: 1,
+            get: (d) => headingDegrees(model.turretIn(d)!.mountYaw),
+            set: (d, v) => void (model.turretIn(d)!.mountYaw = headingFromDegrees(v)),
+            apply: (v) => place({ yaw: headingFromDegrees(v) }),
+            format: (v) => `${v}°`,
+          }),
           slider(section, {
             id: 'turret-ring-z',
             label: 'Ring position along the hull',
@@ -1257,6 +1304,7 @@ export function mountBuilder(
             step: 0.05,
             get: (d) => model.turretIn(d)!.ringZ,
             set: (d, v) => void (model.turretIn(d)!.ringZ = v),
+            apply: (v) => place({ z: v }),
             format: metres,
           }),
           slider(section, {
