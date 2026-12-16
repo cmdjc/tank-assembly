@@ -1,5 +1,5 @@
 import type { Finish } from './lastChance';
-import type { CompRow } from './hudModel';
+import { gunStatusText, type CompRow } from './hudModel';
 
 const CSS = `
 .hud { position:absolute; inset:0; pointer-events:none; font:13px sans-serif; color:#f2f2f2; text-shadow:0 0 3px #000; }
@@ -42,6 +42,8 @@ const CSS = `
 
 export interface HudGun {
   label: string;
+  /** The gun type's name (Cannon, Howitzer ...), shown beside the label. */
+  typeLabel?: string;
   /** Seconds until loaded. */
   reload: number;
   /** Full reload time in seconds. */
@@ -175,7 +177,7 @@ export function createHud(
         const frac = ready || g.reloadTotal <= 0 ? 1 : 1 - g.reload / g.reloadTotal;
         r.fill.style.width = `${Math.round(clamp01(frac) * 100)}%`;
         r.bar.className = `hud-bar${!g.usable ? ' off' : ready ? ' ready' : ''}`;
-        r.label.textContent = `${g.label}: ${!g.usable ? 'OUT OF ACTION' : ready ? 'READY' : `${g.reload.toFixed(1)} s`}`;
+        r.label.textContent = gunStatusText(g);
       });
       enemies.textContent = `Enemies left: ${v.enemiesAlive}/${v.enemiesTotal}`;
       speed.textContent = `${Math.round(Math.abs(v.speed))} km/h${v.zoom > 1.01 ? `  x${v.zoom.toFixed(1)}` : ''}`;

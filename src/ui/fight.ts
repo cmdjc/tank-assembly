@@ -24,7 +24,7 @@ import { enemyShown, lastSeen } from './sighting';
 import { createViewOverlay, type OverlayModel } from './viewOverlay';
 import * as views from './views';
 import { raySolid, raySolids } from '../tank/geometry';
-import { gunSpec } from '../tank/parts';
+import { GUN_TYPES, gunSpec } from '../tank/parts';
 import type { LevelDef } from '../tank/levels';
 import type { Design, V3 } from '../tank/types';
 import { createHud, type HudFeedLine, type HudView } from './hud';
@@ -1269,6 +1269,7 @@ export function startFight(
         const cfg = slotConfig(me.design, g.slot);
         return {
           label: gunLabel(me.design, g.slot),
+          typeLabel: cfg ? GUN_TYPES[cfg.type]?.label : undefined,
           reload: Math.max(0, g.reload),
           reloadTotal: cfg ? gunSpec(cfg).reload : 0,
           usable: canFireSlot(st, g.slot),
