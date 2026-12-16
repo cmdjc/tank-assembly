@@ -1,6 +1,6 @@
 // Save slots and campaign progress in localStorage. Loading never throws: anything that is not a
 // complete, in-range version 2 or 3 design comes back as null.
-import { defaultPaint, MAX_FOLIAGE, MAX_PAINT_COLORS, SMOKE_SPECS } from './camo';
+import { DECOY_SPECS, defaultPaint, MAX_FOLIAGE, MAX_PAINT_COLORS, MUFFLER_SPECS, SMOKE_SPECS } from './camo';
 import { buildSolid } from './geometry';
 import { defaultParts } from './mounting';
 import { GUN_TYPES, gunRanges } from './parts';
@@ -201,12 +201,19 @@ function slot(v: unknown, turretIds: ReadonlySet<string>, old: boolean): string 
   return g === 'casemate' || (typeof g === 'string' && turretIds.has(g)) ? g : bad();
 }
 
+/** A field that is absent or 'none' is left out; an unknown value rejects the save. */
+function optionalEnum<K extends string, T extends string>(key: K, v: unknown, options: readonly T[]): { [P in K]?: T } {
+  if (v === undefined) return {};
+  const value = oneOf(v, options);
+  return value === 'none' ? {} : ({ [key]: value } as { [P in K]?: T });
+}
+
 function paint(v: unknown): Paint {
   const r = rec(v);
   const colors = r.colors;
   if (!Array.isArray(colors) || colors.length < 1 || colors.length > MAX_PAINT_COLORS) return bad();
   return {
-    pattern: oneOf(r.pattern, ['solid', 'stripes', 'blotches', 'splinter'] as const),
+    pattern: oneOf(r.pattern, ['solid', 'stripes', 'blotches', 'splinter', 'adaptive'] as const),
     colors: colors.map((c) => (typeof c === 'number' && Number.isInteger(c) && c >= 0 && c <= 0xffffff ? c : bad())),
     scale: num(r.scale, 'paintScale'),
   };
@@ -334,6 +341,12 @@ export function parseDesign(data: unknown): Design | null {
       nets: r.nets === undefined ? 'none' : oneOf(r.nets, ['none', 'hull', 'turret', 'both'] as const),
       smoke: r.smoke === undefined ? 'none' : oneOf(r.smoke, typesOf(SMOKE_SPECS)),
       ...(r.beam === true && { beam: true }),
+      ...(r.mud === true && { mud: true }),
+      ...(r.skirts === true && { skirts: true }),
+      ...(r.flashHider === true && { flashHider: true }),
+      ...(r.silencer === true && { silencer: true }),
+      ...optionalEnum('muffler', r.muffler, typesOf(MUFFLER_SPECS)),
+      ...optionalEnum('decoy', r.decoy, typesOf(DECOY_SPECS)),
     };
     const sponsons = sponsonList(r.sponsons);
     if (sponsons.length) design.sponsons = sponsons;

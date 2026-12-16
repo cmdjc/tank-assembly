@@ -250,7 +250,7 @@ export function netGroup(part: NetPart, solids: Solid[], paint: Paint): THREE.Gr
 
 // ---- smoke launchers ----
 
-const TUBES: Record<SmokeType, number> = { none: 0, light: 2, heavy: 3 };
+const TUBES: Record<SmokeType, number> = { none: 0, light: 2, heavy: 3, dense: 3, engine: 3 };
 const TUBE_LENGTH = 0.26;
 const TUBE_RADIUS = 0.048;
 const ELEVATION = (35 * Math.PI) / 180;

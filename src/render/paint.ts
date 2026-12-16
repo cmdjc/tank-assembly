@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { defaultPaint } from '../tank/camo';
 import type { Paint, PaintPattern } from '../tank/types';
 
-const PATTERNS: Record<PaintPattern, number> = { solid: 0, stripes: 1, blotches: 2, splinter: 3 };
+const PATTERNS: Record<PaintPattern, number> = { solid: 0, stripes: 1, blotches: 2, splinter: 3, adaptive: 2 };
 
 /** The colour an unpainted side plate has; every other shade on the model is relative to it. */
 const TANK_GREEN = defaultPaint().colors[0];

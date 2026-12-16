@@ -15,7 +15,7 @@ import {
   upperSolid,
   type Solid,
 } from './geometry';
-import { foliageSpec, MAX_FOLIAGE, MAX_PAINT_COLORS, NET_SPECS, netParts, SMOKE_SPECS } from './camo';
+import { ADAPTIVE_PAINT_COST, DECOY_SPECS, foliageSpec, MAX_FOLIAGE, MAX_PAINT_COLORS, MUFFLER_SPECS, NET_SPECS, netParts, SKIRT_SPEED_FACTOR, SMOKE_SPECS, STEALTH_GEAR } from './camo';
 import { hasGun, onSurface, partName } from './mounting';
 import { coaxSlot, cupolaSlot, bowSlot, isReservedTurretId, isTurretBody, isTurretSlot, parentChain, sponsonSlot, sponsonsOf, turretById, turretSlot, turretsOf } from './turrets';
 import { partSpec } from './optics';
@@ -242,9 +242,23 @@ export function computeStats(d: Design): Stats {
     partKg += BEAM.mass;
     partCost += BEAM.cost;
   }
+  for (const [on, spec] of [
+    [d.mud, STEALTH_GEAR.mud],
+    [d.skirts, STEALTH_GEAR.skirts],
+    [d.flashHider, STEALTH_GEAR.flashHider],
+    [d.silencer, STEALTH_GEAR.silencer],
+    [true, MUFFLER_SPECS[d.muffler ?? 'none']],
+    [true, DECOY_SPECS[d.decoy ?? 'none']],
+  ] as const) {
+    if (!on) continue;
+    partKg += spec.mass;
+    partCost += spec.cost;
+  }
+  if (d.paint.pattern === 'adaptive') partCost += ADAPTIVE_PAINT_COST;
   const mass = hullArmorKg + turretArmorKg + sponsonArmorKg + runningKg + internalKg + gunKg + partKg;
-  const powerToWeight = mass > 0 ? power / mass : 0;
-  const topSpeed = Math.min(80 * Math.sqrt(powerToWeight), style.speed);
+  const netPower = power * MUFFLER_SPECS[d.muffler ?? 'none'].powerFactor; // the muffler costs power before speed is worked out
+  const powerToWeight = mass > 0 ? netPower / mass : 0;
+  const topSpeed = Math.min(80 * Math.sqrt(powerToWeight), style.speed) * (d.skirts ? SKIRT_SPEED_FACTOR : 1);
   const ownKg = (id: string): number => (armorKg.get(id) ?? 0) + (carried.get(id) ?? 0) + gunFigures(turretById(d, id)!.gun).mass + (turretById(d, id)!.coax ? gunFigures(turretById(d, id)!.coax!).mass : 0);
   const turretTurnRates = Object.fromEntries(turretsOf(d).map((t) => [t.id, turnRate(d, t.id, ownKg)]));
   const rates = Object.values(turretTurnRates);
@@ -254,7 +268,7 @@ export function computeStats(d: Design): Stats {
     cost: Math.round(
       0.1 * (hullArmorKg + turretArmorKg + sponsonArmorKg) + 5 * power + 2 * gunCostKg + 0.2 * runningKg + fuel + ammo * caliber * 0.05 + partCost,
     ),
-    power,
+    power: netPower,
     powerToWeight,
     topSpeed,
     grip: Math.min(1, 0.6 + 0.5 * size(r.trackWidth) + (r.wheelStyle === 'interleaved' ? 0.1 : 0)),
