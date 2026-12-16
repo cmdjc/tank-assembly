@@ -219,7 +219,7 @@ export const LIMITS: Record<string, [number, number]> = {
   magnification: [2, 8],
   paintScale: [0.5, 2],
   foliageScale: [0.6, 1.6],
-  sponsonBulge: [0.3, 1.0],
+  sponsonBulge: [0.3, 1.6],
   sponsonZ: [-2, 2],
   sponsonY: [0, 2],
 };

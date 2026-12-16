@@ -22,7 +22,7 @@ export const GUN = {
   /** Casemate traverse each side of hull forward. */
   CASEMATE_ARC: 10 * RAD,
   /** Sponson traverse each side of its rest direction (straight out to its side); it turns at CASEMATE_RATE. */
-  SPONSON_ARC: 25 * RAD,
+  SPONSON_ARC: 90 * RAD,
   GRAVITY: SHELL_GRAVITY,
   /** rad/s */
   ELEV_RATE: 0.35,

@@ -8,7 +8,7 @@ import { sponsonSlot } from '../../src/tank/turrets';
 import type { Design, Sponson, V3 } from '../../src/tank/types';
 
 const H = 1 / 60;
-const ARC = 25 * (Math.PI / 180);
+const ARC = 90 * (Math.PI / 180);
 
 const sponson = (side: 'left' | 'right', patch: Partial<Sponson> = {}): Sponson => ({
   side,
@@ -82,6 +82,40 @@ describe('sponson guns in the sim', () => {
         expect(Number.isFinite(y)).toBe(true);
         expect(Math.abs(y - rest)).toBeLessThanOrEqual(ARC + 1e-9);
       }
+    }
+  });
+
+  it('swings 180 degrees in total: dead ahead and dead astern are both reachable', async () => {
+    expect(GUN.SPONSON_ARC).toBeCloseTo(Math.PI / 2, 9);
+    const { t } = await spawn(withSponsons(sponson('left'), sponson('right')));
+    aimLocal(t, [0, 1, 60]);
+    expect(gunOf(t, 'sponson-left').yaw).toBeCloseTo(0, 2);
+    expect(gunOf(t, 'sponson-right').yaw).toBeCloseTo(0, 2);
+    aimLocal(t, [0, 1, -60]);
+    expect(Math.abs(gunOf(t, 'sponson-left').yaw)).toBeCloseTo(Math.PI, 2);
+    expect(Math.abs(gunOf(t, 'sponson-right').yaw)).toBeCloseTo(Math.PI, 2);
+    expect(gunOf(t, 'sponson-left').yaw).toBeGreaterThan(0);
+    expect(gunOf(t, 'sponson-right').yaw).toBeLessThan(0);
+  });
+
+  it('a target astern on the near side is not clamped short of straight astern', async () => {
+    const { t } = await spawn(withSponsons(sponson('left'), sponson('right')));
+    const g = gunOf(t, 'sponson-left');
+    aimLocal(t, [20, 1, -20]); // 135 degrees: inside the arc
+    expect(g.yaw).toBeCloseTo(Math.atan2(20 - g.mount[0], -20 - g.mount[2]), 6);
+    expect(g.yaw).toBeGreaterThan(Math.PI / 2 + 0.5);
+  });
+
+  it('yaw never leaves rest +- 90 degrees and never flips sides, sweeping a full circle of targets', async () => {
+    const { t } = await spawn(withSponsons(sponson('left'), sponson('right')));
+    for (let a = 0; a < 360; a += 5) {
+      const r = (a * Math.PI) / 180;
+      aimLocal(t, [60 * Math.sin(r), 1, 60 * Math.cos(r)]);
+      const [l, rt] = [gunOf(t, 'sponson-left').yaw, gunOf(t, 'sponson-right').yaw];
+      expect(l).toBeGreaterThanOrEqual(-1e-9);
+      expect(l).toBeLessThanOrEqual(Math.PI + 1e-9);
+      expect(rt).toBeLessThanOrEqual(1e-9);
+      expect(rt).toBeGreaterThanOrEqual(-Math.PI - 1e-9);
     }
   });
 

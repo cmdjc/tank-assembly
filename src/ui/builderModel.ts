@@ -569,7 +569,7 @@ export class BuilderModel {
   }
 
   /**
-   * Adds a default sponson on `side`: a 57 mm gun in a 0.6 m bulge at the middle of the hull's length and
+   * Adds a default sponson on `side`: a 57 mm gun in a 1.0 m bulge (a smaller one, down to 0.3 m, where that is what fits) at the middle of the hull's length and
    * height, moved to the nearest spot where `validate` finds nothing wrong with it. False, and no change,
    * when that side already has one or no spot fits.
    */
@@ -582,14 +582,17 @@ export class BuilderModel {
     const near = (to: number) => (a: number, b: number) => Math.abs(a - to) - Math.abs(b - to);
     const ys = Array.from({ length: 41 }, (_, k) => Math.round(k * 5) / 100).filter((y) => y >= LIMITS.sponsonY[0] && y <= Math.min(LIMITS.sponsonY[1], box.max[1])).sort(near(mid));
     const zs = Array.from({ length: 41 }, (_, k) => (k - 20) / 10).sort(near(0));
-    for (const y of ys) {
-      for (const z of zs) {
-        const sponson: Sponson = { side, z, y, bulge: 0.6, gun: { caliber: 57, length: 23, mantlet: 30 }, armor: 12 };
-        const draft = cloneDesign(d);
-        draft.sponsons = [...sponsonsOf(d), sponson];
-        if (validate(draft).some((e) => /sponson/i.test(e))) continue;
-        this.commit(draft);
-        return true;
+    // The widest bulge wins: try 1.0 m at every spot first, then thinner ones.
+    for (const bulge of [1.0, 0.8, 0.6, 0.45, 0.3]) {
+      for (const y of ys) {
+        for (const z of zs) {
+          const sponson: Sponson = { side, z, y, bulge, gun: { caliber: 57, length: 23, mantlet: 30 }, armor: 12 };
+          const draft = cloneDesign(d);
+          draft.sponsons = [...sponsonsOf(d), sponson];
+          if (validate(draft).some((e) => /sponson/i.test(e))) continue;
+          this.commit(draft);
+          return true;
+        }
       }
     }
     return false;
