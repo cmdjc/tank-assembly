@@ -15,7 +15,7 @@ const sponson = (side: 'left' | 'right', patch: Partial<Sponson> = {}): Sponson 
   z: 0,
   y: 0.9,
   bulge: 0.5,
-  gun: { caliber: 57, length: 30, mantlet: 20 },
+  gun: { type: 'cannon', caliber: 57, length: 30, mantlet: 20 },
   armor: 12,
   ...patch,
 });

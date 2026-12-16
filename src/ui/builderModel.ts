@@ -1,9 +1,10 @@
 // The builder's state and edit rules; no DOM.
-import { FIRST_TURRET_ID, firstTurretId, isTurretBody, parentChain, sponsonsOf, turretById, turretOriginOf, turretSlot, turretsOf } from '../tank/turrets';
+import { FIRST_TURRET_ID, firstTurretId, isTurretBody, parentChain, sponsonsOf, turretById, turretHeadingOf, turretOriginOf, turretSlot, turretsOf } from '../tank/turrets';
 import { MAX_FOLIAGE, MAX_PAINT_COLORS, netParts } from '../tank/camo';
 import { cloneDesign, computeStats, internalFits, ringFits, sponsonErrors, validate, type Stats } from '../tank/design';
 import { defaultParts, hasGun, mountPoint, partName, resnapParts, snapToSurface, type PartChoices } from '../tank/mounting';
 import { boundsOf, buildSolid, hullSolids, raySolids, SPONSON_HALF_LENGTH, turretSolidById, type Solid } from '../tank/geometry';
+import { GUN_TYPES, clampGun } from '../tank/parts';
 import { endsFit } from '../tank/running';
 import { isMg, MG_GUN } from '../tank/parts';
 import {
@@ -14,6 +15,7 @@ import {
   type Design,
   type Foliage,
   type GunSlot,
+  type GunType,
   type Internal,
   type Mount,
   type Mountable,
@@ -189,8 +191,8 @@ const RING_RADII = [0.6, 0.5, 0.45, 0.4, 0.35];
 /** True if the turret's ring fits its parent's roof (or the hull deck) and clears the other turrets there. */
 function ringOk(d: Design, t: Turret): boolean {
   const roof = t.parent === null ? hullSolids(d) : [turretSolidById(d, t.parent)].filter((x): x is Solid => x !== null);
-  if (!roof.length || !ringFits(roof, t.ringZ, t.ringRadius)) return false;
-  return d.turrets.every((o) => o.id === t.id || o.parent !== t.parent || Math.abs(o.ringZ - t.ringZ) >= o.ringRadius + t.ringRadius - 1e-6);
+  if (!roof.length || !ringFits(roof, t.ringZ, t.ringRadius, t.ringX)) return false;
+  return d.turrets.every((o) => o.id === t.id || o.parent !== t.parent || Math.hypot(o.ringX - t.ringX, o.ringZ - t.ringZ) >= o.ringRadius + t.ringRadius - 1e-6);
 }
 
 /** A ring position for `t` (its parent set, the rest of `d` as is): its own if it fits, else the nearest ringZ, else a smaller ring. */
@@ -218,11 +220,32 @@ function defaultTurret(id: string, parent: string | null, ringZ: number, ringRad
     parent,
     shape: base.map((p) => ({ z: p.z * k, y: p.y * k, w: p.w * k })),
     ringZ,
+    ringX: 0,
     ringRadius,
+    mountYaw: 0,
     armor: { front: 40, side: 25, rear: 20, top: 12 },
-    gun: { caliber: 50, length: 45, mantlet: 45 },
+    gun: { type: 'cannon', caliber: 50, length: 45, mantlet: 45 },
     gunY: 0.28 * k,
   };
+}
+
+/** Heading in whole degrees for display (radians stored). */
+export const headingDegrees = (rad: number): number => Math.round((rad * 180) / Math.PI);
+
+/** Radians for a heading typed or slid in degrees. */
+export const headingFromDegrees = (deg: number): number => (deg * Math.PI) / 180;
+
+/**
+ * Where a ring dragged to hull-frame point (hullX, hullZ) sits in its parent's frame: the offset from
+ * the parent's ring centre, turned back by the parent's heading. Unknown turret: the point itself.
+ */
+export function planToRingOffset(d: Design, id: string, hullX: number, hullZ: number): { x: number; z: number } {
+  const t = turretById(d, id);
+  if (!t || t.parent === null) return { x: hullX, z: hullZ };
+  const o = turretOriginOf(d, t.parent);
+  const h = turretHeadingOf(d, t.parent);
+  const [dx, dz] = [hullX - o[0], hullZ - o[2]];
+  return { x: dx * Math.cos(h) - dz * Math.sin(h), z: dx * Math.sin(h) + dz * Math.cos(h) };
 }
 
 const NETS_WITHOUT_TURRET: Record<NetCover, NetCover> = { none: 'none', hull: 'hull', turret: 'none', both: 'hull' };
@@ -420,6 +443,31 @@ export class BuilderModel {
   }
 
   /**
+   * Sets the gun class of the selected turret's gun ('turret') or the hull gun ('casemate'), pulling its
+   * caliber and barrel length into the new class's ranges. Returns a sentence when that changed a value,
+   * or when the edit was refused (design unchanged); null otherwise. One undo step.
+   */
+  setGunType(slot: UiGun, type: GunType): string | null {
+    if (!Object.hasOwn(GUN_TYPES, type)) return 'There is no such gun type.';
+    const gun = slot === 'turret' ? this.turretIn()?.gun : slot === 'casemate' ? this.current.casemate?.gun : undefined;
+    if (!gun) return 'There is no such gun.';
+    if (isMg(gun)) return 'A machine gun has no gun type.';
+    const draft = cloneDesign(this.current);
+    const target = slot === 'turret' ? this.turretIn(draft)!.gun : draft.casemate!.gun;
+    target.type = type;
+    const fitted = clampGun(target);
+    target.caliber = fitted.caliber;
+    target.length = fitted.length;
+    this.commit(draft);
+    const t = GUN_TYPES[type];
+    const name = t.label.toLowerCase();
+    const notes: string[] = [];
+    if (fitted.caliber !== gun.caliber) notes.push(`Caliber set to ${fitted.caliber} mm: a ${name} is ${t.caliber[0]} to ${t.caliber[1]} mm.`);
+    if (fitted.length !== gun.length) notes.push(`Barrel set to ${fitted.length} calibers: a ${name} is ${t.length[0]} to ${t.length[1]} calibers.`);
+    return notes.length ? notes.join(' ') : null;
+  }
+
+  /**
    * Moves a track end wheel (offsets in metres from its automatic place), clamped to the limits.
    * False and unchanged if not finite, or the wheel would overlap a road wheel or dip below them.
    */
@@ -574,6 +622,32 @@ export class BuilderModel {
   }
 
   /**
+   * Moves and/or turns a turret (default: the selected one): `x`, `z` are the ring centre in its parent's
+   * frame (metres), `yaw` its heading in radians. Values are clamped to the limits. Returns null when
+   * applied, else a sentence saying why not; the design is then unchanged. Parts, foliage and racks refit
+   * as for any edit; turrets standing on it keep their own offsets and so move with it.
+   */
+  placeTurret(change: { x?: number; z?: number; yaw?: number }, id: string | null = this.selectedTurretId): string | null {
+    const t = id === null ? undefined : turretById(this.current, id);
+    if (!t) return 'There is no such turret.';
+    const draft = cloneDesign(this.current);
+    const moved = turretById(draft, t.id)!;
+    const set = (key: 'ringX' | 'ringZ' | 'mountYaw', limits: [number, number], v: number | undefined): void => {
+      if (v !== undefined && Number.isFinite(v)) moved[key] = Math.min(Math.max(v, limits[0]), limits[1]);
+    };
+    set('ringX', LIMITS.turretX, change.x);
+    set('ringZ', LIMITS.turretZ, change.z);
+    set('mountYaw', LIMITS.mountYaw, change.yaw);
+    if (!ringOk(draft, moved)) {
+      const roof = t.parent === null ? 'the hull deck' : `the roof of turret "${t.parent}"`;
+      const clash = draft.turrets.some((o) => o.id !== t.id && o.parent === t.parent && Math.hypot(o.ringX - moved.ringX, o.ringZ - moved.ringZ) < o.ringRadius + moved.ringRadius - 1e-6);
+      return clash ? `Turret ${t.id}'s ring would overlap another turret's ring there.` : `Turret ${t.id}'s ring does not fit on ${roof} there.`;
+    }
+    this.commit(draft);
+    return null;
+  }
+
+  /**
    * Adds a default sponson on `side`: a 57 mm gun in a 1.0 m bulge (a smaller one, down to 0.3 m, where that is what fits) at the middle of the hull's length and
    * height, moved to the nearest spot where `validate` finds nothing wrong with it. False, and no change,
    * when that side already has one or no spot fits.
@@ -591,7 +665,7 @@ export class BuilderModel {
     // track overlap, so a spot that fails at the thinnest bulge fails at all of them. Of a spot that passes,
     // the widest valid bulge is taken.
     const valid = (z: number, y: number, bulge: number): boolean => {
-      const sponson: Sponson = { side, z, y, bulge, gun: { caliber: 57, length: 23, mantlet: 30 }, armor: 12 };
+      const sponson: Sponson = { side, z, y, bulge, gun: { type: 'cannon', caliber: 57, length: 23, mantlet: 30 }, armor: 12 };
       return sponsonErrors({ ...d, sponsons: [...sponsonsOf(d), sponson] }).length === 0;
     };
     const BULGES = [1.0, 0.8, 0.6, 0.45, 0.3];
@@ -602,7 +676,7 @@ export class BuilderModel {
         if (!valid(z, y, BULGES[BULGES.length - 1])) continue;
         const bulge = BULGES.find((b) => valid(z, y, b)) ?? BULGES[BULGES.length - 1];
         const draft = cloneDesign(d);
-        draft.sponsons = [...sponsonsOf(d), { side, z, y, bulge, gun: { caliber: 57, length: 23, mantlet: 30 }, armor: 12 }];
+        draft.sponsons = [...sponsonsOf(d), { side, z, y, bulge, gun: { type: 'cannon', caliber: 57, length: 23, mantlet: 30 }, armor: 12 }];
         this.commit(draft);
         return true;
       }
@@ -623,17 +697,19 @@ export class BuilderModel {
 
   /**
    * Changes values of the sponson on `side` (never its side), clamped to the limits. False, and no change,
-   * when there is none or a value is not finite. It may leave the design invalid: `validate` says so.
+   * when there is none or a value is not finite (a gun's `type` is ignored). It may leave the design invalid: `validate` says so.
    */
   setSponson(side: Sponson['side'], patch: Partial<Omit<Sponson, 'gun'>> & { gun?: Partial<Gun> }): boolean {
     if (!sponsonsOf(this.current).some((s) => s.side === side)) return false;
-    const { gun, side: _side, ...own } = patch;
-    if (![...Object.values(own), ...Object.values(gun ?? {})].every((v) => Number.isFinite(v))) return false;
+    const { gun: given, side: _side, ...own } = patch;
+    // A sponson gun is a cannon for now: a `type` in the patch (a spread gun carries one) changes nothing.
+    const { type: _type, ...gun } = given ?? {};
+    if (![...Object.values(own), ...Object.values(gun)].every((v) => Number.isFinite(v))) return false;
     this.update((d) => {
       const s = sponsonsOf(d).find((x) => x.side === side)!;
       const limits = { z: 'sponsonZ', y: 'sponsonY', bulge: 'sponsonBulge', armor: 'armor' } as const;
       for (const [key, value] of Object.entries(own) as [keyof typeof limits, number][]) if (key in limits) s[key] = clampTo(value, limits[key]);
-      for (const [key, value] of Object.entries(gun ?? {}) as [Exclude<keyof Gun, 'kind'>, number][]) {
+      for (const [key, value] of Object.entries(gun) as [Exclude<keyof Gun, 'kind' | 'type'>, number][]) {
         s.gun[key] = clampTo(value, key === 'length' ? 'gunLength' : key === 'caliber' && s.gun.kind === 'mg' ? 'mgCaliber' : key);
       }
     });
@@ -657,6 +733,7 @@ export class BuilderModel {
     if (cls === 'mg') {
       this.cannons[key] = { ...old };
       const inRange = old.caliber >= LIMITS.mgCaliber[0] && old.caliber <= LIMITS.mgCaliber[1];
+      delete gun.type; // a machine gun has no cannon type
       Object.assign(gun, { kind: 'mg', caliber: inRange ? old.caliber : 7.7, length: MG_GUN.length, mantlet: MG_GUN.mantlet });
     } else {
       delete gun.kind;
@@ -668,17 +745,17 @@ export class BuilderModel {
 
   /** Switches the sponson on `side` between a cannon (back to 57 mm, or what it was) and a machine gun. */
   setSponsonClass(side: Sponson['side'], cls: 'cannon' | 'mg'): boolean {
-    return this.setClass(`sponson-${side}`, cls, { caliber: 57, length: 23, mantlet: 30 });
+    return this.setClass(`sponson-${side}`, cls, { type: 'cannon', caliber: 57, length: 23, mantlet: 30 });
   }
 
   /** The same for the hull gun. */
   setCasemateClass(cls: 'cannon' | 'mg'): boolean {
-    return this.setClass('casemate', cls, { caliber: 75, length: 32, mantlet: 60 });
+    return this.setClass('casemate', cls, { type: 'cannon', caliber: 75, length: 32, mantlet: 60 });
   }
 
   /** The same for a turret's main gun: an MG there makes a heavy-MG turret. */
   setTurretClass(turretId: string, cls: 'cannon' | 'mg'): boolean {
-    return this.setClass(turretId, cls, { caliber: 50, length: 45, mantlet: 45 });
+    return this.setClass(turretId, cls, { type: 'cannon', caliber: 50, length: 45, mantlet: 45 });
   }
 
   /**
@@ -853,7 +930,7 @@ export class BuilderModel {
       const plate = raySolids(solids, [0, y, 100], [0, y, -100])?.face.cls;
       if (plate === 'front' || plate === 'cheek') ys.push(y);
     }
-    draft.casemate = { gun: { caliber: 75, length: 32, mantlet: 60 }, y: ys.length ? ys[Math.floor(ys.length / 2)] : 0.5 };
+    draft.casemate = { gun: { type: 'cannon', caliber: 75, length: 32, mantlet: 60 }, y: ys.length ? ys[Math.floor(ys.length / 2)] : 0.5 };
     this.addSight(draft, 'casemate');
     this.commit(draft);
   }

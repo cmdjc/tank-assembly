@@ -1,11 +1,11 @@
 // One SVG view of the active shape: side (z, y) or top (z, half width). Front is to the right.
-import { turretOriginOf, turretsOf } from '../tank/turrets';
+import { turretHeadingOf, turretOriginOf, turretsOf } from '../tank/turrets';
 import { internalBox, deckY } from '../tank/design';
 import { boundsOf, buildSolid, cheekSpan, hullSolids } from '../tank/geometry';
 import { gunSpec } from '../tank/parts';
 import { runningLayout, TRACK_THICKNESS, wrapLoop } from '../tank/running';
 import type { Cheek, Design, ShapePoint } from '../tank/types';
-import { cheekOf, edgeInsertCandidates, hullOutline, shapeOf, type BuilderModel, type ShapeTarget } from './builderModel';
+import { cheekOf, edgeInsertCandidates, hullOutline, planToRingOffset, shapeOf, type BuilderModel, type ShapeTarget } from './builderModel';
 
 const SNAP = 0.05;
 const GRAB_PX = 12;
@@ -76,6 +76,41 @@ export function createShapeEditor(
   /** A cheek handle being dragged: the sizes and the pointer position (m) when it began. */
   let cheekDrag: { handle: CheekHandle; start: Cheek; z: number; v: number } | null = null;
   let cheekHover: CheekHandle | null = null;
+  /** A turret ring being dragged in the top view: the grab offset from its centre (hull frame, m) and the last refusal shown. */
+  let ringDrag: { id: string; dz: number; dx: number; shown: string | null } | null = null;
+
+  /** Top view of the hull or superstructure: each turret ring (hull frame) with an arrow along its heading. */
+  const ringsShown = (): boolean => !side && opts.target() !== 'turret';
+  function ringCentres(): { id: string; z: number; x: number; r: number }[] {
+    if (!ringsShown()) return [];
+    return model.design.turrets.map((t) => {
+      const o = turretOriginOf(model.design, t.id);
+      return { id: t.id, z: o[2], x: o[0], r: t.ringRadius };
+    });
+  }
+  function drawRings(d: Design): void {
+    for (const c of ringCentres()) {
+      const on = c.id === model.selectedTurretId;
+      const [px, py] = toPx(c.z, c.x);
+      draw('circle', { class: on ? 'ring on' : 'ring', cx: px, cy: py, r: c.r * scale, 'data-testid': `ring-${c.id}` });
+      const h = turretHeadingOf(d, c.id);
+      // Hull +z is right on the screen and hull +x up; the heading turns local +z toward +x.
+      draw('line', { class: on ? 'ring-heading on' : 'ring-heading', x1: px, y1: py, x2: px + Math.cos(h) * c.r * scale, y2: py - Math.sin(h) * c.r * scale });
+    }
+  }
+  function nearestRing([x, y]: XY): string | null {
+    let best: string | null = null;
+    let distance = Infinity;
+    for (const c of ringCentres()) {
+      const [px, py] = toPx(c.z, c.x);
+      const dist = Math.hypot(px - x, py - y);
+      if (dist <= Math.max(c.r * scale, GRAB_PX) && dist < distance) {
+        best = c.id;
+        distance = dist;
+      }
+    }
+    return best;
+  }
 
   /** Top view only: width handles ahead of the nose, depth handles beside the sides. */
   function cheekHandles(): CheekHandle[] {
@@ -254,6 +289,7 @@ export function createShapeEditor(
     drawGrid();
     if (target !== 'turret') drawContext(model.design);
     else drawTurretRacks(model.design);
+    drawRings(model.design);
     if (!shapeOf(model.design, target, model.selectedTurretId)) {
       const hint = target === 'turret' ? 'This tank has no turret. Add one in the Turret tab.' : 'No superstructure. Add one in its tab.';
       draw('text', { class: 'hint', x: svg.clientWidth / 2, y: svg.clientHeight / 2, 'text-anchor': 'middle' }, hint);
@@ -345,7 +381,18 @@ export function createShapeEditor(
       return;
     }
     const index = nearestPoint(at);
-    if (index === null) return;
+    if (index === null) {
+      const ring = nearestRing(at);
+      const c = ringCentres().find((r) => r.id === ring);
+      if (!c) return;
+      model.selectTurret(c.id);
+      ringDrag = { id: c.id, dz: c.z - (at[0] - cx) / scale, dx: c.x - (cy - at[1]) / scale, shown: null };
+      link.dragging = true;
+      model.beginDrag();
+      svg.setPointerCapture(e.pointerId);
+      opts.onChange();
+      return;
+    }
     const p = shape()[index];
     // Keep the grab offset so the point does not jump to the pointer.
     drag = { index, dz: p.z - (at[0] - cx) / scale, dv: value(p) - (cy - at[1]) / scale };
@@ -367,10 +414,19 @@ export function createShapeEditor(
       opts.onChange();
       return;
     }
+    if (ringDrag) {
+      svg.style.cursor = 'grabbing';
+      const off = planToRingOffset(model.design, ringDrag.id, (cy - at[1]) / scale + ringDrag.dx, (at[0] - cx) / scale + ringDrag.dz);
+      const message = model.placeTurret({ x: snap(off.x), z: snap(off.z) }, ringDrag.id);
+      if (message && message !== ringDrag.shown) opts.notify(message);
+      ringDrag.shown = message;
+      opts.onChange();
+      return;
+    }
     if (!drag) {
       const handle = nearestCheek(at);
       const index = handle ? null : nearestPoint(at);
-      svg.style.cursor = handle || index !== null ? 'grab' : 'default';
+      svg.style.cursor = handle || index !== null || nearestRing(at) !== null ? 'grab' : 'default';
       const changed = !sameHandle(handle, cheekHover);
       cheekHover = handle;
       if (changed || index !== link.hover) {
@@ -389,8 +445,8 @@ export function createShapeEditor(
   });
 
   const release = (): void => {
-    if (!drag && !cheekDrag) return;
-    drag = cheekDrag = null;
+    if (!drag && !cheekDrag && !ringDrag) return;
+    drag = cheekDrag = ringDrag = null;
     link.dragging = false;
     model.endDrag();
     opts.onChange();
@@ -398,7 +454,7 @@ export function createShapeEditor(
   svg.addEventListener('pointerup', release);
   svg.addEventListener('lostpointercapture', release);
   svg.addEventListener('pointerleave', () => {
-    if (drag || cheekDrag || (link.hover === null && !cheekHover)) return;
+    if (drag || cheekDrag || ringDrag || (link.hover === null && !cheekHover)) return;
     link.hover = null;
     cheekHover = null;
     opts.onChange();

@@ -36,9 +36,13 @@ export interface Looker {
   /** hp by part id; 0 or less is destroyed. */
   parts: Readonly<Record<string, number>>;
   open: boolean;
-  /** The first turret's yaw (rad). */
+  /** The first turret's traverse yaw (rad), from its own heading. */
   turretYaw: number;
-  /** Each turret's yaw (rad) relative to what it stands on, by id; a turret not listed turns as `turretYaw` (the first) or not at all. */
+  /**
+   * Each turret's TRAVERSE yaw (rad) from its own heading, by id (what the sim keeps in
+   * `turretYaws`); the mountYaw of each turret is added from the design here. A turret not listed
+   * turns as `turretYaw` (the first) or not at all.
+   */
   turretYaws?: Readonly<Record<string, number>>;
   /** Where the first turret frame's origin sits on the hull. */
   turretOrigin: V3;
@@ -66,18 +70,22 @@ function turned(p: V3, yaw: number): V3 {
 
 const yawOf = (l: Looker, id: string): number => l.turretYaws?.[id] ?? (id === l.design.turrets[0]?.id ? l.turretYaw : 0);
 
-/** A turret's yaw relative to the hull: its own and those of the turrets under it. */
-const hullYaw = (l: Looker, id: string): number => turretFrameChain(l.design, id).reduce((sum, f) => sum + yawOf(l, f.turret.id), 0);
+/** The bearing of a turret relative to the hull: the headings and traverses of it and of the turrets under it. */
+const hullYaw = (l: Looker, id: string): number =>
+  turretFrameChain(l.design, id).reduce((sum, f) => sum + (Number.isFinite(f.turret.mountYaw) ? f.turret.mountYaw : 0) + yawOf(l, f.turret.id), 0);
 
-/** A point in the frame of body `body` (a turret turned by its yaw, on top of those under it) in the hull frame. */
+/**
+ * A point in the frame of body `body` in the hull frame. Each turret frame is turned by its mountYaw
+ * plus its traverse and stands at its offset in the frame of what it stands on, so a child follows
+ * its parent's heading and live traverse.
+ */
 function toHull(l: Looker, body: string, local: V3): V3 {
   const chain = turretFrameChain(l.design, body);
   let p = local;
   for (let i = chain.length - 1; i >= 0; i--) {
-    const { turret, origin } = chain[i];
-    const parent = i > 0 ? chain[i - 1].origin : ([0, 0, 0] as V3);
+    const { turret, origin, offset } = chain[i];
     const root = i === 0 && turret.id === l.design.turrets[0]?.id ? l.turretOrigin : origin;
-    p = add(turned(p, yawOf(l, turret.id)), i === 0 ? root : sub(origin, parent));
+    p = add(turned(p, (Number.isFinite(turret.mountYaw) ? turret.mountYaw : 0) + yawOf(l, turret.id)), i === 0 ? root : offset);
   }
   return p;
 }
@@ -165,6 +173,6 @@ export function samplePoints(d: Design, turretOrigin: V3): V3[] {
   const top = highestRoof(d);
   // The first turret keeps the origin the caller gives; others are placed from the design.
   const first = turretsOf(d)[0];
-  const roof: V3 = top ? (top.id === first?.id ? [0, top.y - top.origin[1] + turretOrigin[1], turretOrigin[2]] : [0, top.y, top.origin[2]]) : [0, max[1], z];
+  const roof: V3 = top ? (top.id === first?.id ? [turretOrigin[0], top.y - top.origin[1] + turretOrigin[1], turretOrigin[2]] : [top.origin[0], top.y, top.origin[2]]) : [0, max[1], z];
   return [roof, [0, y, z], [0, y, max[2]], [0, y, min[2]], [max[0], y, z], [min[0], y, z]];
 }
