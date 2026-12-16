@@ -1,6 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { firstTurretId, sponsonSlot, sponsonsOf, turretFrameChain, turretHeadingOf, turretOriginOf, turretsOf } from '../tank/turrets';
-import { beamLeft, coverLeft, SMOKE_SPECS } from '../tank/camo';
+import { beamLeft, coverLeft, DECOY_SPECS, SMOKE_SPECS } from '../tank/camo';
 import { BEAM } from '../tank/design';
 import { concealment, CONCEALMENT, type Concealment } from '../tank/concealment';
 import { computeStats, maxRoundSize, turretPivot, turretTurnRate, type Stats } from '../tank/design';
@@ -14,7 +14,8 @@ import { runningLayout, TRACK_THICKNESS } from '../tank/running';
 import type { LevelDef } from '../tank/levels';
 import { levelScenery, type Bush, type Prop, type Stone, type Tree } from '../tank/scenery';
 import { mountPoint } from '../tank/mounting';
-import { SMOKE, smokeBlocks, type SmokeCloud } from '../tank/smoke';
+import { DECOY, type Decoy } from '../tank/decoy';
+import { SMOKE, SMOKE_BEHAVIOUR, smokeBlocks, type SmokeCloud } from '../tank/smoke';
 import { canSee, eyesOf, flashSeen, samplePoints, SPOTTING, type Eye } from '../tank/spotting';
 import { engineNoise, hearRange, shotNoiseRange } from '../tank/noise';
 import { GROUND_HALF, Terrain } from '../tank/terrain';
@@ -372,8 +373,15 @@ export class SimTank {
   smokeLeft: number;
   /** Seconds until the launchers can fire again. */
   smokeCooldown = 0;
+  /** Decoys left, and seconds until the next can be dropped. */
+  decoysLeft: number;
+  decoyCooldown = 0;
+  /** Set by SimWorld: a decoy dropped here goes into the world. */
+  onDecoy?: (decoy: Decoy) => void;
+  /** Set by SimWorld: registers a dropped decoy. */
+  spawnDecoy: (pos: V3) => Decoy = (pos) => ({ id: 0, owner: this.uid, pos, age: 0 });
   /** Set by SimWorld: where fired smoke goes. */
-  spawnSmoke: (pos: V3) => void = () => {};
+  spawnSmoke: (pos: V3, radius: number, life: number) => void = () => {};
   /** Set by SimWorld: how long ago (s) a shell last struck this tank; Infinity if none has. */
   sinceHit: () => number = () => Infinity;
   /** @internal Sub-steps left before SimWorld looks round for this tank. */
@@ -419,6 +427,7 @@ export class SimTank {
     this.stats = computeStats(design);
     this.damage = createDamageState(design);
     this.smokeLeft = SMOKE_SPECS[design.smoke].salvos;
+    this.decoysLeft = DECOY_SPECS[design.decoy ?? 'none'].uses;
     this.trackBoxes = trackBoxes(design);
     this.turretTurnRate = this.stats.turretTurnRate;
     this.turretRigs = buildRigs(design);
@@ -613,13 +622,35 @@ export class SimTank {
   /** Fires a smoke salvo if there is one left and the launchers are ready. */
   fireSmoke(): boolean {
     if (this.dead || this.smokeLeft < 1 || this.smokeCooldown > 0) return false;
-    const yaw = this.smokeHeading();
+    const b = SMOKE_BEHAVIOUR[this.design.smoke];
+    // Behind the hull (negative distance) is opposite the hull heading, whatever the turret does.
+    const yaw = b.distance < 0 ? this.hullHeading() : this.smokeHeading();
     const [x, , z] = this.pose().pos;
-    const at: V3 = [x + Math.sin(yaw) * SMOKE.DISTANCE, 0, z + Math.cos(yaw) * SMOKE.DISTANCE];
+    const at: V3 = [x + Math.sin(yaw) * b.distance, 0, z + Math.cos(yaw) * b.distance];
     at[1] = this.ground().heightAt(at[0], at[2]) + SMOKE.RISE;
     this.smokeLeft -= 1;
-    this.smokeCooldown = SMOKE.COOLDOWN;
-    this.spawnSmoke(at);
+    this.smokeCooldown = b.cooldown;
+    this.spawnSmoke(at, b.radius, b.life);
+    return true;
+  }
+
+  /** The hull's heading as a ground-plane yaw. */
+  hullHeading(): number {
+    const [from, to] = [this.toWorld([0, 0, 0]), this.toWorld([0, 0, 1])];
+    return Math.atan2(to[0] - from[0], to[2] - from[2]);
+  }
+
+  /** Drops a decoy ahead of the hull if one is left and the last has had time to settle. */
+  deployDecoy(): boolean {
+    if (this.dead || this.decoysLeft < 1 || this.decoyCooldown > 0) return false;
+    const yaw = this.hullHeading();
+    const [x, , z] = this.pose().pos;
+    const at: V3 = [x + Math.sin(yaw) * DECOY.DISTANCE, 0, z + Math.cos(yaw) * DECOY.DISTANCE];
+    at[1] = this.ground().heightAt(at[0], at[2]);
+    this.decoysLeft -= 1;
+    this.decoyCooldown = DECOY.COOLDOWN;
+    const decoy = this.spawnDecoy(at);
+    this.onDecoy?.(decoy);
     return true;
   }
 
@@ -738,6 +769,7 @@ export class SimTank {
   /** @internal called by SimWorld before each physics step. */
   applyForces(dt: number): void {
     this.smokeCooldown = Math.max(0, this.smokeCooldown - dt);
+    this.decoyCooldown = Math.max(0, this.decoyCooldown - dt);
     this.stillFor = this.motion() < CONCEALMENT.STILL_SPEED ? this.stillFor + dt : Math.max(0, this.stillFor - 2 * dt);
     const body = this.body;
     const { pos, quat } = this.pose();
@@ -882,6 +914,9 @@ export class SimWorld {
   /** Smoke clouds in the air: they cut sight lines, not shells. */
   smoke: SmokeCloud[] = [];
   private nextCloud = 1;
+  /** Decoys in the field: they lure, they are no target and block nothing. */
+  decoys: Decoy[] = [];
+  private nextDecoy = 1;
   onTrail?: (shell: Shell, from: V3, to: V3, ground: boolean) => void;
   /** Called for every hit stepCombat returns. */
   onHit: ((e: HitEvent) => void) | null = null;
@@ -1080,7 +1115,12 @@ export class SimWorld {
     t.lineBlocked = (from, to) => this.blocked(from, to);
     t.contactOf = (target) => this.contact(t, target);
     t.concealmentOf = (target) => this.concealment(target, t).factor;
-    t.spawnSmoke = (at) => this.smoke.push({ id: this.nextCloud++, pos: at, age: 0 });
+    t.spawnSmoke = (at, radius, life) => this.smoke.push({ id: this.nextCloud++, pos: at, age: 0, radius, life });
+    t.spawnDecoy = (pos) => {
+      const d: Decoy = { id: this.nextDecoy++, owner: t.uid, pos, age: 0 };
+      this.decoys.push(d);
+      return d;
+    };
     t.sinceHit = () => this.time - t.hitAt;
     this.tanks.push(t);
     return t;
@@ -1238,6 +1278,28 @@ export class SimWorld {
       const pos = target.pose().pos;
       if (Math.hypot(pos[0] - at[0], pos[1] - at[1], pos[2] - at[2]) <= hearRange(target.noise())) this.hearContact(observer, target, false);
     }
+    this.lure(observer);
+  }
+
+  /** Decoys: every living enemy of a decoy's living owner with an eye and a clear line within range is lured. */
+  private lure(observer: SimTank): void {
+    if (observer.dead || !this.decoys.length) return;
+    const eyes = observer.eyes();
+    if (!eyes.length) return;
+    const eye = eyes[0]!.pos;
+    for (const d of this.decoys) {
+      const owner = this.tanks.find((t) => t.uid === d.owner);
+      if (!owner || owner.dead || owner.team === observer.team) continue;
+      if (Math.hypot(d.pos[0] - eye[0], d.pos[1] - eye[1], d.pos[2] - eye[2]) > DECOY.RANGE) continue;
+      if (this.blocked(eye, [d.pos[0], d.pos[1] + 1, d.pos[2]])) continue;
+      let contacts = this.known.get(observer.uid);
+      if (!contacts) this.known.set(observer.uid, (contacts = new Map()));
+      const contact = contacts.get(owner.uid);
+      if (contact?.visible) continue;
+      const lure = { uid: owner.uid, visible: false, lastPos: [...d.pos] as V3, lastSeen: this.time, heard: false, lure: true };
+      if (contact) Object.assign(contact, lure);
+      else contacts.set(owner.uid, lure);
+    }
   }
 
   /** A shot by `tank`: every living enemy within the shot's noise range hears it (cannon: always, MG: at most every 2 s). */
@@ -1348,7 +1410,9 @@ export class SimWorld {
       this.fellTrees();
       this.time += h;
       for (const c of this.smoke) c.age += h;
-      this.smoke = this.smoke.filter((c) => c.age < SMOKE.LIFE);
+      this.smoke = this.smoke.filter((c) => c.age < c.life);
+      for (const d of this.decoys) d.age += h;
+      this.decoys = this.decoys.filter((d) => d.age < DECOY.LIFE);
       for (const t of this.tanks) {
         const seen = this.tanks.some((e) => e.team !== t.team && !e.dead && this.sees(e, t));
         t.unseenFor = seen ? 0 : t.unseenFor + h;

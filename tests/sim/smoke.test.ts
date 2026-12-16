@@ -186,7 +186,7 @@ describe('enemies and smoke', () => {
     run(w, 0.5, [ctl]);
     p.fireSmoke = () => false;
     const at = p.pose().pos;
-    w.smoke.push({ id: 99, pos: [at[0], 1.5, at[2] + 20], age: 0 });
+    w.smoke.push({ id: 99, pos: [at[0], 1.5, at[2] + 20], age: 0, radius: SMOKE.RADIUS, life: SMOKE.LIFE });
     run(w, 0.5, [ctl]);
     const rounds = e.ammo;
     run(w, 6, [ctl]);

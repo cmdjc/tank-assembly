@@ -99,8 +99,8 @@ export class EnemyController {
       any = true;
       const contact = this.tank.contactOf(t);
       if (!contact) continue;
-      // A heard contact that has gone quiet for HEARD_STALE s is dropped.
-      if (contact.heard && !contact.visible && this.tank.clock() - contact.lastSeen > HEARD_STALE) continue;
+      // A heard or lured contact that has gone quiet for HEARD_STALE s is dropped.
+      if ((contact.heard || contact.lure) && !contact.visible && this.tank.clock() - contact.lastSeen > HEARD_STALE) continue;
       if (contact.visible) {
         const p = t.pose().pos;
         const d = Math.hypot(p[0] - at[0], p[2] - at[2]);
@@ -222,7 +222,8 @@ export class EnemyController {
       sinceHit: tank.sinceHit(),
       reaction: this.reaction,
       loaded: tank.guns.some((g) => st.canFire[g.slot] && g.reload <= 0 && !isMgSlotOf(tank, g.slot)),
-      offThreat: threat && angleDiff(Math.atan2(threat[0] - at[0], threat[2] - at[2]), tank.smokeHeading()),
+      // Engine smoke fires behind the hull, so the launch arc does not apply.
+      offThreat: tank.design.smoke === 'engine' ? (threat ? 0 : null) : threat && angleDiff(Math.atan2(threat[0] - at[0], threat[2] - at[2]), tank.smokeHeading()),
     });
     if (wanted && tank.fireSmoke()) this.smokeHold = AI.SMOKE_HOLD;
   }
