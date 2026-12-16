@@ -529,7 +529,8 @@ export class SimTank {
   }
 
   /** Set by SimWorld: where fired machine gun bullets go. */
-  spawnBullet: (b: Bullet) => void = () => {};
+  /** `slot` is the gun that fired. */
+  spawnBullet: (b: Bullet, slot: GunSlot) => void = () => {};
   /** Random source for bullet spread; seeded, so a fight replays. */
   mgRng: () => number = mulberry32(1);
 
@@ -537,7 +538,7 @@ export class SimTank {
    * The machine gun input, called every step with the state of the key: while held, every machine gun
    * that is whole, has a round in the pool and has cooled fires a bullet. True if any fired.
    */
-  fireMgs(held: boolean, spawn: (b: Bullet) => void = this.spawnBullet): boolean {
+  fireMgs(held: boolean, spawn: (b: Bullet, slot: GunSlot) => void = this.spawnBullet): boolean {
     return fireMgs(this, held && !this.dead, spawn, this.mgRng);
   }
 

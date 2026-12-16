@@ -52,6 +52,8 @@ export function gunSpec(g: Gun) {
 /** The fixed barrel length (calibers) and mantlet (mm) every machine gun is built with. */
 /** The bow gun sits on the hull front this far to the left (+x) of the centre line, beside the casemate gun; metres. */
 export const BOW_GUN_X = 0.45;
+/** A coaxial MG sits this far to the left (+x) of its turret's main gun: the sim's mount and the mesh both use it. */
+export const COAX_X = 0.14;
 
 export const MG_GUN = { length: 60, mantlet: 10 } as const;
 

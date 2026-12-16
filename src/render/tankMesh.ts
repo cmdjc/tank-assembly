@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { deckY, internalBox } from '../tank/design';
 import { boundsOf, hullSolids, lowerSolid, raySolids, sponsonSolid, turretSolidById, upperSolid, type Solid } from '../tank/geometry';
-import { BOW_GUN_X, gunSpec, isMg, mgSpec, size } from '../tank/parts';
+import { BOW_GUN_X, COAX_X, gunSpec, isMg, mgSpec, size } from '../tank/parts';
 import { runningLayout, trackLoop, TRACK_THICKNESS, wrapLoop, type Circle, type RunningLayout } from '../tank/running';
 import { partGroup, setOpenState } from './partMesh';
 import { CUPOLA_SPECS } from '../tank/optics';
@@ -436,7 +436,7 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
     if (t.coax && isMg(t.coax)) {
       // A thin barrel beside the main gun, level with it.
       const coax = mgGunGroup(t.coax, paint, at);
-      coax.position.set(gun.position.x + 0.14, gun.position.y, gun.position.z);
+      coax.position.set(gun.position.x + COAX_X, gun.position.y, gun.position.z);
       group.add(coax);
       mgGuns.set(coaxSlot(t.id), coax);
     }

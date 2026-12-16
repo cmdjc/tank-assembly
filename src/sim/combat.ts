@@ -5,7 +5,7 @@ import { applyShell, enterTank, HP, hitGun, hitPart, hitTrack, penetrate, type E
 import { boundsOf, raySolid, raySolids, sponsonSolid, type Face, type Solid } from '../tank/geometry';
 import { partArmor } from '../tank/optics';
 import { isOpening, openingAt, openingBelow, partLabel, rayPart } from '../tank/partHit';
-import { BOW_GUN_X, gunSpec, isMg, mgSpec } from '../tank/parts';
+import { BOW_GUN_X, COAX_X, gunSpec, isMg, mgSpec } from '../tank/parts';
 import { mountPoint } from '../tank/mounting';
 import type { GunSlot } from '../tank/design';
 import type { Stone } from '../tank/scenery';
@@ -487,7 +487,7 @@ export function createGuns(t: SimTank): GunState[] {
     const solid = t.turretRigs.get(turret.id)?.solid;
     if (!solid || !turret.coax) continue;
     const y = Number.isFinite(turret.gunY) ? turret.gunY : 0;
-    const g = gunState(t, coaxSlot(turret.id), [0.12, y, frontZ([solid], y, 0.12)]);
+    const g = gunState(t, coaxSlot(turret.id), [COAX_X, y, frontZ([solid], y, COAX_X)]);
     g.frame = turret.id;
     out.push(g);
   }
@@ -649,7 +649,7 @@ function spread(dir: V3, degrees: number, rng: () => number): V3 {
  * Machine gun fire: while `held`, every machine gun (any slot) that is whole, has a round in the pool and
  * has cooled spawns one bullet per 1 / rate seconds. Released, it fires nothing. True if any fired.
  */
-export function fireMgs(t: SimTank, held: boolean, spawn: (b: Bullet) => void, rng: () => number): boolean {
+export function fireMgs(t: SimTank, held: boolean, spawn: (b: Bullet, slot: GunSlot) => void, rng: () => number): boolean {
   let fired = false;
   for (const g of t.guns) {
     const gun = slotConfig(t.design, g.slot);
@@ -670,7 +670,7 @@ export function fireMgs(t: SimTank, held: boolean, spawn: (b: Bullet) => void, r
       team: t.team,
       spec,
       age: 0,
-    });
+    }, g.slot);
     t.damage.mgAmmo -= 1;
     g.reload = Math.max(0, g.reload) + 1 / spec.rate;
     fired = true;
