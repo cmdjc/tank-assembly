@@ -4,7 +4,7 @@ import { obstruction } from '../tank/obstruction';
 import { partLabel } from '../tank/partHit';
 import type { Design, Foliage, NetCover, PaintPattern, Part, SmokeType } from '../tank/types';
 
-export const PATTERN_NAMES: Record<PaintPattern, string> = { solid: 'Solid', stripes: 'Stripes', blotches: 'Blotches', splinter: 'Splinter' };
+export const PATTERN_NAMES: Record<Exclude<PaintPattern, 'adaptive'>, string> = { solid: 'Solid', stripes: 'Stripes', blotches: 'Blotches', splinter: 'Splinter' };
 
 /** Ready colour sets: base first. The green base is the unpainted tank's. */
 export const PAINT_PRESETS: { id: string; label: string; colors: number[] }[] = [
