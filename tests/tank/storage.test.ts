@@ -93,6 +93,13 @@ describe('design storage', () => {
     expect(damaged((j) => (j.internals[0].mount = 'roof'))).toBeNull();
   });
 
+  it('storage defaults running.style to wheels and keeps wrap', () => {
+    expect(damaged(() => {})!.running.style).toBeUndefined();
+    expect(damaged((j) => (j.running.style = 'wheels'))!.running.style).toBe('wheels');
+    expect(damaged((j) => (j.running.style = 'wrap'))!.running.style).toBe('wrap');
+    expect(damaged((j) => (j.running.style = 'hover'))).toBeNull();
+  });
+
   it('rejects duplicate internal ids', () => {
     expect(damaged((j) => (j.internals[1].id = j.internals[0].id))).toBeNull();
     expect(damaged((j) => (j.internals[0].id = ''))).toBeNull();

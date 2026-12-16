@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { BuilderModel, edgeInsertCandidates, hullOutline } from '../../src/ui/builderModel';
+import { BuilderModel, edgeInsertCandidates, hullOutline, wheelControlsActive } from '../../src/ui/builderModel';
+import { computeStats } from '../../src/tank/design';
 import { onSurface } from '../../src/tank/mounting';
 import { buildSolid } from '../../src/tank/geometry';
 import { casematePreset, leePreset, scoutPreset } from '../../src/tank/presets';
@@ -311,5 +312,38 @@ describe('BuilderModel fitted parts', () => {
     expect(stillFitted(m)).toBe(true);
     m.undo();
     expect(m.design).toEqual(leePreset());
+  });
+});
+
+describe('running style', () => {
+  it('setRunningStyle switches and keeps other running values', () => {
+    const m = box();
+    const before = JSON.parse(JSON.stringify(m.design.running));
+    m.setRunningStyle('wrap');
+    expect(m.design.running.style).toBe('wrap');
+    expect({ ...m.design.running, style: undefined }).toEqual({ ...before, style: undefined });
+    m.setRunningStyle('wheels');
+    expect(m.design.running).toEqual(before);
+    expect('style' in m.design.running).toBe(false);
+  });
+
+  it('wheel controls are ignored for wrap', () => {
+    const m = box();
+    expect(wheelControlsActive(m.design.running)).toBe(true);
+    m.setRunningStyle('wrap');
+    expect(wheelControlsActive(m.design.running)).toBe(false);
+  });
+
+  it('wrap tracks cost and weigh more than 4 wheels on the same hull', () => {
+    for (const make of [boxDesign, scoutPreset, leePreset]) {
+      const wheels = make();
+      wheels.running.wheelCount = 4;
+      const wrap = JSON.parse(JSON.stringify(wheels)) as Design;
+      wrap.running.style = 'wrap';
+      const [a, b] = [computeStats(wheels), computeStats(wrap)];
+      expect(Number.isFinite(b.mass)).toBe(true);
+      expect(b.mass).toBeGreaterThan(a.mass);
+      expect(b.cost).toBeGreaterThan(a.cost);
+    }
   });
 });

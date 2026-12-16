@@ -1,4 +1,4 @@
-import type { Armor, Cheek, Design, FaceClass, Shape, V3 } from './types';
+import type { Armor, Cheek, Design, FaceClass, Shape, Sponson, V3 } from './types';
 
 export interface Face {
   /** Counter-clockwise seen from outside. */
@@ -373,4 +373,51 @@ export function overlapping(a: Solid, b: Solid): boolean {
         if (contains(a, p, -1e-4) && contains(b, p, -1e-4)) return true;
       }
   return false;
+}
+
+/** Half the length (z) and half the height (y) of a sponson box, in metres. */
+export const SPONSON_HALF_LENGTH = 0.45;
+export const SPONSON_HALF_HEIGHT = 0.3;
+
+/** A solid box with outward counter-clockwise faces. */
+function boxSolid(min: V3, max: V3): Solid {
+  const [x0, y0, z0] = min;
+  const [x1, y1, z1] = max;
+  const quad = (verts: V3[], normal: V3): Face => ({ verts, normal, cls: classify(normal), area: area(verts, normal) });
+  const faces = [
+    quad([[x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]], [1, 0, 0]),
+    quad([[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]], [-1, 0, 0]),
+    quad([[x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0]], [0, 1, 0]),
+    quad([[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]], [0, -1, 0]),
+    quad([[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], [0, 0, 1]),
+    quad([[x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0]], [0, 0, -1]),
+  ];
+  return { faces, volume: (x1 - x0) * (y1 - y0) * (z1 - z0) };
+}
+
+const finiteOr = (v: number, fallback: number): number => (Number.isFinite(v) ? v : fallback);
+
+/** How far the hull reaches out to the side (x >= 0) at height y and length z; the widest point if the hull does not reach there, 0 for no hull. */
+export function hullSideAt(d: Design, y: number, z: number): number {
+  const solids = hullSolids(d);
+  const hit = raySolids(solids, [100, y, z], [0, y, z]);
+  if (hit) return Math.max(hit.point[0], 0);
+  return Math.max(boundsOf(solids)?.max[0] ?? 0, 0);
+}
+
+/**
+ * The sponson's box in hull coordinates: from the hull side at its height and place out by `bulge`,
+ * SPONSON_HALF_LENGTH either side of z and SPONSON_HALF_HEIGHT either side of y. Left is +x, right -x.
+ * Finite for any input (non-finite values count as 0).
+ */
+export function sponsonSolid(d: Design, s: Sponson): Solid {
+  const [z, y] = [finiteOr(s.z, 0), finiteOr(s.y, 0)];
+  const bulge = Math.max(finiteOr(s.bulge, 0), 0);
+  const sign = s.side === 'left' ? 1 : -1;
+  const [inner, outer] = [hullSideAt(d, y, z), hullSideAt(d, y, z) + bulge];
+  const xs = [sign * inner, sign * outer];
+  return boxSolid(
+    [Math.min(...xs), y - SPONSON_HALF_HEIGHT, z - SPONSON_HALF_LENGTH],
+    [Math.max(...xs), y + SPONSON_HALF_HEIGHT, z + SPONSON_HALF_LENGTH],
+  );
 }

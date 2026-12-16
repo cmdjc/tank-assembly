@@ -1,5 +1,5 @@
 // Where viewports, cupolas, sights and foliage may sit on the armor, and how they stay there. Pure.
-import { isTurretBody, turretById, turretOriginOf, turretSlot, turretsOf } from './turrets';
+import { isSponsonSlot, isTurretSlot, isTurretBody, sponsonSlot, sponsonsOf, turretById, turretOriginOf, turretSlot, turretsOf } from './turrets';
 import { boundsOf, contains, hullSolids, lowerSolid, turretSolidById, upperSolid, type Face, type Solid } from './geometry';
 import type { CupolaType, Design, GunSlot, Mount, Mountable, Part, PartBody, SightType, V3, ViewportType } from './types';
 
@@ -25,7 +25,8 @@ const round = (a: V3): V3 => a.map((v) => Math.round(v * 1e4) / 1e4 + 0) as V3;
 const KIND_NAME: Record<Mountable['kind'], string> = { driver: 'Driver viewport', cupola: 'Cupola', sight: 'Gun sight', foliage: 'Foliage' };
 export const partName = (p: Mountable): string => `${KIND_NAME[p.kind]} "${p.id}"`;
 
-export const hasGun = (d: Design, slot: GunSlot): boolean => (slot === 'casemate' ? d.casemate !== null : turretById(d, slot) !== undefined);
+export const hasGun = (d: Design, slot: GunSlot): boolean =>
+  slot === 'casemate' ? d.casemate !== null : isSponsonSlot(slot) ? sponsonsOf(d).some((s) => sponsonSlot(s.side) === slot) : turretById(d, slot) !== undefined;
 
 /** The bodies this part may be bolted to, among those the design has. */
 export function allowedBodies(d: Design, p: Mountable): PartBody[] {
@@ -34,7 +35,7 @@ export function allowedBodies(d: Design, p: Mountable): PartBody[] {
       ? ['hull', 'upper']
       : p.kind === 'cupola' || p.kind === 'foliage'
         ? [...turretsOf(d).map((t) => t.id), 'upper', 'hull']
-        : p.gun !== 'casemate'
+        : isTurretSlot(p.gun)
           ? [p.gun]
           : ['hull', 'upper'];
   return bodies.filter((b) => (isTurretBody(b) ? turretById(d, b) !== undefined : b !== 'upper' || d.hull.upper !== null));
