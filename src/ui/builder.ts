@@ -8,9 +8,9 @@ import { GUN_TYPES, ammoSpec, engineSpec, fuelSpec, gunRanges, gunSpec, isMg, mg
 import { casematePreset, leePreset, markVFemalePreset, markVPreset, scoutPreset } from '../tank/presets';
 import { runningLayout } from '../tank/running';
 import { listDesigns, loadDesign, saveDesign, SLOT_COUNT } from '../tank/storage';
-import { MAX_FOLIAGE, MAX_PAINT_COLORS, netParts, SMOKE_SPECS } from '../tank/camo';
-import { LIMITS, MAX_TURRETS, type Armor, type Design, type Gun, type GunType, type Internal, type NetCover, type PaintPattern, type Part, type Running, type Sponson, type SmokeType } from '../tank/types';
-import { describeFoliage, describeNets, describeObstruction, describeObstructions, describeSmoke, PAINT_PRESETS, PATTERN_NAMES } from './camoText';
+import { DECOY_SPECS, MAX_FOLIAGE, MAX_PAINT_COLORS, MUFFLER_SPECS, netParts, SMOKE_SPECS } from '../tank/camo';
+import { LIMITS, MAX_TURRETS, type Armor, type DecoyType, type Design, type Gun, type GunType, type Internal, type Muffler, type NetCover, type PaintPattern, type Part, type Running, type Sponson, type SmokeType } from '../tank/types';
+import { describeDecoy, describeFlashHider, describeFoliage, describeMud, describeMuffler, describeNets, describeObstruction, describeObstructions, describePaintPattern, describeSilencer, describeSkirts, describeSmoke, PAINT_PRESETS, PATTERN_NAMES } from './camoText';
 import { BuilderModel, cheekOf, clampTo, headingDegrees, headingFromDegrees, partIn, shapeOf, wheelControlsActive, type PartSlot, type ShapeTarget, type UiGun } from './builderModel';
 import { createInternalsView, KIND_NAME, type InternalsLink } from './internalsView';
 import { plateName } from './partDrag';
@@ -194,6 +194,34 @@ export function mountBuilder(
     b.dataset.testid = testid;
     b.addEventListener('click', onClick);
     return b;
+  };
+
+  /** A row of choice buttons named `testid-value`, and the function that lights the current one. */
+  function choiceRow<T extends string>(parent: HTMLElement, testid: string, options: [T, string][], current: () => T, choose: (v: T) => void): () => void {
+    const row = make('div', parent, 'tk-choices');
+    const buttons = options.map(([value, label]) => ({
+      value,
+      b: button(row, `${testid}-${value}`, label, () => {
+        choose(value);
+        refresh();
+      }),
+    }));
+    return () => buttons.forEach(({ value, b }) => b.classList.toggle('on', current() === value));
+  }
+
+  /** A checkbox row with an info line; returns the function that syncs it with the design. */
+  const gearToggle = (parent: HTMLElement, testid: string, label: string, info: string, get: () => boolean, set: (on: boolean) => void): (() => void) => {
+    const row = make('label', parent, 'tk-check');
+    const box = make('input', row);
+    box.type = 'checkbox';
+    box.dataset.testid = testid;
+    make('span', row, '', label);
+    make('p', parent, 'tk-note', info);
+    box.addEventListener('change', () => {
+      set(box.checked);
+      refresh();
+    });
+    return () => void (box.checked = get());
   };
 
   const wrap = make('div', root, 'tk-wrap');
@@ -795,6 +823,16 @@ export function mountBuilder(
     add('fuel', '+ Fuel tank', 'add-fuel');
     add('ammo', '+ Ammo rack', 'add-ammo');
     add('mgbox', '+ MG ammo box', 'mgbox-add');
+    make('h3', body, '', 'Engine noise');
+    const muffler = choiceRow(
+      body,
+      'muffler',
+      (Object.keys(MUFFLER_SPECS) as Muffler[]).map((t): [Muffler, string] => [t, MUFFLER_SPECS[t].name]),
+      () => model.design.muffler ?? 'none',
+      (t) => void model.setMuffler(t),
+    );
+    const mufflerInfo = make('p', body, 'tk-note');
+    mufflerInfo.dataset.testid = 'muffler-info';
     const pickRow = make('div', body, 'tk-choices');
     pickRow.dataset.testid = 'internals-turret-pick';
     let pickBuilt = '';
@@ -908,6 +946,8 @@ export function mountBuilder(
 
     return () => {
       const d = model.design;
+      muffler();
+      mufflerInfo.textContent = describeMuffler(d.muffler ?? 'none');
       turretAdd.hidden = !turretsOf(d)[0];
       turretRow.hidden = !turretsOf(d)[0];
       turretAdd.textContent = d.turrets.length > 1 ? `+ Ammo rack in turret ${model.selectedTurretId}` : '+ Ammo rack in the turret';
@@ -1115,18 +1155,7 @@ export function mountBuilder(
   /** Camouflage tab: paint, foliage, nets and smoke launchers. */
   function buildCamoTab(body: HTMLElement): () => void {
     const hex = (c: number): string => `#${c.toString(16).padStart(6, '0')}`;
-    /** A heading, a row of choice buttons and the function that lights the current one. */
-    function choices<T extends string>(testid: string, options: [T, string][], current: () => T, choose: (v: T) => void): () => void {
-      const row = make('div', body, 'tk-choices');
-      const buttons = options.map(([value, label]) => ({
-        value,
-        b: button(row, `${testid}-${value}`, label, () => {
-          choose(value);
-          refresh();
-        }),
-      }));
-      return () => buttons.forEach(({ value, b }) => b.classList.toggle('on', current() === value));
-    }
+    const choices = <T extends string>(testid: string, options: [T, string][], current: () => T, choose: (v: T) => void): (() => void) => choiceRow(body, testid, options, current, choose);
 
     make('p', body, 'tk-note', 'What makes a still tank harder to spot, for your crew and the enemy\'s alike: a pattern in colours that match the ground, nets, foliage and bushes. A small, low shape adds a little.');
 
@@ -1137,6 +1166,8 @@ export function mountBuilder(
       () => model.design.paint.pattern,
       (p) => void model.setPattern(p),
     );
+    const patternInfo = make('p', body, 'tk-note');
+    patternInfo.dataset.testid = 'paint-pattern-info';
     make('div', body, 'tk-label', 'Ready colours');
     const presetRow = make('div', body, 'tk-choices');
     const presets = PAINT_PRESETS.map((p) => {
@@ -1240,6 +1271,20 @@ export function mountBuilder(
     const smokeInfo = make('p', body, 'tk-note');
     smokeInfo.dataset.testid = 'smoke-info';
 
+    make('h3', body, '', 'Mud and dust');
+    const mud = gearToggle(body, 'mud', 'Coat the tank in mud and dust', describeMud(), () => !!model.design.mud, (on) => void model.setMud(on));
+
+    make('h3', body, '', 'Decoys');
+    make('p', body, 'tk-note', 'Press X in a fight to drop a dummy tank ahead of you. Enemies hear and see it as you.');
+    const decoy = choices(
+      'decoy',
+      (Object.keys(DECOY_SPECS) as DecoyType[]).map((t): [DecoyType, string] => [t, DECOY_SPECS[t].name]),
+      () => model.design.decoy ?? 'none',
+      (t) => void model.setDecoy(t),
+    );
+    const decoyInfo = make('p', body, 'tk-note');
+    decoyInfo.dataset.testid = 'decoy-info';
+
     make('h3', body, '', 'Unditching beam');
     make('p', body, 'tk-note', `A log on the roof that gets a bogged tank out in half the time (${BEAM.mass} kg, ${BEAM.cost} credits). A hit on the hull knocks it off.`);
     const beamCheck = make('label', body, 'tk-check');
@@ -1255,6 +1300,11 @@ export function mountBuilder(
     return () => {
       beamBox.checked = !!model.design.beam;
       const d = model.design;
+      mud();
+      decoy();
+      decoyInfo.textContent = describeDecoy(d.decoy ?? 'none');
+      patternInfo.textContent = describePaintPattern(d.paint.pattern);
+      patternInfo.hidden = !patternInfo.textContent;
       const { colors } = d.paint;
       const solid = d.paint.pattern === 'solid';
       pattern();
@@ -1361,7 +1411,9 @@ export function mountBuilder(
           }),
         }));
         const noWheels = (d: Design): boolean => !wheelControlsActive(d.running);
+        const skirts = gearToggle(body, 'skirts', 'Track skirts', describeSkirts(), () => !!model.design.skirts, (on) => void model.setSkirts(on));
         return all([
+          skirts,
           () => styleButtons.forEach(({ value, b }) => b.classList.toggle('on', (value === 'wrap') === !wheelControlsActive(model.design.running))),
           slider(body, {
             id: 'wheel-count',
@@ -1592,7 +1644,13 @@ export function mountBuilder(
         });
         const sponsons = buildSponsons(body);
         const bow = buildBowGun(body);
+        make('h3', body, '', 'Muzzle gear (every gun on the tank)');
+        make('p', body, 'tk-note', 'These fit the whole tank: the hull gun, the turret guns and the machine guns all get them.');
+        const flash = gearToggle(body, 'flash-hider', 'Flash hider', describeFlashHider(), () => !!model.design.flashHider, (on) => void model.setFlashHider(on));
+        const silencer = gearToggle(body, 'silencer', 'Silencer', describeSilencer(), () => !!model.design.silencer, (on) => void model.setSilencer(on));
         return () => {
+          flash();
+          silencer();
           const on = model.design.casemate !== null;
           toggle.textContent = on ? 'Remove hull gun' : 'Add a hull gun';
           toggle.classList.toggle('on', on);
