@@ -149,7 +149,7 @@ export function markVPreset(): Design {
       side,
       z: 0,
       y: 1,
-      bulge: 0.7,
+      bulge: 1.1,
       gun: { caliber: 57, length: 23, mantlet: 20 },
       armor: 12,
     })),
