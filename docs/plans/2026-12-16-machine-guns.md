@@ -17,7 +17,7 @@ Branch: `feat/machine-guns`. Status: not started.
 - [x] Task 4: MG hit rules and damage: soft spots only
 - [x] Task 5: MG rendering
 - [x] Task 6: Builder: MG mounts, ammo box, class choice
-- [ ] Task 7: Fight UI: F key, HUD, rings, ammo, sound
+- [x] Task 7: Fight UI: F key, HUD, rings, ammo, sound
 - [ ] Task 8: Mark V female preset, balance, README, e2e
 
 Dependencies: 1 → 2 → 3 → 4. After 2: tasks 5 and 6 are independent of 3/4 and of each other (6 also needs the `mgbox` from 1). 7 needs 3 (and 4 for hit feedback). 8 is last.
@@ -164,6 +164,8 @@ Note (Task 6 merged): builder model functions `setSponsonClass`, `setCasemateCla
 - [ ] **Step 3: Implement** the model functions, the key handling and the HUD/sound wiring.
 - [ ] **Step 4: Run** `npm run typecheck && npm test`; PASS; refactor.
 - [ ] **Step 5: Commit** `feat: machine gun fight UI`.
+
+Note (Task 7 merged): `src/ui/mgFire.ts` (`MG_KEY = 'KeyF'`, `createFireKey`, `createTracerGate`, `createThrottle`, `mgAimOf`, `mgHitText`); `COAX_X = 0.14` in `parts.ts` shared by sim and mesh; HUD labels, "MG rounds" row (only when the design has an MG or mgbox), `controlsHelp(mgs)` (F hint only for MG tanks), `sound.burst`. The bow gun already followed `aimAt`. Gaps: tracers never confirmed on screen (90 ms, every 3rd bullet); the last-chance comeback refills shells only, not MG rounds. Hand-check screenshot (Scout, bow MG, mgbox): /tmp/claude-1000/s/185929262286/scratchpad/mg-fight.png.
 
 ## Task 8: Mark V female preset, balance, README, e2e
 
