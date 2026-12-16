@@ -448,8 +448,8 @@ export function startFight(
       models.push(model);
       // The salvo leaving the tubes, on its way to where the cloud forms.
       const spawnSmoke = tank.spawnSmoke;
-      tank.spawnSmoke = (at) => {
-        spawnSmoke(at);
+      tank.spawnSmoke = (at, radius, life) => {
+        spawnSmoke(at, radius, life);
         if (team !== 'player' && !shown(tank)) return;
         report(team === 'player' ? 'dealt' : 'taken', 'Smoke deployed');
         model.visual.root.updateMatrixWorld(true);
