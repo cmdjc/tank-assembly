@@ -1,0 +1,42 @@
+# Turret sideways placing and heading (plan, 2026-12-16)
+
+Spec: `docs/specs/2026-12-16-turret-placement-design.md`. Branch: `feat/turret-placement`. Status: in progress.
+
+- [ ] Task 1: Data model, storage and geometry (ringX, mountYaw, frame chain, validation)
+- [ ] Task 2: Sim, combat, damage and spotting use the heading and offset
+- [ ] Task 3: Rendering and fight views (meshes, sights, reticles follow the heading)
+- [ ] Task 4: Builder model and UI (sliders, plan-view drag, refit)
+- [ ] Task 5: README, e2e, finish
+
+Dependencies: 1 first. Then 2 and 4 are independent. 3 needs 2. 5 is last.
+Every task keeps `npm run typecheck`, `npm test` and `npm run build` green.
+
+## Task 1: Data model, storage, geometry
+Files: `src/tank/types.ts`, `turrets.ts`, `geometry.ts`, `design.ts`, `storage.ts`, `presets.ts`, tests.
+- `Turret.ringX`, `Turret.mountYaw` (required in the type, default 0 in presets and the builder's new turret);
+  `LIMITS.turretX`, `LIMITS.mountYaw`.
+- `turretFrameChain` returns each frame's origin AND heading (cumulative `mountYaw`, yaw 0); the child's
+  offset `(ringX, ringZ)` is rotated by the parent's cumulative heading; `turretOriginOf` stays correct.
+- Ring fit uses the point `(ringX, ringZ)` on the parent; sibling overlap uses 2D distance; Check messages
+  mention a ring that does not fit at its x.
+- Storage: optional on read (0), written always, range checked.
+Tests: frame chain with x and heading, nested chain, fit and overlap, storage defaults and rejection.
+
+## Task 2: Sim, combat, damage, spotting
+Files: `sim/world.ts`, `sim/combat.ts`, `tank/damage.ts`, `tank/spotting.ts`, tests.
+Frames (`toTurretFrame`/`fromTurretFrame`) include `mountYaw`; gun aim computes the wanted traverse
+relative to the heading; muzzle and landing ring use the world bearing; ray tests use rotated and offset
+solids; mass centre includes `ringX`; spotting `Looker` uses the heading; damage frames match.
+
+## Task 3: Rendering and fight views
+Files: `render/tankMesh.ts`, `render/camoMesh.ts`, `ui/fight.ts`, `ui/views.ts`, `ui/hudModel.ts`.
+Turret groups are positioned at x, rotated by `mountYaw` plus the live yaw; crew views, sights and
+reticles use the world bearing.
+
+## Task 4: Builder
+Files: `ui/builderModel.ts`, `ui/builder.ts`, `ui/partDrag.ts` (or the plan-drag tool), `viewEdit.ts`.
+Sliders X, Z, heading (degrees); dragging the ring on the plan view; clamp and refit; Check messages.
+
+## Task 5: Finish
+README (controls/builder/design rules, remove any "turrets stay centred" text), e2e for an off-centre
+rear-facing turret, full suite and build.
