@@ -4,7 +4,7 @@ Spec: `docs/specs/2026-12-16-turret-placement-design.md`. Branch: `feat/turret-p
 
 - [x] Task 1: Data model, storage and geometry (ringX, mountYaw, frame chain, validation)
 - [x] Task 2: Sim, combat, damage and spotting use the heading and offset
-- [ ] Task 3: Rendering and fight views (meshes, sights, reticles follow the heading)
+- [x] Task 3: Rendering and fight views (meshes, sights, reticles follow the heading)
 - [x] Task 4: Builder model and UI (sliders, plan-view drag, refit)
 - [ ] Task 5: README, e2e, finish
 
@@ -46,6 +46,11 @@ Task 5's e2e should cover the sliders and the drag).
 Files: `render/tankMesh.ts`, `render/camoMesh.ts`, `ui/fight.ts`, `ui/views.ts`, `ui/hudModel.ts`.
 Turret groups are positioned at x, rotated by `mountYaw` plus the live yaw; crew views, sights and
 reticles use the world bearing.
+
+Note (Task 3 merged): `setTurretYaw(id, traverse)` adds the static `mountYaw` (stored in `group.userData.mountYaw`); fight.ts needed no change.
+Known cosmetic gap: the camo paint position for a turned turret ignores the turret's own rotation (pattern slightly offset). Not covered by unit tests,
+left for Task 5's e2e: the rear-facing turret in a real fight and the builder 3D view, gunner/cupola crew views on a rear turret, landing rings and the
+aim-limit message with a turned turret.
 
 ## Task 4: Builder
 Files: `ui/builderModel.ts`, `ui/builder.ts`, `ui/partDrag.ts` (or the plan-drag tool), `viewEdit.ts`.
