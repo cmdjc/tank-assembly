@@ -12,7 +12,7 @@
 Branch: `feat/machine-guns`. Status: not started.
 
 - [x] Task 1: MG data model: gun kind, spec, ammo box, storage, stats
-- [ ] Task 2: MG mounts in the data: bow, cupola, coax, heavy-MG turret, sponson/casemate MG
+- [x] Task 2: MG mounts in the data: bow, cupola, coax, heavy-MG turret, sponson/casemate MG
 - [ ] Task 3: MG sim: bullets, held fire, MG ammo, arcs
 - [ ] Task 4: MG hit rules and damage: soft spots only
 - [ ] Task 5: MG rendering
@@ -84,6 +84,8 @@ Note (Task 1 merged): `isMg`, `mgSpec` (barrel = caliber*60/1000), `mgBoxSpec` (
 - [ ] **Step 3: Implement** the fields, helpers, geometry (a small box for the bow gun at the front of the hull), validation and storage.
 - [ ] **Step 4: Run** `npm run typecheck && npm test`; PASS; refactor.
 - [ ] **Step 5: Commit** `feat: machine gun mounts`.
+
+Note (Task 2 merged): slot helpers in `turrets.ts`: `bowSlot`, `isBowSlot`, `cupolaSlot(id)`, `coaxSlot(id)`, `parseCupolaSlot`, `parseCoaxSlot`, `isMgSlot`, `isReservedTurretId`, `mgGunsOf(d)` (every MG on the tank, with its slot); `MG_GUN = { length: 60, mantlet: 10 }` and `BOW_GUN_X = 0.45` (the bow gun sits that far to the LEFT, +x, of the centre line on the hull front, beside the casemate; sim and renderer must both use it) in `parts.ts`; `Design.bowGun?: { gun, y }`, `Turret.coax?`, cupola `Part.mg?`. `gunKey` maps `coax:*` to 'turret' and bow/cupola to 'casemate' (record keys in damage/AI only; the sim must use real slots). The "needs an ammo rack" rule is skipped for an all-MG tank. A sight whose `gun` is an MG slot passes `hasGun`.
 
 ## Task 3: MG sim: bullets, held fire, MG ammo, arcs
 
