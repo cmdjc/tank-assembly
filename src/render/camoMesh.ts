@@ -2,10 +2,11 @@
 // always looks the same.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { foliageSphere, paintColors, type NetPart } from '../tank/camo';
+import { foliageSphere, MUD_ID, paintColors, SKIRTS_ID, type NetPart } from '../tank/camo';
 import { bounds, contains, raySolids, type Face, type Solid } from '../tank/geometry';
-import type { Foliage, Paint, SmokeType, V3 } from '../tank/types';
-import { isPlain, tintOf } from './paint';
+import { runningLayout } from '../tank/running';
+import type { Foliage, Muffler, Paint, Running, SmokeType, V3 } from '../tank/types';
+import { isPlain, PaintMaterial, tintOf } from './paint';
 
 /** Repeatable random numbers in [0, 1) from a name. */
 function seeded(name: string): () => number {
@@ -357,8 +358,81 @@ export function beamGroup(solids: Solid[]): THREE.Group | null {
   return group;
 }
 
-/** Hides a knocked-off bunch (by its id) or net ('net-hull', 'net-turret'). */
-export function hideCamo(v: { beam?: THREE.Object3D | null; foliage: Map<string, THREE.Object3D>; nets: Partial<Record<NetPart, THREE.Object3D>>; turretNets?: Map<string, THREE.Object3D> }, id: string): void {
+// ---- skirts and muffler ----
+
+/**
+ * Side skirts: a thin plate along each side of the tank, over the upper run of the track (from the
+ * running gear's layout, else a guess from the hull's bounds), in the tank's paint.
+ */
+export function skirtGroup(solids: Solid[], paint: Paint, running?: Running, mud = false): THREE.Group {
+  const boxes = solids.map(bounds);
+  const min: V3 = [Math.min(...boxes.map((b) => b.min[0])), Math.min(...boxes.map((b) => b.min[1])), Math.min(...boxes.map((b) => b.min[2]))];
+  const max: V3 = [Math.max(...boxes.map((b) => b.max[0])), Math.max(...boxes.map((b) => b.max[1])), Math.max(...boxes.map((b) => b.max[2]))];
+  let x = max[0] + 0.5;
+  let top = min[1] + 0.7;
+  let [z0, z1, height] = [min[2] + 0.2, max[2] - 0.2, 0.55];
+  if (running) {
+    const l = runningLayout(running, min, max);
+    x = l.x + l.trackWidth / 2 + 0.03;
+    top = l.axleY + l.radius * 1.15;
+    height = l.radius * 1.3;
+    z0 = Math.min(...l.roadZ) - l.radius;
+    z1 = Math.max(...l.roadZ) + l.radius;
+  }
+  const group = new THREE.Group();
+  group.name = 'skirts';
+  const material = new PaintMaterial(paint);
+  material.mud = mud;
+  for (const side of [1, -1]) {
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(0.04, height, Math.max(z1 - z0, 0.5)), material);
+    plate.name = 'skirtPlate';
+    plate.position.set(side * x, top - height / 2, (z0 + z1) / 2);
+    group.add(plate);
+  }
+  return group;
+}
+
+/** A muffler pipe, or the bigger box of a quiet engine, on the rear deck of these solids. */
+export function mufflerGroup(solids: Solid[], type: Exclude<Muffler, 'none'>): THREE.Group {
+  const boxes = solids.map(bounds);
+  const lo = (a: number): number => Math.min(...boxes.map((b) => b.min[a]));
+  const hi = (a: number): number => Math.max(...boxes.map((b) => b.max[a]));
+  const half = (hi(0) - lo(0)) / 2;
+  const group = new THREE.Group();
+  group.name = 'muffler';
+  const metal = new THREE.MeshStandardMaterial({ color: type === 'quiet' ? 0x3a3d40 : 0x55504a, roughness: 0.7, flatShading: true });
+  const deck = (x: number, z: number): number => raySolids(solids, [x, 100, z], [x, -100, z])?.point[1] ?? hi(1);
+  const z = lo(2) + Math.min(0.7, (hi(2) - lo(2)) * 0.2);
+  if (type === 'quiet') {
+    const [w, h, l] = [Math.max(0.4, half * 0.9), 0.3, 0.6];
+    const box = new THREE.Mesh(new THREE.BoxGeometry(w, h, l), metal);
+    box.name = 'quietBox';
+    box.position.set(0, deck(0, z) + h / 2, z);
+    group.add(box);
+    return group;
+  }
+  const length = 0.55;
+  const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, length, 10).rotateX(Math.PI / 2), metal);
+  pipe.name = 'mufflerPipe';
+  const x = Math.min(half * 0.5, 0.4);
+  pipe.position.set(x, deck(x, z) + 0.1, z);
+  group.add(pipe);
+  return group;
+}
+
+/** Hides a knocked-off bunch (by its id), net ('net-hull', 'net-turret'), the skirts, or washes the mud off. */
+export function hideCamo(v: { root?: THREE.Object3D; skirts?: THREE.Object3D; beam?: THREE.Object3D | null; foliage: Map<string, THREE.Object3D>; nets: Partial<Record<NetPart, THREE.Object3D>>; turretNets?: Map<string, THREE.Object3D> }, id: string): void {
+  if (id === SKIRTS_ID) {
+    if (v.skirts) v.skirts.visible = false;
+    return;
+  }
+  if (id === MUD_ID) {
+    v.root?.traverse((n) => {
+      const m = n instanceof THREE.Mesh ? n.material : null;
+      for (const x of Array.isArray(m) ? m : [m]) if (x instanceof PaintMaterial) x.mud = false;
+    });
+    return;
+  }
   if (id === 'beam') {
     if (v.beam) v.beam.visible = false;
     return;
