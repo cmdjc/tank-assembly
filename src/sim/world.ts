@@ -1,11 +1,12 @@
 import RAPIER from '@dimforge/rapier3d-compat';
-import { firstTurretId, turretFrameChain, turretOriginOf, turretsOf } from '../tank/turrets';
-import { coverLeft, SMOKE_SPECS } from '../tank/camo';
+import { firstTurretId, sponsonSlot, sponsonsOf, turretFrameChain, turretOriginOf, turretsOf } from '../tank/turrets';
+import { beamLeft, coverLeft, SMOKE_SPECS } from '../tank/camo';
+import { BEAM } from '../tank/design';
 import { concealment, type Concealment } from '../tank/concealment';
 import { computeStats, maxCaliber, turretPivot, turretTurnRate, type Stats } from '../tank/design';
-import { boundsOf, buildSolid, hullSolids, plateThickness, turretSolidById, turretSolidOf, type Solid } from '../tank/geometry';
+import { boundsOf, buildSolid, hullSolids, plateThickness, sponsonSolid, turretSolidById, turretSolidOf, type Solid } from '../tank/geometry';
 import { createDamageState, status as damageStatus, stepDamage, trackBoxes, HP, type DamageState, type TankStatus, type TrackBox } from '../tank/damage';
-import { createGuns, fireGun, fireTurrets, firstCover, muzzleOf, stepGuns, stepShells, STONE_DEPTH, type GunSlot, type GunState, type HitEvent, type Shell, type TurretRig } from './combat';
+import { createGuns, fireGun, fireSponsons, fireTurrets, firstCover, muzzleOf, stepGuns, stepShells, STONE_DEPTH, type GunSlot, type GunState, type HitEvent, type Shell, type TurretRig } from './combat';
 import { ammoSpec, engineSpec, fuelSpec, gunSpec } from '../tank/parts';
 import { runningLayout, TRACK_THICKNESS } from '../tank/running';
 import type { LevelDef } from '../tank/levels';
@@ -186,6 +187,13 @@ export function centreOfMass(d: Design, hull: Solid[], stats: Stats): V3 {
     put(gunSpec(turret.gun).mass, add(origin, [0, turret.gunY, 0]));
   }
   if (d.casemate) put(gunSpec(d.casemate.gun).mass, [0, d.casemate.y, max[2]]);
+  for (const s of sponsonsOf(d)) {
+    const box = sponsonSolid(d, s);
+    const out = s.side === 'left' ? 1 : -1;
+    plates({ ...box, faces: box.faces.filter((f) => f.normal[0] * out > -0.5) }, { front: s.armor, side: s.armor, rear: s.armor, top: s.armor }, [0, 0, 0]);
+    const outer = boundsOf([box]);
+    if (outer) put(gunSpec(s.gun).mass, [(s.side === 'left' ? 1 : -1) * Math.max(Math.abs(outer.min[0]), Math.abs(outer.max[0])), s.y, s.z]);
+  }
   for (const i of d.internals) {
     const spec = i.kind === 'engine' ? engineSpec(i) : i.kind === 'fuel' ? fuelSpec(i) : ammoSpec(i, maxCaliber(d));
     put(spec.mass, i.mount !== 'hull' ? add(i.pos, turretsOf(d).some((x) => x.id === i.mount) ? turretOriginOf(d, i.mount) : pivot) : i.pos);
@@ -291,6 +299,8 @@ export class SimTank {
   aimTarget: V3 | null = null;
   /** Hull blocks, lower first. */
   readonly hullSolids: Solid[];
+  /** The sponson boxes in the hull frame, with the gun slot each carries. */
+  readonly sponsonSolids: { slot: GunSlot; solid: Solid }[];
   readonly turretSolid: Solid | null;
   /** rad/s */
   readonly turretTurnRate: number;
@@ -354,6 +364,7 @@ export class SimTank {
     this.turretRigs = buildRigs(design);
     for (const t of design.turrets) this.turretYaws[t.id] = 0;
     this.hullSolids = solids;
+    this.sponsonSolids = sponsonsOf(design).map((s) => ({ slot: sponsonSlot(s.side), solid: sponsonSolid(design, s) }));
     this.turretSolid = turretSolidOf(design);
     this.turretOrigin = mountPoint(design, { body: firstTurretId(design), pos: [0, 0, 0], normal: [0, 0, 1] });
     this.sightPoints = samplePoints(design, this.turretOrigin);
@@ -504,6 +515,12 @@ export class SimTank {
     return fireTurrets(this, this.spawnShell);
   }
 
+  /** The hull gun input: the hull gun and every sponson gun that is ready; true if any fired. */
+  fireHull(): boolean {
+    const sponsons = fireSponsons(this, this.spawnShell);
+    return fireGun(this, 'casemate', this.spawnShell) || sponsons;
+  }
+
   /** Fires one gun if it exists, is ready and there is ammo. */
   fire(slot: GunSlot): boolean {
     return fireGun(this, slot, this.spawnShell);
@@ -536,7 +553,7 @@ export class SimTank {
 
   /** Where the drawn tracks meet the ground at rest (hull-local), one per road wheel. */
   trackPoints(): V3[] {
-    return runningLayout(this.design.running, this.hullBounds.min, this.hullBounds.max).contacts;
+    return runningLayout(this.design.running, this.hullBounds.min, this.hullBounds.max, this.design.hull.shape).contacts;
   }
 
   setInput(i: TankInput): void {
@@ -603,6 +620,21 @@ export class SimTank {
       hf: (max[2] - min[2]) / 2,
       hr: halfW,
     };
+  }
+
+  /** True while the tank still carries its unditching beam. */
+  hasBeam(): boolean {
+    return beamLeft(this.design, this.damage.knocked);
+  }
+
+  /**
+   * Bogs the tank down for `seconds`; the beam halves that. Only soft ground bogs a tank (marsh skis
+   * keep `surface` at 'Dry'), so on dry ground this does nothing. Returns the stuck time set.
+   */
+  bog(seconds: number): number {
+    if (this.surface !== 'Mud') return 0;
+    this.stuck = this.hasBeam() ? seconds * BEAM.stuckFactor : seconds;
+    return this.stuck;
   }
 
   /** @internal Adds a horizontal impulse at the centre of mass. */

@@ -1,8 +1,8 @@
 import { SHELL_GRAVITY, shellDrop } from '../tank/ballistics';
-import { turretSlot } from '../tank/turrets';
-import { coverLeft, foliageSphere, netId, netParts, type NetPart } from '../tank/camo';
+import { isSponsonSlot, sponsonSlot, sponsonsOf, turretSlot } from '../tank/turrets';
+import { BEAM_ID, beamLeft, coverLeft, foliageSphere, netId, netParts, type NetPart } from '../tank/camo';
 import { applyShell, enterTank, HP, hitGun, hitPart, hitTrack, penetrate, type Entry } from '../tank/damage';
-import { raySolid, raySolids, type Face, type Solid } from '../tank/geometry';
+import { boundsOf, raySolid, raySolids, sponsonSolid, type Face, type Solid } from '../tank/geometry';
 import { partArmor } from '../tank/optics';
 import { isOpening, openingAt, openingBelow, partLabel, rayPart } from '../tank/partHit';
 import { gunSpec } from '../tank/parts';
@@ -21,6 +21,8 @@ export const GUN = {
   ELEV_MAX: 20 * RAD,
   /** Casemate traverse each side of hull forward. */
   CASEMATE_ARC: 10 * RAD,
+  /** Sponson traverse each side of its rest direction (straight out to its side); it turns at CASEMATE_RATE. */
+  SPONSON_ARC: 25 * RAD,
   GRAVITY: SHELL_GRAVITY,
   /** rad/s */
   ELEV_RATE: 0.35,
@@ -69,6 +71,8 @@ export interface HitEvent {
   killed: boolean;
   /** The turret (by id) the shell struck, when it struck one. */
   turret?: string;
+  /** The sponson (its gun slot, 'sponson-left' / 'sponson-right') the shell struck, when it struck one. */
+  solid?: string;
   /** World coordinates. */
   point: V3;
   /** Class of the armor plate struck; unset for tracks and barrels. */
@@ -92,10 +96,15 @@ export interface TurretRig {
   chain: TurretRig[];
 }
 
-/** The gun fitted in a slot: a turret's by id, the casemate's; undefined for an unknown slot. */
+/** The gun fitted in a slot: a turret's by id, the casemate's or a sponson's; undefined for an unknown slot. */
 export function slotConfig(d: Design, slot: GunSlot): Gun | undefined {
-  return slot === 'casemate' ? d.casemate?.gun : d.turrets.find((x) => x.id === slot)?.gun;
+  if (slot === 'casemate') return d.casemate?.gun;
+  if (isSponsonSlot(slot)) return sponsonsOf(d).find((s) => sponsonSlot(s.side) === slot)?.gun;
+  return d.turrets.find((x) => x.id === slot)?.gun;
 }
+
+/** The yaw a sponson gun rests at, relative to the hull: left looks +x, right looks -x. */
+const sponsonRest = (slot: GunSlot): number => (slot === 'sponson-left' ? Math.PI / 2 : -Math.PI / 2);
 
 export interface GunState {
   slot: GunSlot;
@@ -106,7 +115,7 @@ export interface GunState {
   /** Seconds until it can fire again. */
   reload: number;
   disabled: boolean;
-  /** Barrel base: turret-local for the turret gun, hull-local for the casemate. */
+  /** Barrel base: turret-local for the turret gun, hull-local for the casemate and sponsons. */
   mount: V3;
 }
 
@@ -172,6 +181,7 @@ export function resolveHit(target: SimTank, a: V3, b: V3, shell: Shell, rng: () 
     | { t: number; kind: 'turret'; id: string; face: Face }
     | { t: number; kind: 'track'; side: 'left' | 'right' }
     | { t: number; kind: 'gun'; slot: GunSlot }
+    | { t: number; kind: 'sponson'; slot: GunSlot; face: Face }
     | { t: number; kind: 'part'; part: Part; normal: V3 };
   const picks: Pick[] = [];
 
@@ -188,6 +198,10 @@ export function resolveHit(target: SimTank, a: V3, b: V3, shell: Shell, rng: () 
   }
   /** The shell's segment in the frame of body `body`: the hull's, or a turret's; null for an unknown body. */
   const segmentOf = (body: string): { a: V3; b: V3 } | null => (hullBody(body) ? { a: la, b: lb } : frames.get(body) ?? null);
+  for (const sp of target.sponsonSolids) {
+    const hit = raySolid(sp.solid, la, lb);
+    if (hit) picks.push({ t: hit.t, kind: 'sponson', slot: sp.slot, face: hit.face });
+  }
   for (const box of target.trackBoxes) {
     const u = segmentBox(la, lb, box.min, box.max);
     if (u !== null) picks.push({ t: u, kind: 'track', side: box.side });
@@ -231,11 +245,18 @@ export function resolveHit(target: SimTank, a: V3, b: V3, shell: Shell, rng: () 
     state.knocked.push(netId(part));
     knocked.push(netId(part));
   };
+  // Roof gear: a strike on the hull takes the net and the beam alike.
+  const strikeBeam = (): void => {
+    if (!beamLeft(d, state.knocked)) return;
+    state.knocked.push(BEAM_ID);
+    knocked.push(BEAM_ID);
+  };
 
   const point = target.toWorld(lerp3(la, lb, picks[0].t));
   const damaged: string[] = [];
   let struck: string | undefined;
   let struckTurret: string | undefined;
+  let struckSponson: string | undefined;
   const event = (result: HitEvent['result'], plate?: FaceClass): HitEvent => ({
     shooter: shell.owner,
     target: target.uid,
@@ -246,6 +267,7 @@ export function resolveHit(target: SimTank, a: V3, b: V3, shell: Shell, rng: () 
     ...(plate && { plate }),
     ...(struck && { part: struck }),
     ...(struckTurret && { turret: struckTurret }),
+    ...(struckSponson && { solid: struckSponson }),
     ...(knocked.length && { knocked }),
   });
   /** A part has been got through: from here on the hit is a penetration, whatever follows. */
@@ -264,10 +286,19 @@ export function resolveHit(target: SimTank, a: V3, b: V3, shell: Shell, rng: () 
       return event(through ? 'penetrated' : 'gun');
     }
 
+    if (pick.kind === 'sponson') {
+      strikeNet('hull');
+      struckSponson = pick.slot;
+      const res = applyShell(d, state, { solid: pick.slot, point: local, dir: sub3(lb, la), face: pick.face, turretYaws: target.turretYaws }, { ...shell, penetration }, rng);
+      damaged.push(...res.damaged);
+      return event(res.result, pick.face.cls);
+    }
+
     const body = pick.kind === 'turret' ? pick.id : pick.kind === 'part' ? pick.part.mount.body : 'hull';
     const onTurret = !hullBody(body);
     const seg = segmentOf(body) ?? { a: la, b: lb };
     strikeNet(onTurret ? 'turret' : 'hull');
+    if (!onTurret) strikeBeam();
     const at = onTurret ? lerp3(seg.a, seg.b, pick.t) : local;
     const dir = sub3(seg.b, seg.a);
     if (onTurret) struckTurret = body;
@@ -411,6 +442,15 @@ export function createGuns(t: SimTank): GunState[] {
     const y = Number.isFinite(d.casemate.y) ? d.casemate.y : 0;
     out.push(gunState(t, 'casemate', [0, y, frontZ(t.hullSolids, y)]));
   }
+  for (const s of sponsonsOf(d)) {
+    const box = boundsOf([sponsonSolid(d, s)]);
+    if (!box) continue;
+    const sign = s.side === 'left' ? 1 : -1;
+    const slot = sponsonSlot(s.side);
+    const g = gunState(t, slot, [sign * Math.max(Math.abs(box.min[0]), Math.abs(box.max[0])), (box.min[1] + box.max[1]) / 2, (box.min[2] + box.max[2]) / 2]);
+    g.yaw = sponsonRest(slot);
+    out.push(g);
+  }
   return out;
 }
 
@@ -477,6 +517,14 @@ export function alignGuns(t: SimTank, h: number | null): void {
       const own = ownYaw(t, rig.id);
       t.turretYaws[rig.id] = h === null ? wantYaw : step(own, angleDiff(wantYaw, own), rig.turnRate * h);
       g.yaw = parentYaw + t.turretYaws[rig.id];
+    } else if (isSponsonSlot(g.slot)) {
+      const dx = aim[0] - g.mount[0];
+      const dz = aim[2] - g.mount[2];
+      if (Math.hypot(dx, dz) < 1e-4) continue;
+      const rest = sponsonRest(g.slot);
+      wantYaw = rest + clamp(angleDiff(Math.atan2(dx, dz), rest), -GUN.SPONSON_ARC, GUN.SPONSON_ARC);
+      origin = g.mount;
+      g.yaw = h === null ? wantYaw : step(g.yaw, wantYaw - g.yaw, GUN.CASEMATE_RATE * h);
     } else {
       const dx = aim[0] - g.mount[0];
       const dz = aim[2] - g.mount[2];
@@ -494,6 +542,13 @@ export function alignGuns(t: SimTank, h: number | null): void {
 export function fireTurrets(t: SimTank, spawn: (s: Shell) => void): boolean {
   let fired = false;
   for (const g of t.guns) if (t.turretRigs.has(g.slot)) fired = fireGun(t, g.slot, spawn) || fired;
+  return fired;
+}
+
+/** Fires every sponson gun that is ready; true if any fired. Each gun reloads on its own. */
+export function fireSponsons(t: SimTank, spawn: (s: Shell) => void): boolean {
+  let fired = false;
+  for (const g of t.guns) if (isSponsonSlot(g.slot)) fired = fireGun(t, g.slot, spawn) || fired;
   return fired;
 }
 

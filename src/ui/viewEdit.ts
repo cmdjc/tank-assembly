@@ -444,7 +444,7 @@ export function createViewEdit(opts: {
 
   function layoutOf(d: Design) {
     const box = boundsOf(hullSolids(d));
-    return box ? runningLayout(d.running, box.min, box.max) : null;
+    return box ? runningLayout(d.running, box.min, box.max, d.hull.shape) : null;
   }
 
   // ---- text ----

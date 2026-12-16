@@ -38,6 +38,8 @@ export interface Running {
   wheelStyle: 'large' | 'bogie' | 'interleaved';
   sprocket: 'front' | 'rear';
   trackWidth: number;
+  /** 'wrap' runs one track round the whole hull profile; absent means 'wheels'. */
+  style?: 'wheels' | 'wrap';
   /** Offsets in metres of the end wheels from their automatic place; z positive = outward, y positive = up. */
   ends: { front: { z: number; y: number }; rear: { z: number; y: number } };
 }
@@ -76,6 +78,20 @@ export interface Turret {
   gun: Gun;
   gunY: number;
   cheek?: Cheek;
+}
+
+/**
+ * A side gun in a box that bulges out of the hull side. `side` 'left' is +x, 'right' is -x (+z is
+ * forward, +y up). `z` and `y` are the box centre in hull coordinates; `bulge` is how far the box
+ * stands out past the hull's side at that point, in metres; `armor` is its plate thickness in mm.
+ */
+export interface Sponson {
+  side: 'left' | 'right';
+  z: number;
+  y: number;
+  bulge: number;
+  gun: Gun;
+  armor: number;
 }
 
 export interface Casemate {
@@ -164,6 +180,10 @@ export interface Design {
   foliage: Foliage[];
   nets: NetCover;
   smoke: SmokeType;
+  /** At most one per side; absent means none. */
+  sponsons?: Sponson[];
+  /** An unditching beam on the roof (design.ts BEAM); absent means none. */
+  beam?: boolean;
 }
 
 /** Inclusive [min, max] for every adjustable design value. */
@@ -199,4 +219,7 @@ export const LIMITS: Record<string, [number, number]> = {
   magnification: [2, 8],
   paintScale: [0.5, 2],
   foliageScale: [0.6, 1.6],
+  sponsonBulge: [0.3, 1.0],
+  sponsonZ: [-2, 2],
+  sponsonY: [0, 2],
 };

@@ -7,6 +7,9 @@ import {
   overlapping,
   plateThickness,
   raySolids,
+  SPONSON_HALF_HEIGHT,
+  SPONSON_HALF_LENGTH,
+  sponsonSolid,
   topOfSolids,
   turretSolidById,
   upperSolid,
@@ -14,11 +17,11 @@ import {
 } from './geometry';
 import { foliageSpec, MAX_FOLIAGE, MAX_PAINT_COLORS, NET_SPECS, netParts, SMOKE_SPECS } from './camo';
 import { hasGun, onSurface, partName } from './mounting';
-import { isTurretBody, isTurretSlot, parentChain, turretById, turretSlot, turretsOf } from './turrets';
+import { isTurretBody, isTurretSlot, parentChain, sponsonSlot, sponsonsOf, turretById, turretSlot, turretsOf } from './turrets';
 import { partSpec } from './optics';
-import { endsFit, trackExtra } from './running';
+import { endsFit, runningLayout, trackCircles, trackExtra, trackLoop, TRACK_GAP, TRACK_THICKNESS, wrapLoop, wrapTrackLength } from './running';
 import { ammoSpec, engineSpec, fuelSpec, gunSpec, size } from './parts';
-import { LIMITS, MAX_TURRETS, type Armor, type Cheek, type Design, type Gun, type GunSlot, type Internal, type Mountable, type Part, type Running, type Shape, type V3 } from './types';
+import { LIMITS, MAX_TURRETS, type Armor, type Cheek, type Design, type Gun, type GunSlot, type Internal, type Mountable, type Part, type Running, type Shape, type Sponson, type V3 } from './types';
 
 const STEEL = 7850; // kg/m3
 const EPS = 1e-6;
@@ -59,6 +62,7 @@ function gunsOf(d: Design): { slot: GunSlot; gun: Gun }[] {
   return [
     ...turretsOf(d).map((t) => ({ slot: turretSlot(t.id), gun: t.gun })),
     ...(d.casemate ? [{ slot: 'casemate' as const, gun: d.casemate.gun }] : []),
+    ...sponsonsOf(d).map((s) => ({ slot: sponsonSlot(s.side), gun: s.gun })),
   ];
 }
 
@@ -96,6 +100,14 @@ function armorMass(s: Solid | null, armor: Armor): number {
     (sum, f) => sum + f.area * (size(plateThickness(armor, f.cls)) / 1000) * STEEL,
     0,
   );
+}
+
+/** Plate mass of a sponson box; the face against the hull is not plated. */
+function sponsonArmorMass(d: Design, s: Sponson): number {
+  const out = s.side === 'left' ? 1 : -1;
+  return sponsonSolid(d, s).faces
+    .filter((f) => f.normal[0] * out > -0.5)
+    .reduce((sum, f) => sum + f.area * (size(s.armor) / 1000) * STEEL, 0);
 }
 
 function effectiveArmor(solids: Solid[], armor: Armor): Stats['armor'] {
@@ -143,9 +155,13 @@ export function computeStats(d: Design): Stats {
   const style = STYLE[r.wheelStyle] ?? STYLE.large;
   const box = boundsOf(solids);
   const extra = box ? trackExtra(r, box.min, box.max) : 0;
+  // A wrap track is a full loop round the hull on each side and has no road wheels, only small rollers.
+  const wrapLength = r.style === 'wrap' ? wrapTrackLength(d.hull.shape) : 0;
   const runningKg =
-    size(r.wheelCount) * 2 * size(r.wheelRadius) ** 2 * 600 * style.mass +
-    size(r.trackWidth) * Math.max(hullLength(d) + (Number.isFinite(extra) ? extra : 0), 0) * 2 * 250;
+    r.style === 'wrap'
+      ? size(r.trackWidth) * (Number.isFinite(wrapLength) ? wrapLength : 0) * 2 * 250
+      : size(r.wheelCount) * 2 * size(r.wheelRadius) ** 2 * 600 * style.mass +
+        size(r.trackWidth) * Math.max(hullLength(d) + (Number.isFinite(extra) ? extra : 0), 0) * 2 * 250;
 
   const caliber = maxCaliber(d);
   let internalKg = 0;
@@ -174,6 +190,7 @@ export function computeStats(d: Design): Stats {
     if (i.mount !== 'hull') carry(i.mount, kg);
   }
 
+  const sponsonArmorKg = sponsonsOf(d).reduce((sum, sp) => sum + sponsonArmorMass(d, sp), 0);
   const guns = gunsOf(d).map(({ slot, gun }) => ({ slot, ...gunSpec(gun) }));
   const gunKg = guns.reduce((sum, g) => sum + g.mass, 0);
   let partKg = 0;
@@ -199,7 +216,11 @@ export function computeStats(d: Design): Stats {
   // Launchers count with the hull, wherever they are drawn.
   partKg += SMOKE_SPECS[d.smoke].mass;
   partCost += SMOKE_SPECS[d.smoke].cost;
-  const mass = hullArmorKg + turretArmorKg + runningKg + internalKg + gunKg + partKg;
+  if (d.beam) {
+    partKg += BEAM.mass;
+    partCost += BEAM.cost;
+  }
+  const mass = hullArmorKg + turretArmorKg + sponsonArmorKg + runningKg + internalKg + gunKg + partKg;
   const powerToWeight = mass > 0 ? power / mass : 0;
   const topSpeed = Math.min(80 * Math.sqrt(powerToWeight), style.speed);
   const ownKg = (id: string): number => (armorKg.get(id) ?? 0) + (carried.get(id) ?? 0) + gunSpec(turretById(d, id)!.gun).mass;
@@ -209,7 +230,7 @@ export function computeStats(d: Design): Stats {
   return {
     mass,
     cost: Math.round(
-      0.1 * (hullArmorKg + turretArmorKg) + 5 * power + 2 * gunKg + 0.2 * runningKg + fuel + ammo * caliber * 0.05 + partCost,
+      0.1 * (hullArmorKg + turretArmorKg + sponsonArmorKg) + 5 * power + 2 * gunKg + 0.2 * runningKg + fuel + ammo * caliber * 0.05 + partCost,
     ),
     power,
     powerToWeight,
@@ -345,6 +366,9 @@ function checkParts(errors: string[], d: Design): void {
   }
 }
 
+/** The unditching beam: kg, credits, and what is left of a stuck time while it is carried. */
+export const BEAM = { mass: 250, cost: 40, stuckFactor: 0.5 } as const;
+
 /** Paint, foliage and nets. Ids are shared with the fitted parts, so those are checked first. */
 function checkCamo(errors: string[], d: Design): void {
   const { colors, scale } = d.paint;
@@ -373,6 +397,7 @@ function checkTurrets(errors: string[], d: Design, hull: Solid[]): void {
   const seen = new Set<string>();
   for (const t of turrets) {
     if (seen.has(t.id)) errors.push(`Turret "${t.id}" shares its id with another turret.`);
+    if (t.id.startsWith('sponson-')) errors.push(`Turret id "${t.id}" is reserved for sponson guns.`);
     seen.add(t.id);
   }
   const reported = new Set<string>();
@@ -414,6 +439,98 @@ function checkTurrets(errors: string[], d: Design, hull: Solid[]): void {
   );
 }
 
+/** True if the box (z, y ranges) overlaps the side view of the track loop (convex, sampled on a grid). */
+function overlapsTrackLoop(loop: [number, number][], z: [number, number], y: [number, number]): boolean {
+  const inside = (pz: number, py: number): boolean =>
+    loop.every(([az, ay], i) => {
+      const [bz, by] = loop[(i + 1) % loop.length];
+      return (bz - az) * (py - ay) - (by - ay) * (pz - az) >= -EPS;
+    });
+  const n = 6;
+  for (let i = 0; i <= n; i++)
+    for (let j = 0; j <= n; j++) if (inside(z[0] + ((z[1] - z[0]) * i) / n, y[0] + ((y[1] - y[0]) * j) / n)) return true;
+  return loop.some(([pz, py]) => pz >= z[0] && pz <= z[1] && py >= y[0] && py <= y[1]);
+}
+
+/** Distance from a point to a segment. */
+function distToSegment(pz: number, py: number, [az, ay]: [number, number], [bz, by]: [number, number]): number {
+  const dz = bz - az;
+  const dy = by - ay;
+  const len2 = dz * dz + dy * dy;
+  const t = len2 > 0 ? Math.min(1, Math.max(0, ((pz - az) * dz + (py - ay) * dy) / len2)) : 0;
+  return Math.hypot(pz - (az + t * dz), py - (ay + t * dy));
+}
+
+/** True if segment a-b crosses (or lies in) the rectangle. */
+function segmentHitsRect(a: [number, number], b: [number, number], z: [number, number], y: [number, number]): boolean {
+  const inRect = ([pz, py]: [number, number]) => pz >= z[0] && pz <= z[1] && py >= y[0] && py <= y[1];
+  if (inRect(a) || inRect(b)) return true;
+  const corners: [number, number][] = [[z[0], y[0]], [z[1], y[0]], [z[1], y[1]], [z[0], y[1]]];
+  const cross = (o: [number, number], p: [number, number], q: [number, number]) => (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0]);
+  return corners.some((c, i) => {
+    const d = corners[(i + 1) % 4];
+    const d1 = cross(a, b, c), d2 = cross(a, b, d), d3 = cross(c, d, a), d4 = cross(c, d, b);
+    return d1 * d2 < 0 && d3 * d4 < 0;
+  });
+}
+
+/** True if the box touches the thin band of a wrap track: any loop edge thickened by `thickness`. */
+function overlapsTrackBand(loop: [number, number][], z: [number, number], y: [number, number], thickness: number): boolean {
+  const corners: [number, number][] = [[z[0], y[0]], [z[1], y[0]], [z[1], y[1]], [z[0], y[1]]];
+  return loop.some((a, i) => {
+    const b = loop[(i + 1) % loop.length];
+    return segmentHitsRect(a, b, z, y) ||
+      corners.some(([cz, cy]) => distToSegment(cz, cy, a, b) <= thickness) ||
+      // segment ends near the rectangle
+      [a, b].some(([pz, py]) => {
+        const nz = Math.min(z[1], Math.max(z[0], pz));
+        const ny = Math.min(y[1], Math.max(y[0], py));
+        return Math.hypot(pz - nz, py - ny) <= thickness;
+      });
+  });
+}
+
+/** At most one sponson per side, each on the hull, inside its length and clear of the track. */
+function checkSponsons(errors: string[], d: Design, hull: Solid[]): void {
+  const list = sponsonsOf(d);
+  const box = boundsOf(hull);
+  const layout = box ? runningLayout(d.running, box.min, box.max, d.hull.shape) : null;
+  // A wrap track follows the hull profile; a wheeled one runs round its wheels.
+  const loop: [number, number][] | null = !layout
+    ? null
+    : d.running.style === 'wrap'
+      ? wrapLoop(d.hull.shape, TRACK_THICKNESS).map((p): [number, number] => [p.z, p.y])
+      : trackLoop(trackCircles(layout).map((c) => ({ ...c, r: c.r + TRACK_THICKNESS })));
+  for (const side of ['left', 'right'] as const) {
+    if (list.filter((s) => s.side === side).length > 1) errors.push(`Two sponsons on the ${side} side; only one per side is allowed.`);
+  }
+  for (const s of list) {
+    const label = `The ${s.side} sponson`;
+    const before = errors.length;
+    checkLimit(errors, `${label} length position`, s.z, 'sponsonZ');
+    checkLimit(errors, `${label} height`, s.y, 'sponsonY');
+    checkLimit(errors, `${label} bulge`, s.bulge, 'sponsonBulge');
+    checkLimit(errors, `${label} armor`, s.armor, 'armor');
+    checkGun(errors, `${label} gun`, s.gun);
+    if (errors.length > before || !box || !layout || !loop) continue;
+    if (s.z - SPONSON_HALF_LENGTH < box.min[2] - EPS || s.z + SPONSON_HALF_LENGTH > box.max[2] + EPS) {
+      errors.push(`${label} must lie within the hull length.`);
+      continue;
+    }
+    if (!raySolids(hull, [100, s.y, s.z], [0, s.y, s.z])) {
+      errors.push(`${label} is not on the side of the hull.`);
+      continue;
+    }
+    const reach = Math.max(...sponsonSolid(d, s).faces.flatMap((f) => f.verts.map((v) => Math.abs(v[0]))));
+    const zr: [number, number] = [s.z - SPONSON_HALF_LENGTH, s.z + SPONSON_HALF_LENGTH];
+    const yr: [number, number] = [s.y - SPONSON_HALF_HEIGHT, s.y + SPONSON_HALF_HEIGHT];
+    const hits = d.running.style === 'wrap' ? overlapsTrackBand(loop, zr, yr, TRACK_THICKNESS) : overlapsTrackLoop(loop, zr, yr);
+    if (reach > box.max[0] + TRACK_GAP + EPS && hits) {
+      errors.push(`${label} bulge overlaps the track.`);
+    }
+  }
+}
+
 /** One sentence per problem; an empty list means the design is valid. */
 export function validate(d: Design): string[] {
   const errors: string[] = [];
@@ -448,7 +565,7 @@ export function validate(d: Design): string[] {
   if (box && !errors.some((e) => e.startsWith('Track ')) && !endsFit(r, box.min, box.max)) {
     errors.push('A track end wheel overlaps a road wheel or hangs below them.');
   }
-  if (r.wheelCount * 2 * r.wheelRadius * overlap > hullLength(d) * 1.1) {
+  if (r.style !== 'wrap' && r.wheelCount * 2 * r.wheelRadius * overlap > hullLength(d) * 1.1) {
     errors.push('The road wheels do not fit along the hull.');
   }
 
@@ -461,7 +578,8 @@ export function validate(d: Design): string[] {
       errors.push('The hull gun must be mounted on the front of the hull.');
     }
   }
-  if (!turret && !d.casemate) errors.push('The tank needs at least one gun.');
+  if (!turret && !d.casemate && !sponsonsOf(d).length) errors.push('The tank needs at least one gun.');
+  checkSponsons(errors, d, solids);
   checkParts(errors, d);
   checkCamo(errors, d);
 
