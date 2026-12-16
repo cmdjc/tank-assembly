@@ -78,7 +78,7 @@ const ARMOR_COLOR: Record<FaceClass, number> = {
   bottom: 0x34452c,
   cheek: 0x87a866,
 };
-const INTERNAL_COLOR: Record<Internal['kind'], number> = { engine: 0xb04a3a, fuel: 0xd9a032, ammo: 0xc9b458 };
+const INTERNAL_COLOR: Record<Internal['kind'], number> = { engine: 0xb04a3a, fuel: 0xd9a032, ammo: 0xc9b458, mgbox: 0x8a8f5a };
 const RUBBER = 0x2a2d31;
 const WHEEL = 0x56644a;
 const METAL = 0x6b6b72;

@@ -48,3 +48,29 @@ export function gunSpec(g: Gun) {
     barrel: (caliber * length) / 1000, // m
   };
 }
+
+export const isMg = (g: Gun): boolean => g.kind === 'mg';
+
+/** A machine gun's figures; its bullets can never penetrate: at most 7.5 mm, below the thinnest plate. */
+export function mgSpec(g: Gun) {
+  const caliber = size(g.caliber);
+  return {
+    rate: 12 - 0.4 * (caliber - 7), // rounds/s
+    damage: 0.3 * caliber,
+    penetration: 0.5 * caliber, // mm
+    bulletSpeed: 700, // m/s
+    spread: 0.6, // degrees
+    mass: 0.4 * caliber,
+    barrel: (caliber * 60) / 1000, // m
+  };
+}
+
+/** A belt box: 5 kg plus 0.03 kg a round; it is a squarish box, `radius` its half width and height. */
+export function mgBoxSpec(a: { rounds: number }) {
+  const rounds = size(a.rounds);
+  return {
+    mass: 5 + 0.03 * rounds,
+    length: 0.25 + 1e-4 * rounds,
+    radius: 0.08 + 0.004 * Math.sqrt(rounds),
+  };
+}

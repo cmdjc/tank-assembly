@@ -7,7 +7,7 @@ import { computeStats, maxCaliber, turretPivot, turretTurnRate, type Stats } fro
 import { boundsOf, buildSolid, hullSolids, plateThickness, sponsonSolid, turretSolidById, turretSolidOf, type Solid } from '../tank/geometry';
 import { createDamageState, status as damageStatus, stepDamage, trackBoxes, HP, type DamageState, type TankStatus, type TrackBox } from '../tank/damage';
 import { createGuns, fireGun, fireSponsons, fireTurrets, firstCover, muzzleOf, stepGuns, stepShells, STONE_DEPTH, type GunSlot, type GunState, type HitEvent, type Shell, type TurretRig } from './combat';
-import { ammoSpec, engineSpec, fuelSpec, gunSpec } from '../tank/parts';
+import { ammoSpec, engineSpec, fuelSpec, gunSpec, mgBoxSpec } from '../tank/parts';
 import { runningLayout, TRACK_THICKNESS } from '../tank/running';
 import type { LevelDef } from '../tank/levels';
 import { levelScenery, type Bush, type Prop, type Stone, type Tree } from '../tank/scenery';
@@ -195,7 +195,7 @@ export function centreOfMass(d: Design, hull: Solid[], stats: Stats): V3 {
     if (outer) put(gunSpec(s.gun).mass, [(s.side === 'left' ? 1 : -1) * Math.max(Math.abs(outer.min[0]), Math.abs(outer.max[0])), s.y, s.z]);
   }
   for (const i of d.internals) {
-    const spec = i.kind === 'engine' ? engineSpec(i) : i.kind === 'fuel' ? fuelSpec(i) : ammoSpec(i, maxCaliber(d));
+    const spec = i.kind === 'engine' ? engineSpec(i) : i.kind === 'fuel' ? fuelSpec(i) : i.kind === 'mgbox' ? mgBoxSpec(i) : ammoSpec(i, maxCaliber(d));
     put(spec.mass, i.mount !== 'hull' ? add(i.pos, turretsOf(d).some((x) => x.id === i.mount) ? turretOriginOf(d, i.mount) : pivot) : i.pos);
   }
   // What is left of the total is the running gear, level with the wheel centres.

@@ -23,7 +23,7 @@ export interface InternalsLink {
 }
 
 /** Display name: "Engine", "Fuel tank", "Ammo rack". */
-export const KIND_NAME: Record<Internal['kind'], string> = { engine: 'Engine', fuel: 'Fuel tank', ammo: 'Ammo rack' };
+export const KIND_NAME: Record<Internal['kind'], string> = { engine: 'Engine', fuel: 'Fuel tank', ammo: 'Ammo rack', mgbox: 'MG ammo box' };
 
 export function createInternalsView(
   host: HTMLElement,

@@ -20,7 +20,7 @@ import { hasGun, onSurface, partName } from './mounting';
 import { isTurretBody, isTurretSlot, parentChain, sponsonSlot, sponsonsOf, turretById, turretSlot, turretsOf } from './turrets';
 import { partSpec } from './optics';
 import { endsFit, runningLayout, trackCircles, trackExtra, trackLoop, TRACK_GAP, TRACK_THICKNESS, wrapLoop, wrapTrackLength } from './running';
-import { ammoSpec, engineSpec, fuelSpec, gunSpec, size } from './parts';
+import { ammoSpec, engineSpec, fuelSpec, gunSpec, isMg, mgBoxSpec, mgSpec, size } from './parts';
 import { LIMITS, MAX_TURRETS, type Armor, type Cheek, type Design, type Gun, type GunSlot, type Internal, type Mountable, type Part, type Running, type Shape, type Sponson, type V3 } from './types';
 
 const STEEL = 7850; // kg/m3
@@ -49,6 +49,8 @@ export interface Stats {
   range: number;
   /** Rounds. */
   ammo: number;
+  /** Machine gun rounds in all ammunition boxes. */
+  mgRounds: number;
   /** Weakest effective hull plate in mm against a level shot; 0 if there is no such plate. */
   armor: { front: number; side: number; rear: number };
   guns: { slot: GunSlot; penetration: number; reload: number; damage: number }[];
@@ -56,6 +58,13 @@ export interface Stats {
   turretTurnRate: number;
   /** rad/s per turret id. */
   turretTurnRates: Record<string, number>;
+}
+
+/** Penetration, reload, damage and mass of a cannon or a machine gun (reload is 1 / rate). */
+function gunFigures(g: Gun): { penetration: number; reload: number; damage: number; mass: number } {
+  if (!isMg(g)) return gunSpec(g);
+  const s = mgSpec(g);
+  return { penetration: s.penetration, reload: 1 / s.rate, damage: s.damage, mass: s.mass };
 }
 
 function gunsOf(d: Design): { slot: GunSlot; gun: Gun }[] {
@@ -67,13 +76,13 @@ function gunsOf(d: Design): { slot: GunSlot; gun: Gun }[] {
 }
 
 export function maxCaliber(d: Design): number {
-  return Math.max(0, ...gunsOf(d).map((g) => size(g.gun.caliber)));
+  return Math.max(0, ...gunsOf(d).filter((g) => !isMg(g.gun)).map((g) => size(g.gun.caliber)));
 }
 
 /** AABB of the internal's cylinder, in the frame of its mount (turret-mounted: turret local). */
 export function internalBox(i: Internal, d: Design): { min: V3; max: V3 } {
   const { length, radius } =
-    i.kind === 'engine' ? engineSpec(i) : i.kind === 'ammo' ? ammoSpec(i, maxCaliber(d)) : i;
+    i.kind === 'engine' ? engineSpec(i) : i.kind === 'ammo' ? ammoSpec(i, maxCaliber(d)) : i.kind === 'mgbox' ? mgBoxSpec(i) : i;
   const half: V3 = i.axis === 'x' ? [length / 2, radius, radius] : [radius, radius, length / 2];
   return {
     min: [i.pos[0] - half[0], i.pos[1] - half[1], i.pos[2] - half[2]],
@@ -171,6 +180,7 @@ export function computeStats(d: Design): Stats {
   let burn = 0;
   let fuel = 0;
   let ammo = 0;
+  let mgRounds = 0;
   for (const i of d.internals) {
     let kg: number;
     if (i.kind === 'engine') {
@@ -182,6 +192,9 @@ export function computeStats(d: Design): Stats {
       const f = fuelSpec(i);
       fuel += f.litres;
       kg = f.mass;
+    } else if (i.kind === 'mgbox') {
+      mgRounds += size(i.rounds);
+      kg = mgBoxSpec(i).mass;
     } else {
       ammo += size(i.rounds);
       kg = ammoSpec(i, caliber).mass;
@@ -191,7 +204,7 @@ export function computeStats(d: Design): Stats {
   }
 
   const sponsonArmorKg = sponsonsOf(d).reduce((sum, sp) => sum + sponsonArmorMass(d, sp), 0);
-  const guns = gunsOf(d).map(({ slot, gun }) => ({ slot, ...gunSpec(gun) }));
+  const guns = gunsOf(d).map(({ slot, gun }) => ({ slot, ...gunFigures(gun) }));
   const gunKg = guns.reduce((sum, g) => sum + g.mass, 0);
   let partKg = 0;
   let partCost = 0;
@@ -223,7 +236,7 @@ export function computeStats(d: Design): Stats {
   const mass = hullArmorKg + turretArmorKg + sponsonArmorKg + runningKg + internalKg + gunKg + partKg;
   const powerToWeight = mass > 0 ? power / mass : 0;
   const topSpeed = Math.min(80 * Math.sqrt(powerToWeight), style.speed);
-  const ownKg = (id: string): number => (armorKg.get(id) ?? 0) + (carried.get(id) ?? 0) + gunSpec(turretById(d, id)!.gun).mass;
+  const ownKg = (id: string): number => (armorKg.get(id) ?? 0) + (carried.get(id) ?? 0) + gunFigures(turretById(d, id)!.gun).mass;
   const turretTurnRates = Object.fromEntries(turretsOf(d).map((t) => [t.id, turnRate(d, t.id, ownKg)]));
   const rates = Object.values(turretTurnRates);
 
@@ -239,6 +252,7 @@ export function computeStats(d: Design): Stats {
     fuel,
     range: burn > 0 ? (fuel / burn) * topSpeed : 0,
     ammo,
+    mgRounds,
     armor: effectiveArmor(solids, d.hull.armor),
     guns: guns.map(({ slot, penetration, reload, damage }) => ({ slot, penetration, reload, damage })),
     turretTurnRate: rates.length ? Math.min(...rates) : 0,
@@ -246,7 +260,7 @@ export function computeStats(d: Design): Stats {
   };
 }
 
-const INTERNAL_NAME: Record<Internal['kind'], string> = { engine: 'Engine', fuel: 'Fuel tank', ammo: 'Ammo rack' };
+const INTERNAL_NAME: Record<Internal['kind'], string> = { engine: 'Engine', fuel: 'Fuel tank', ammo: 'Ammo rack', mgbox: 'Machine gun ammunition box' };
 const nameOf = (i: Internal): string => `${INTERNAL_NAME[i.kind]} "${i.id}"`;
 
 function checkLimit(errors: string[], what: string, value: number | undefined, key: string, whole = false): void {
@@ -278,7 +292,7 @@ function checkCheek(errors: string[], what: string, cheek: Cheek | undefined): v
 }
 
 function checkGun(errors: string[], what: string, g: Gun): void {
-  checkLimit(errors, `${what} caliber`, g.caliber, 'caliber');
+  checkLimit(errors, `${what} caliber`, g.caliber, isMg(g) ? 'mgCaliber' : 'caliber');
   checkLimit(errors, `${what} barrel length`, g.length, 'gunLength');
   checkLimit(errors, `${what} mantlet`, g.mantlet, 'mantlet');
 }
@@ -323,7 +337,7 @@ export function internalFits(d: Design, i: Internal, solids: Solid[] = hullSolid
   let inside = solids;
   if (i.mount !== 'hull') {
     const turret = turretSolidById(d, i.mount);
-    if (!turret || i.kind !== 'ammo') return false;
+    if (!turret || (i.kind !== 'ammo' && i.kind !== 'mgbox')) return false;
     inside = [turret];
   }
   const box = internalBox(i, d);
@@ -590,6 +604,11 @@ export function validate(d: Design): string[] {
   checkParts(errors, d);
   checkCamo(errors, d);
 
+  if (gunsOf(d).some((g) => isMg(g.gun)) && !d.internals.some((i) => i.kind === 'mgbox')) {
+    const first = gunsOf(d).find((g) => isMg(g.gun))!;
+    errors.push(`The machine gun in "${first.slot}" has no ammunition box.`);
+  }
+
   const inHull = d.internals.filter((i) => i.mount === 'hull');
   if (inHull.filter((i) => i.kind === 'engine').length !== 1) errors.push('The hull needs exactly one engine.');
   if (!inHull.some((i) => i.kind === 'fuel')) errors.push('The hull needs at least one fuel tank.');
@@ -605,12 +624,14 @@ export function validate(d: Design): string[] {
     } else if (i.kind === 'fuel') {
       checkLimit(errors, `${name} length`, i.length, 'fuelLength');
       checkLimit(errors, `${name} radius`, i.radius, 'fuelRadius');
+    } else if (i.kind === 'mgbox') {
+      checkLimit(errors, `${name} rounds`, i.rounds, 'mgRounds', true);
     } else {
       checkLimit(errors, `${name} rounds`, i.rounds, 'rounds', true);
     }
 
     if (i.mount !== 'hull') {
-      if (i.kind !== 'ammo') errors.push(`${name} cannot go in the turret; only ammo racks can.`);
+      if (i.kind !== 'ammo' && i.kind !== 'mgbox') errors.push(`${name} cannot go in the turret; only ammo racks and machine gun boxes can.`);
       if (!turretById(d, i.mount)) errors.push(`${name} is mounted in turret "${i.mount}", but the tank has no turret "${i.mount}".`);
     }
     const turretSolid = i.mount !== 'hull' ? turretSolidById(d, i.mount) : null;
