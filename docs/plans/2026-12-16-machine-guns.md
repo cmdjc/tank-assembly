@@ -13,7 +13,7 @@ Branch: `feat/machine-guns`. Status: not started.
 
 - [x] Task 1: MG data model: gun kind, spec, ammo box, storage, stats
 - [x] Task 2: MG mounts in the data: bow, cupola, coax, heavy-MG turret, sponson/casemate MG
-- [ ] Task 3: MG sim: bullets, held fire, MG ammo, arcs
+- [x] Task 3: MG sim: bullets, held fire, MG ammo, arcs
 - [ ] Task 4: MG hit rules and damage: soft spots only
 - [x] Task 5: MG rendering
 - [x] Task 6: Builder: MG mounts, ammo box, class choice
@@ -100,6 +100,8 @@ Note (Task 2 merged): slot helpers in `turrets.ts`: `bowSlot`, `isBowSlot`, `cup
 - [ ] **Step 3: Implement** `bullets.ts`, the gun states, `fireMgs`, ammo accounting, and the skips in the cannon paths.
 - [ ] **Step 4: Run** `npm run typecheck && npm test`; PASS; refactor.
 - [ ] **Step 5: Commit** `feat: machine gun fire in the sim`.
+
+Note (Task 3 merged): `src/sim/bullets.ts`: `Bullet`, `MgSpec`, `MgHitEvent { shooter, target, point, mg: true, solid, bounced }`, `MgStrike { point, dir, solid, part? }`, `BULLET_LIFE = 2`, `resolveMgHit(design, state, hit, spec, rng): { bounced }` (a STUB returning `{ bounced: true }`; Task 4 replaces the body and may widen the result, keeping the signature), `stepBullets(world, h)`; `SimWorld.bullets`, `SimWorld.mgHits`; `SimTank.fireMgs(held, spawn?)`, `spawnBullet`, `mgRng` (seeded `mulberry32(1)`); `DamageState.mgAmmo`; guns for `bow`, `coax:<id>`, `cupola:<id>` (HP entries in `damage.guns`); `GUN.BOW_ARC/CUPOLA_RATE/CUPOLA_ELEV_MIN/CUPOLA_ELEV_MAX`; `GunState.frame?`. The coax mount is turret-local `[0.12, gunY, front z]` but the mesh sits 0.14 m beside the main gun: Task 7 must make them agree (export one `COAX_X` constant from `parts.ts`). KNOWN GAPS: bullets only test hull, sponson and turret solids (Task 4 adds tracks, parts, camo); a destroyed `mgbox` keeps its share of `mgAmmo` (Task 4: clamp `mgAmmo` to the rounds of living boxes); `status()` in `damage.ts` only knows turret, casemate and sponson slots, so an all-MG tank is "alive" only while it can drive and `canFire` has no bow/cupola/coax keys (Task 4: count MG slots in `canFire` and `alive`, with `mgAmmo > 0`). Warning: branch `feat/gun-types` (another session, unmerged) conflicts with this branch in 9 files; whichever lands second resolves them.
 
 ## Task 4: MG hit rules and damage
 
