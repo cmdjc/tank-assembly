@@ -20,11 +20,11 @@ speed, mass, cost and rack size depending on the class. Mixed armament is possib
 |---|---|---|---|---|---|---|---|---|---|
 | cannon | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 20-152 | 20-70 |
 | highVelocity | 1.25 | 0.9 | 1.15 | 1.25 | 1.2 | 1.3 | 1 | 20-120 | 35-70 |
-| howitzer | 0.55 | 1.5 | 1.4 | 0.65 | 0.9 | 1 | 1.15 | 60-152 | 20-35 |
+| howitzer | 0.55 | 1.5 | 1.4 | 0.65 | 0.9 | 1 | 1.15 | 100-305 | 20-35 |
 | autocannon | 0.7 | 0.35 | 0.25 | 1.1 | 1 | 1.2 | 0.7 | 20-60 | 30-70 |
 `barrel` (length in metres) is unchanged. `Round size` scales the ammo rack's size and mass (the rack follows the largest
 `caliber * roundSize` carried); `maxCaliber` itself keeps meaning the biggest caliber. Per-type caliber and length ranges
-replace the global `LIMITS.caliber`/`gunLength` for validation and the sliders; the global limits stay as the outer bounds.
+replace the global `LIMITS.caliber`/`gunLength` for validation and the sliders; the global limits stay as the outer bounds, with `LIMITS.caliber` raised to [20, 305] so a howitzer can be colossal (user request: the howitzer has the biggest calibers; 305 mm is the starting top end, tune freely). Weight, rack size, cost, ring size (`ringRadius` max 1.2) and the hull's budget are what limit such a gun; no extra cap is added.
 Changing a gun's type clamps its caliber and length into the new type's ranges (the builder says so).
 
 ## Builder and look
