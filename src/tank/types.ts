@@ -80,6 +80,8 @@ export interface Turret {
   armor: Armor;
   gun: Gun;
   gunY: number;
+  /** A coaxial machine gun; it aims as the main gun does (always kind 'mg'). */
+  coax?: Gun;
   cheek?: Cheek;
 }
 
@@ -102,7 +104,13 @@ export interface Casemate {
   y: number;
 }
 
-/** 'casemate', or the id of the turret that carries the gun. */
+/** A machine gun in the hull front beside the casemate; `y` is its height (always kind 'mg'). */
+export interface BowGun {
+  gun: Gun;
+  y: number;
+}
+
+/** 'casemate', 'bow', 'cupola:<partId>', 'coax:<turretId>', a sponson slot, or the id of the turret that carries the gun. */
 export type GunSlot = 'casemate' | string;
 
 export type ViewportType = 'slit' | 'visor' | 'periscope' | 'block';
@@ -130,7 +138,7 @@ interface PartBase {
 /** A fitted viewport, cupola or gun sight. Its figures are in optics.ts. */
 export type Part =
   | (PartBase & { kind: 'driver'; type: ViewportType })
-  | (PartBase & { kind: 'cupola'; type: CupolaType })
+  | (PartBase & { kind: 'cupola'; type: CupolaType; /** A pintle machine gun (kind 'mg'). */ mg?: Gun })
   | (PartBase & { kind: 'sight'; type: SightType; gun: GunSlot; /** Telescopic sights only. */ magnification: number });
 
 export type PartKind = Part['kind'];
@@ -185,6 +193,8 @@ export interface Design {
   smoke: SmokeType;
   /** At most one per side; absent means none. */
   sponsons?: Sponson[];
+  /** A machine gun in the hull front; absent means none. */
+  bowGun?: BowGun;
   /** An unditching beam on the roof (design.ts BEAM); absent means none. */
   beam?: boolean;
 }

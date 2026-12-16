@@ -17,7 +17,7 @@ import {
 } from './geometry';
 import { foliageSpec, MAX_FOLIAGE, MAX_PAINT_COLORS, NET_SPECS, netParts, SMOKE_SPECS } from './camo';
 import { hasGun, onSurface, partName } from './mounting';
-import { isTurretBody, isTurretSlot, parentChain, sponsonSlot, sponsonsOf, turretById, turretSlot, turretsOf } from './turrets';
+import { coaxSlot, cupolaSlot, bowSlot, isReservedTurretId, isTurretBody, isTurretSlot, parentChain, sponsonSlot, sponsonsOf, turretById, turretSlot, turretsOf } from './turrets';
 import { partSpec } from './optics';
 import { endsFit, runningLayout, trackCircles, trackExtra, trackLoop, TRACK_GAP, TRACK_THICKNESS, wrapLoop, wrapTrackLength } from './running';
 import { ammoSpec, engineSpec, fuelSpec, gunSpec, isMg, mgBoxSpec, mgSpec, size } from './parts';
@@ -72,6 +72,9 @@ function gunsOf(d: Design): { slot: GunSlot; gun: Gun }[] {
     ...turretsOf(d).map((t) => ({ slot: turretSlot(t.id), gun: t.gun })),
     ...(d.casemate ? [{ slot: 'casemate' as const, gun: d.casemate.gun }] : []),
     ...sponsonsOf(d).map((s) => ({ slot: sponsonSlot(s.side), gun: s.gun })),
+    ...turretsOf(d).flatMap((t) => (t.coax ? [{ slot: coaxSlot(t.id), gun: t.coax }] : [])),
+    ...(d.bowGun ? [{ slot: bowSlot, gun: d.bowGun.gun }] : []),
+    ...d.parts.flatMap((p) => (p.kind === 'cupola' && p.mg ? [{ slot: cupolaSlot(p.id), gun: p.mg }] : [])),
   ];
 }
 
@@ -236,7 +239,7 @@ export function computeStats(d: Design): Stats {
   const mass = hullArmorKg + turretArmorKg + sponsonArmorKg + runningKg + internalKg + gunKg + partKg;
   const powerToWeight = mass > 0 ? power / mass : 0;
   const topSpeed = Math.min(80 * Math.sqrt(powerToWeight), style.speed);
-  const ownKg = (id: string): number => (armorKg.get(id) ?? 0) + (carried.get(id) ?? 0) + gunFigures(turretById(d, id)!.gun).mass;
+  const ownKg = (id: string): number => (armorKg.get(id) ?? 0) + (carried.get(id) ?? 0) + gunFigures(turretById(d, id)!.gun).mass + (turretById(d, id)!.coax ? gunFigures(turretById(d, id)!.coax!).mass : 0);
   const turretTurnRates = Object.fromEntries(turretsOf(d).map((t) => [t.id, turnRate(d, t.id, ownKg)]));
   const rates = Object.values(turretTurnRates);
 
@@ -295,6 +298,12 @@ function checkGun(errors: string[], what: string, g: Gun): void {
   checkLimit(errors, `${what} caliber`, g.caliber, isMg(g) ? 'mgCaliber' : 'caliber');
   checkLimit(errors, `${what} barrel length`, g.length, 'gunLength');
   checkLimit(errors, `${what} mantlet`, g.mantlet, 'mantlet');
+}
+
+/** A gun that must be a machine gun (bow, coax, cupola): kind 'mg' and a caliber in range. */
+function checkMgOnly(errors: string[], what: string, g: Gun): void {
+  if (!isMg(g)) errors.push(`The ${what} must be a machine gun.`);
+  else checkGun(errors, what, g);
 }
 
 /** The deck must be wide and level enough along the whole ring, and the ring must clear the cheeks. */
@@ -368,6 +377,8 @@ function checkParts(errors: string[], d: Design): void {
     if (ids.has(p.id)) errors.push(`Two parts share the id "${p.id}".`);
     ids.add(p.id);
     checkLimit(errors, `${partName(p)} size`, p.scale, 'partScale');
+    if (p.kind === 'cupola' && p.mg) checkMgOnly(errors, `${partName(p)} machine gun`, p.mg);
+    if (p.kind !== 'cupola' && (p as { mg?: Gun }).mg !== undefined) errors.push(`${partName(p)} cannot carry a machine gun; only a cupola can.`);
     if (p.kind === 'sight') {
       checkLimit(errors, `${partName(p)} magnification`, p.magnification, 'magnification');
       if (!hasGun(d, p.gun)) {
@@ -411,7 +422,7 @@ function checkTurrets(errors: string[], d: Design, hull: Solid[]): void {
   const seen = new Set<string>();
   for (const t of turrets) {
     if (seen.has(t.id)) errors.push(`Turret "${t.id}" shares its id with another turret.`);
-    if (t.id.startsWith('sponson-')) errors.push(`Turret id "${t.id}" is reserved for sponson guns.`);
+    if (isReservedTurretId(t.id)) errors.push(`Turret id "${t.id}" is reserved for gun slots.`);
     seen.add(t.id);
   }
   const reported = new Set<string>();
@@ -423,6 +434,7 @@ function checkTurrets(errors: string[], d: Design, hull: Solid[]): void {
     checkCheekArmor(errors, label, t.armor);
     checkCheek(errors, label, t.cheek);
     checkGun(errors, `${label} gun`, t.gun);
+    if (t.coax) checkMgOnly(errors, `${label} coaxial gun`, t.coax);
     checkLimit(errors, `${label} ring radius`, t.ringRadius, 'ringRadius');
     if (solid) {
       const { min, max } = bounds(solid);
@@ -599,7 +611,13 @@ export function validate(d: Design): string[] {
       errors.push('The hull gun must be mounted on the front of the hull.');
     }
   }
-  if (!turret && !d.casemate && !sponsonsOf(d).length) errors.push('The tank needs at least one gun.');
+  if (d.bowGun) {
+    checkMgOnly(errors, 'bow gun', d.bowGun.gun);
+    const y = d.bowGun.y;
+    const plate = Number.isFinite(y) ? raySolids(solids, [0, y, 100], [0, y, -100])?.face.cls : undefined;
+    if (solids.length && plate !== 'front' && plate !== 'cheek') errors.push('The bow gun must be mounted on the front of the hull.');
+  }
+  if (!gunsOf(d).length) errors.push('The tank needs at least one gun.');
   checkSponsons(errors, d, solids);
   checkParts(errors, d);
   checkCamo(errors, d);
@@ -612,7 +630,8 @@ export function validate(d: Design): string[] {
   const inHull = d.internals.filter((i) => i.mount === 'hull');
   if (inHull.filter((i) => i.kind === 'engine').length !== 1) errors.push('The hull needs exactly one engine.');
   if (!inHull.some((i) => i.kind === 'fuel')) errors.push('The hull needs at least one fuel tank.');
-  if (!d.internals.some((i) => i.kind === 'ammo')) errors.push('The tank needs at least one ammo rack.');
+  const allMgs = gunsOf(d).length > 0 && gunsOf(d).every((g) => isMg(g.gun));
+  if (!allMgs && !d.internals.some((i) => i.kind === 'ammo')) errors.push('The tank needs at least one ammo rack.');
 
   const boxes = d.internals.map((i) => internalBox(i, d));
   d.internals.forEach((i, n) => {
