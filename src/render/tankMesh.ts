@@ -41,10 +41,10 @@ export interface TankVisual {
   smoke: THREE.Group | null;
 }
 
-/** Turns turret `id` (relative to what it stands on); an unknown id does nothing. */
+/** Sets turret `id`'s traverse from its own heading (its static mountYaw is added here), relative to what it stands on; an unknown id does nothing. */
 export function setTurretYaw(v: Pick<TankVisual, 'turrets'>, id: string, yaw: number): void {
   const t = v.turrets.get(id);
-  if (t) t.rotation.y = yaw;
+  if (t) t.rotation.y = ((t.userData.mountYaw as number | undefined) ?? 0) + yaw;
 }
 
 /** Raises turret `id`'s gun by `pitch` radians (positive = up); an unknown id does nothing. */
@@ -334,13 +334,18 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
     group.userData.turretId = t.id;
     const chain = turretFrameChain(d, t.id);
     const parent = t.parent === null ? undefined : turrets.get(t.parent);
+    const frame = chain[chain.length - 1];
+    const ringX = Number.isFinite(t.ringX) ? t.ringX : 0;
     if (i === 0 && t.parent === null) {
-      group.position.set(0, deckY(d) ?? topOf([...d.hull.shape, ...(d.hull.upper ?? [])]), Number.isFinite(t.ringZ) ? t.ringZ : 0);
+      group.position.set(ringX, deckY(d) ?? topOf([...d.hull.shape, ...(d.hull.upper ?? [])]), Number.isFinite(t.ringZ) ? t.ringZ : 0);
     } else {
-      const own = chain[chain.length - 1]?.origin ?? [0, 0, 0];
-      const under = chain.length > 1 ? chain[chain.length - 2].origin : [0, 0, 0];
-      group.position.set(own[0] - under[0], own[1] - under[1], own[2] - under[2]);
+      // The ring centre in the parent's frame (the parent's group is turned, so its rotation carries this).
+      const o = frame?.offset ?? [0, 0, 0];
+      group.position.set(o[0], o[1], o[2]);
     }
+    const mountYaw = Number.isFinite(t.mountYaw) ? t.mountYaw : 0;
+    group.userData.mountYaw = mountYaw;
+    group.rotation.y = mountYaw;
     // Paint runs across the tank by hull-frame position.
     const at = chain.length ? new THREE.Vector3(...chain[chain.length - 1].origin) : group.position.clone();
     if (i === 0 && t.parent === null) at.copy(group.position);
