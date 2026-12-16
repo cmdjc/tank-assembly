@@ -42,7 +42,10 @@ export interface Running {
   ends: { front: { z: number; y: number }; rear: { z: number; y: number } };
 }
 
+export type GunType = 'cannon' | 'highVelocity' | 'howitzer' | 'autocannon';
+
 export interface Gun {
+  type: GunType;
   caliber: number;
   /** In calibers. */
   length: number;
@@ -178,7 +181,7 @@ export const LIMITS: Record<string, [number, number]> = {
   wheelCount: [3, 8],
   wheelRadius: [0.2, 0.55],
   trackWidth: [0.25, 0.8],
-  caliber: [20, 152],
+  caliber: [20, 305],
   gunLength: [20, 70],
   armor: [10, 200],
   mantlet: [10, 200],
