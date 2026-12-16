@@ -1,11 +1,11 @@
 import RAPIER from '@dimforge/rapier3d-compat';
-import { firstTurretId, turretFrameChain, turretOriginOf, turretsOf } from '../tank/turrets';
+import { firstTurretId, turretFrameChain, turretHeadingOf, turretOriginOf, turretsOf } from '../tank/turrets';
 import { coverLeft, SMOKE_SPECS } from '../tank/camo';
 import { concealment, type Concealment } from '../tank/concealment';
 import { computeStats, maxCaliber, turretPivot, turretTurnRate, type Stats } from '../tank/design';
 import { boundsOf, buildSolid, hullSolids, plateThickness, turretSolidById, turretSolidOf, type Solid } from '../tank/geometry';
 import { createDamageState, status as damageStatus, stepDamage, trackBoxes, HP, type DamageState, type TankStatus, type TrackBox } from '../tank/damage';
-import { createGuns, fireGun, fireTurrets, firstCover, muzzleOf, stepGuns, stepShells, STONE_DEPTH, type GunSlot, type GunState, type HitEvent, type Shell, type TurretRig } from './combat';
+import { createGuns, fireGun, fromTurretFrame, fireTurrets, firstCover, muzzleOf, stepGuns, stepShells, STONE_DEPTH, type GunSlot, type GunState, type HitEvent, type Shell, type TurretRig } from './combat';
 import { ammoSpec, engineSpec, fuelSpec, gunSpec } from '../tank/parts';
 import { runningLayout, TRACK_THICKNESS } from '../tank/running';
 import type { LevelDef } from '../tank/levels';
@@ -165,9 +165,9 @@ export function centreOfMass(d: Design, hull: Solid[], stats: Stats): V3 {
     sum = add(sum, scale(at, kg));
     total += kg;
   };
-  const plates = (s: Solid | null, armor: Armor, offset: V3): void => {
+  const plates = (s: Solid | null, armor: Armor, offset: V3, heading = 0): void => {
     for (const f of s?.faces ?? []) {
-      const centre = scale(f.verts.reduce<V3>(add, [0, 0, 0]), 1 / f.verts.length);
+      const centre = fromTurretFrame(scale(f.verts.reduce<V3>(add, [0, 0, 0]), 1 / f.verts.length), [0, 0, 0], heading);
       const mm = plateThickness(armor, f.cls);
       put(f.area * (mm / 1000) * STEEL, add(centre, offset));
     }
@@ -182,13 +182,15 @@ export function centreOfMass(d: Design, hull: Solid[], stats: Stats): V3 {
   );
   for (const turret of turretsOf(d)) {
     const origin = turretOriginOf(d, turret.id);
-    plates(turretSolidById(d, turret.id), turret.armor, origin);
+    const heading = turretHeadingOf(d, turret.id);
+    plates(turretSolidById(d, turret.id), turret.armor, origin, heading);
     put(gunSpec(turret.gun).mass, add(origin, [0, turret.gunY, 0]));
   }
   if (d.casemate) put(gunSpec(d.casemate.gun).mass, [0, d.casemate.y, max[2]]);
   for (const i of d.internals) {
     const spec = i.kind === 'engine' ? engineSpec(i) : i.kind === 'fuel' ? fuelSpec(i) : ammoSpec(i, maxCaliber(d));
-    put(spec.mass, i.mount !== 'hull' ? add(i.pos, turretsOf(d).some((x) => x.id === i.mount) ? turretOriginOf(d, i.mount) : pivot) : i.pos);
+    const onTurret = turretsOf(d).some((x) => x.id === i.mount);
+    put(spec.mass, i.mount === 'hull' ? i.pos : add(onTurret ? fromTurretFrame(i.pos, [0, 0, 0], turretHeadingOf(d, i.mount)) : i.pos, onTurret ? turretOriginOf(d, i.mount) : pivot));
   }
   // What is left of the total is the running gear, level with the wheel centres.
   put(Math.max(0, stats.mass - total), [0, min[1], (min[2] + max[2]) / 2]);
@@ -200,9 +202,8 @@ function buildRigs(d: Design): Map<string, TurretRig> {
   const rigs = new Map<string, TurretRig>();
   for (const t of d.turrets) {
     const frames = turretFrameChain(d, t.id);
-    const origin = frames[frames.length - 1]?.origin ?? [0, 0, 0];
-    const base = frames[frames.length - 2]?.origin ?? [0, 0, 0];
-    rigs.set(t.id, { id: t.id, parent: t.parent, offset: sub(origin, base), solid: turretSolidById(d, t.id), turnRate: turretTurnRate(d, t.id), chain: [] });
+    const offset = frames[frames.length - 1]?.offset ?? [0, 0, 0];
+    rigs.set(t.id, { id: t.id, parent: t.parent, offset, mountYaw: Number.isFinite(t.mountYaw) ? t.mountYaw : 0, solid: turretSolidById(d, t.id), turnRate: turretTurnRate(d, t.id), chain: [] });
   }
   for (const rig of rigs.values()) {
     const ids = turretFrameChain(d, rig.id).map((f) => f.turret.id);
@@ -253,7 +254,11 @@ export class SimTank {
       },
     };
   })();
-  /** Each turret's yaw (rad) relative to what it stands on (the hull or its parent turret), by turret id. */
+  /**
+   * Each turret's TRAVERSE yaw (rad), by turret id: its turning from its own heading (mountYaw), which
+   * is 0 at the start of a fight. The turret frame's rotation relative to what it stands on is
+   * `mountYaw + turretYaws[id]` (TurretRig.mountYaw).
+   */
   readonly turretYaws: Record<string, number> = {};
   /** The first turret's yaw (rad); 0 without a turret. */
   get turretYaw(): number {
@@ -494,9 +499,12 @@ export class SimTank {
     return canSee(this.eyes(open), target.visiblePoints(), this.lineBlocked, this.concealmentOf(target));
   }
 
-  /** A turret's bearing relative to the hull: its own yaw plus those of the turrets under it; 0 for an unknown id. */
+  /**
+   * A turret's bearing relative to the hull: the mountYaw and traverse yaw of it and of the turrets
+   * under it, summed (the way its gun points); 0 for an unknown id.
+   */
   turretWorldYaw(id: string): number {
-    return (this.turretRigs.get(id)?.chain ?? []).reduce((sum, r) => sum + (this.turretYaws[r.id] ?? 0), 0);
+    return (this.turretRigs.get(id)?.chain ?? []).reduce((sum, r) => sum + r.mountYaw + (this.turretYaws[r.id] ?? 0), 0);
   }
 
   /** Fires every ready turret gun at once (each reloads on its own); true if any fired. */
