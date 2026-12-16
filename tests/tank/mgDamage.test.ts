@@ -79,10 +79,21 @@ describe('resolveMgHit', () => {
     expect(s.parts.v1).toBeCloseTo(PART_HP - PART_HP / 25);
   });
 
-  it('the same slit with a closed hatch takes none; closed armored optics take none', () => {
+  it('a slit has no cover: it takes PART_HP/25 with hatches closed and open', () => {
     const d = withParts(slit());
-    const s = createDamageState(d);
-    expect(resolveMgHit(d, s, { ...hullFaceAt(d), solid: 'hull' }, spec, never).partDamage).toBe(0);
+    for (const open of [false, true]) {
+      const s = createDamageState(d);
+      s.open = open;
+      expect(resolveMgHit(d, s, { ...hullFaceAt(d), solid: 'hull' }, spec, never).partDamage).toBeCloseTo(PART_HP / 25);
+    }
+  });
+
+  it('a visor takes PART_HP/25 only with hatches open; closed armored optics take none', () => {
+    const d = withParts({ ...slit('vz'), type: 'visor' } as Part);
+    const sv = createDamageState(d);
+    expect(resolveMgHit(d, sv, { ...hullFaceAt(d), solid: 'hull' }, spec, never).partDamage).toBe(0);
+    sv.open = true;
+    expect(resolveMgHit(d, sv, { ...hullFaceAt(d), solid: 'hull' }, spec, never).partDamage).toBeCloseTo(PART_HP / 25);
     const armored: Part = { id: 'a1', kind: 'sight', type: 'armored', scale: 1, gun: 't1', magnification: 1, mount: { body: 'hull', pos: [0, 1, 1], normal: [0, 0, 1] } };
     const d2 = withParts(armored);
     const s2 = createDamageState(d2);
