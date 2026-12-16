@@ -60,6 +60,7 @@ Fight:
 | Mouse | Aim every gun at the 3D point under the cursor (an enemy hull, the ground, a stone or a wall). Ground and cover between the camera and your own tank are ignored |
 | Left click | Fire every turret gun that is ready (the hull gun if the tank has no turret). Each gun reloads on its own |
 | Right click or Space | Fire the hull gun and every sponson gun that is ready |
+| F (hold) | Fire every machine gun that has rounds, each at its own rate. Letting go stops the fire at once |
 | 1 | Chase view, from behind and above the tank |
 | 2 | Driver's viewport |
 | 3 | Commander's cupola |
@@ -91,7 +92,7 @@ Builder:
 - Camouflage tab: paint pattern, colours and pattern size; foliage bunches to drag over the armor (select one for its size, or remove it); nets for the hull, turret or both; smoke launchers.
 - Internals tab: add parts, pick one, set its sliders and position, "Turn 90°" lays it along or across the tank; Delete removes the selected part.
 - Ctrl+Z / Ctrl+Y (or the Undo and Redo buttons): one drag or slider gesture is one step.
-- Five save slots (pick a number, then Save or Load) keep designs in localStorage. Saves are versioned: a design saved before multiple turrets existed loads with its single turret as the first one (`t1`). Preset buttons: Scout, Assault gun (which has hull cheeks), Lee.
+- Five save slots (pick a number, then Save or Load) keep designs in localStorage. Saves are versioned: a design saved before multiple turrets existed loads with its single turret as the first one (`t1`). Preset buttons: Scout, Assault gun (which has hull cheeks), Lee, Mark V, Mark V (female).
 
 ## How building works
 
@@ -152,6 +153,16 @@ A heavy, slow tank in the mould of the First World War rhomboids. The builder's 
 - **Raised cab:** the Superstructure tab's block on the roof, rear half of the hull, with the commander's cupola on top. Parts can be mounted on it like on any other armor.
 - A design with sponsons and no turret or hull gun is valid.
 
+## Machine guns
+
+A machine gun cannot hurt armor: a bullet of 7 to 15 mm penetrates at most 7.5 mm, and the thinnest plate you can build is 10 mm. What it can do is strip a tank of its soft spots. Hold **F** and every machine gun that has rounds fires, each at its own rate (about 12 rounds a second for a 7.7 mm gun, 9 for a 14.5 mm one, with a little spread). Left click, right click and Space do not fire them, and enemy tanks do not carry any.
+
+- **Mounts:** a gun of kind machine gun can replace the gun in a **sponson** or the **hull gun** (the class selector in the Hull gun tab), sit as a **bow gun** on the front plate beside the hull gun (plus or minus 25 degrees), swing on a pintle in a **cupola** (all the way round, pitch -10 to +60 degrees; Optics tab), sit **coaxially** beside a turret's main gun (aims exactly as it does; Turret tab) or be the whole gun of a **heavy-MG turret** (the Turret tab's class selector, 7 to 15 mm). A heavy-MG turret does not fire on left click.
+- **What they hurt:** per bullet, a slit or a visor and anything on an open hatch loses a twenty-fifth of its hit points, so a slit goes blind after about 25 hits; a periscope or a sight loses a hundredth, so it takes a long burst; a bullet through foliage or a net knocks it off now and then (the unditching beam never); a track takes a small chip each time.
+- **What they cannot hurt:** armor, the engine, fuel, ammunition and every other internal part, and guns. Shut hatches and armoured optics are armor.
+- **Ammunition box:** an internal part (Internals tab, **mgbox**, 100 to 2000 rounds, about 0.03 kg a round). All machine guns draw on one pool made of all the boxes, shown as "MG rounds"; a destroyed box takes its share. A machine gun with no box does nothing, and the builder says so. A tank whose guns are all machine guns needs no shell rack.
+- **Mark V (female):** the Mark V hull, wrap tracks, cab and beam with no cannon: a 7.7 mm machine gun in each sponson, one at the bow and a box of 1000 rounds. About 11.6 t, 8.6 m/s and a good deal cheaper than the male; it cannot hurt a tank, only blind one, so it needs a partner or a very patient crew.
+
 ## How damage works
 
 - A shell leaves at 300 + 4 x barrel length m/s (longer guns are faster) and flies nearly flat: it drops under 1 m in 500 m, and gun elevation makes up for that when you or the AI aim at a point. Nobody leads a moving target for you. It hits the first thing it crosses, using the same solids that are drawn. It never hits its own tank or a friend. Ground, hills, stones and walls stop it; it passes through trees and knocks them over.
@@ -204,6 +215,7 @@ docs/           design specs and implementation plans
 
 ## Known limitations
 
+- Machine guns are for the player only, there is no infantry, and a comeback refills shells but not machine gun rounds.
 - No curved armor, shell types, individual crew members, night or radios, no more than 4 turrets or more than one hull gun, and designs saved by the old grid builder are not read.
 - The AI does not path-find; it drives toward you, so walls and stones are kept off the straight lines from your start to the enemies.
 - The arena ends 480 m from the middle for tanks (a tank that leaves it is put back).

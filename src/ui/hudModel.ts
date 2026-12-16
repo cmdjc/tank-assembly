@@ -163,7 +163,8 @@ export function componentRows(d: Design, s: DamageState): CompRow[] {
   row('fuel', 'Fuel', fuelFraction, `${litres.toFixed(0)} L (${pct}%)`, fuelState === 'ok' && s.leaks.length > 0 ? 'damaged' : fuelState);
 
   const rounds = Math.max(0, Math.floor(s.ammo));
-  row('ammo', 'Ammo', s.exploded ? 0 : worst(d, s, 'ammo'), `${rounds} rounds`);
+  // An all-MG tank carries no shells, so it has no shell row.
+  if (d.internals.some((i) => i.kind === 'ammo')) row('ammo', 'Ammo', s.exploded ? 0 : worst(d, s, 'ammo'), `${rounds} rounds`);
   if (mgGunsOf(d).length || d.internals.some((i) => i.kind === 'mgbox')) {
     const left = Math.max(0, Math.floor(s.mgAmmo));
     row('mgAmmo', 'MG rounds', left < 1 || s.exploded ? 0 : worst(d, s, 'mgbox'), `${left}`);
