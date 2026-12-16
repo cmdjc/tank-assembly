@@ -2,11 +2,11 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { firstTurretId, sponsonSlot, sponsonsOf, turretFrameChain, turretHeadingOf, turretOriginOf, turretsOf } from '../tank/turrets';
 import { beamLeft, coverLeft, SMOKE_SPECS } from '../tank/camo';
 import { BEAM } from '../tank/design';
-import { concealment, type Concealment } from '../tank/concealment';
+import { concealment, CONCEALMENT, type Concealment } from '../tank/concealment';
 import { computeStats, maxRoundSize, turretPivot, turretTurnRate, type Stats } from '../tank/design';
 import { boundsOf, buildSolid, hullSolids, plateThickness, sponsonSolid, turretSolidById, turretSolidOf, type Solid } from '../tank/geometry';
 import { createDamageState, status as damageStatus, stepDamage, trackBoxes, HP, type DamageState, type TankStatus, type TrackBox } from '../tank/damage';
-import { createGuns, fireGun, fireMgs, fireSponsons, fireTurrets, firstCover, fromTurretFrame, muzzleOf, stepGuns, stepShells, STONE_DEPTH, type GunSlot, type GunState, type HitEvent, type Shell, type TurretRig } from './combat';
+import { AMBUSH_BONUS, AMBUSH_MIN_AMOUNT, AMBUSH_REARM, createGuns, fireGun, fireMgs, fireSponsons, fireTurrets, firstCover, fromTurretFrame, muzzleOf, stepGuns, stepShells, STONE_DEPTH, type GunSlot, type GunState, type HitEvent, type Shell, type TurretRig } from './combat';
 import { ammoSpec, BOW_GUN_X, COAX_X, engineSpec, fuelSpec, gunSpec, isMg, mgBoxSpec, mgSpec } from '../tank/parts';
 import { stepBullets, type Bullet, type MgHitEvent } from './bullets';
 import { mulberry32 } from '../tank/scenery';
@@ -318,6 +318,15 @@ export class SimTank {
   readonly turretTurnRate: number;
   /** SimWorld.time up to which a shot gives this tank away. */
   revealedUntil = -Infinity;
+  /** Seconds standing still (decays twice as fast while moving), for adaptive paint. */
+  stillFor = 0;
+  /** Seconds since an enemy last saw this tank or it last fired; a fresh tank starts armed for an ambush. */
+  unseenFor = AMBUSH_REARM;
+  /** Sneaking (Task 4 adds the controls). */
+  sneak = false;
+  sneaking(): boolean {
+    return this.sneak;
+  }
   /** SimWorld.time of the last shell that struck this tank or its foliage. */
   hitAt = -Infinity;
   /** Smoke salvos left. */
@@ -690,6 +699,7 @@ export class SimTank {
   /** @internal called by SimWorld before each physics step. */
   applyForces(dt: number): void {
     this.smokeCooldown = Math.max(0, this.smokeCooldown - dt);
+    this.stillFor = this.motion() < CONCEALMENT.STILL_SPEED ? this.stillFor + dt : Math.max(0, this.stillFor - 2 * dt);
     const body = this.body;
     const { pos, quat } = this.pose();
     const lv = body.linvel();
@@ -1007,10 +1017,17 @@ export class SimWorld {
   spawnTank(d: Design, pos: V3, team: 'player' | 'enemy'): SimTank {
     const t = new SimTank(this.rapier, `tank-${this.nextId++}`, d, pos, team, () => this.terrain);
     t.spawnShell = (s) => {
+      // An ambush is judged before this shot gives the tank away.
+      if (this.ambushes(t)) {
+        s.damage *= AMBUSH_BONUS;
+        s.ambush = true;
+      }
+      t.unseenFor = 0;
       this.shells.push(s);
       t.revealedUntil = this.time + SPOTTING.REVEAL_SECONDS;
     };
     t.spawnBullet = (b) => {
+      t.unseenFor = 0;
       this.bullets.push(b);
       t.revealedUntil = this.time + SPOTTING.REVEAL_SECONDS;
     };
@@ -1087,6 +1104,13 @@ export class SimWorld {
    * How concealed `target` is from `observer`; without one, all round, which is what the fight screen can
    * show without giving an enemy's position away.
    */
+  /** Whether a shell `shooter` fires now is an ambush (see AMBUSH_BONUS). */
+  private ambushes(shooter: SimTank): boolean {
+    if (this.time < shooter.revealedUntil || shooter.unseenFor < AMBUSH_REARM) return false;
+    if (this.tanks.some((e) => e.team !== shooter.team && !e.dead && this.sees(e, shooter))) return false;
+    return this.concealment(shooter).amount >= AMBUSH_MIN_AMOUNT;
+  }
+
   concealment(target: SimTank, observer?: SimTank): Concealment {
     let eye: V3 | null = null;
     if (observer) {
@@ -1099,10 +1123,14 @@ export class SimWorld {
         pos: target.pose().pos,
         motion: target.motion(),
         revealed: this.time < target.revealedUntil,
+        sneak: target.sneaking(),
+        stillFor: target.stillFor,
+        knocked: target.damage.knocked,
         ...coverLeft(target.design, target.damage.knocked),
       },
       eye,
       this,
+      (x, z) => this.terrain.heightAt(x, z),
     );
   }
 
@@ -1235,6 +1263,10 @@ export class SimWorld {
       this.time += h;
       for (const c of this.smoke) c.age += h;
       this.smoke = this.smoke.filter((c) => c.age < SMOKE.LIFE);
+      for (const t of this.tanks) {
+        const seen = this.tanks.some((e) => e.team !== t.team && !e.dead && this.sees(e, t));
+        t.unseenFor = seen ? 0 : t.unseenFor + h;
+      }
       for (const t of this.tanks) {
         if (t.lookIn-- > 0) continue;
         t.lookIn = LOOK_TICKS - 1;

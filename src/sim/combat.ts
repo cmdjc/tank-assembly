@@ -1,6 +1,6 @@
 import { SHELL_GRAVITY, shellDrop } from '../tank/ballistics';
 import { bowSlot, isSponsonSlot, coaxSlot, cupolaSlot, parseCoaxSlot, parseCupolaSlot, sponsonSlot, sponsonsOf, turretSlot } from '../tank/turrets';
-import { BEAM_ID, beamLeft, coverLeft, foliageSphere, netId, netParts, type NetPart } from '../tank/camo';
+import { BEAM_ID, beamLeft, coverLeft, foliageSphere, MUD_ID, netId, netParts, SKIRTS_ID, type NetPart } from '../tank/camo';
 import { applyShell, enterTank, HP, hitGun, hitPart, hitTrack, penetrate, type Entry } from '../tank/damage';
 import { boundsOf, raySolid, raySolids, sponsonSolid, type Face, type Solid } from '../tank/geometry';
 import { partArmor } from '../tank/optics';
@@ -56,6 +56,13 @@ export interface Cover {
   obstacles: readonly StaticBoxInfo[];
 }
 
+/** A shell fired by a concealed, unseen tank does this much more damage (penetration is unchanged). */
+export const AMBUSH_BONUS = 1.5;
+/** The all-round concealment amount a tank needs for an ambush. */
+export const AMBUSH_MIN_AMOUNT = 0.2;
+/** Seconds unseen before a tank that has fired can ambush again. */
+export const AMBUSH_REARM = 6;
+
 export interface Shell {
   pos: V3;
   vel: V3;
@@ -66,6 +73,8 @@ export interface Shell {
   damage: number;
   caliber: number;
   age: number;
+  /** Fired from ambush: `damage` already carries AMBUSH_BONUS. */
+  ambush?: boolean;
 }
 
 export interface HitEvent {
@@ -89,6 +98,8 @@ export interface HitEvent {
   part?: string;
   /** Foliage (by id) and nets (camo.ts netId) this shell knocked off, if any. */
   knocked?: string[];
+  /** The shell was an ambush shot. */
+  ambush?: boolean;
 }
 
 /** One turret as the sim sees it: where it stands, its solid and its place in the chain. */
@@ -302,7 +313,15 @@ export function resolveHit(target: SimTank, a: V3, b: V3, shell: Shell, rng: () 
     ...(struckTurret && { turret: struckTurret }),
     ...(struckSponson && { solid: struckSponson }),
     ...(knocked.length && { knocked }),
+    ...(shell.ambush && { ambush: true }),
   });
+  // Any shell that strikes the tank knocks its mud off; one that strikes a track, its skirts.
+  const strikeMud = (id: string, fitted: boolean | undefined): void => {
+    if (!fitted || state.knocked.includes(id)) return;
+    state.knocked.push(id);
+    knocked.push(id);
+  };
+  strikeMud(MUD_ID, d.mud);
   /** A part has been got through: from here on the hit is a penetration, whatever follows. */
   let through = false;
   let penetration = shell.penetration;
@@ -310,6 +329,7 @@ export function resolveHit(target: SimTank, a: V3, b: V3, shell: Shell, rng: () 
   for (const pick of picks) {
     const local = lerp3(la, lb, pick.t);
     if (pick.kind === 'track') {
+      strikeMud(SKIRTS_ID, d.skirts);
       damaged.push(...hitTrack(state, pick.side, shell));
       return event(through ? 'penetrated' : 'track');
     }
