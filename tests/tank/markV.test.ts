@@ -4,6 +4,7 @@ import { LEVELS, type LevelDef } from '../../src/tank/levels';
 import { casematePreset, markVPreset, scoutPreset } from '../../src/tank/presets';
 import { parseDesign } from '../../src/tank/storage';
 import { sponsonsOf } from '../../src/tank/turrets';
+import { LIMITS } from '../../src/tank/types';
 import { playLevel } from '../helpers/harness2';
 
 describe('a tank with only sponson guns', () => {
@@ -32,6 +33,17 @@ describe('markVPreset', () => {
   it('round-trips through storage', () => {
     const d = markVPreset();
     expect(parseDesign(JSON.parse(JSON.stringify(d)))).toEqual(d);
+  });
+
+  it('sponsons stick out 1.1 m and the limits allow up to 1.6', () => {
+    expect(sponsonsOf(markVPreset()).every((s) => s.bulge === 1.1)).toBe(true);
+    expect(LIMITS.sponsonBulge).toEqual([0.3, 1.6]);
+    const d = markVPreset();
+    d.sponsons = sponsonsOf(d).map((s) => ({ ...s, bulge: 1.6 }));
+    expect(validate(d)).toEqual([]);
+    d.sponsons = sponsonsOf(d).map((s) => ({ ...s, bulge: 1.7 }));
+    expect(validate(d).some((e) => /bulge/i.test(e))).toBe(true);
+    expect(parseDesign(JSON.parse(JSON.stringify({ ...d, sponsons: sponsonsOf(d).map((s) => ({ ...s, bulge: 9 })) })))!.sponsons![0].bulge).toBe(1.6);
   });
 
   it('has two sponson guns and a beam and wrap tracks', () => {
