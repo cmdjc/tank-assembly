@@ -102,7 +102,7 @@ export function samples(clip: Clip, rate: number, channel: number) {
 
 export function soundtrack() {
   const ctx = typeof AudioContext === 'undefined' ? null : new AudioContext();
-  if (!ctx) return { resume() {}, drive() {}, boom() {}, burst() {}, impact() {}, hiss() {}, chime() {}, dispose() {} };
+  if (!ctx) return { resume() {}, drive() {}, boom() {}, burst() {}, impact() {}, hiss() {}, click() {}, chime() {}, dispose() {} };
   const master = ctx.createGain();
   const limiter = ctx.createDynamicsCompressor();
   limiter.threshold.value = -9;
@@ -175,6 +175,19 @@ export function soundtrack() {
     },
     hiss() {
       clipSource('hiss', 0.31);
+    },
+    /** A short soft tick, for toggles. */
+    click() {
+      const wave = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const t = ctx.currentTime;
+      wave.frequency.value = 320;
+      gain.gain.setValueAtTime(0, t);
+      gain.gain.linearRampToValueAtTime(0.1, t + 0.005);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.07);
+      wave.connect(gain).connect(master);
+      wave.start(t);
+      wave.stop(t + 0.07);
     },
     chime(n: number) {
       for (let i = 0; i < n; i++) {
