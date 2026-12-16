@@ -103,3 +103,43 @@ describe('no gear, no sneak', () => {
     expect(t.flashRange).toBe(1000);
   });
 });
+
+describe('ambush damage on real shells', () => {
+  it('the first shell of a hidden unseen shooter does AMBUSH_BONUS x the damage of a re-fire, same penetration', async () => {
+    const d: Design = casematePreset();
+    const ground = hexOfLinear(groundColor(new Terrain(), 0, 0));
+    d.paint = { pattern: 'blotches', colors: [ground, ground + 0x020202], scale: 1 };
+    d.nets = 'hull';
+    d.foliage = Array.from({ length: 12 }, (_, i) => ({ id: `f${i}`, kind: 'foliage', scale: 1, mount: { body: 'hull', pos: [0, 1, 0], normal: [0, 1, 0] } }));
+    const w = await createWorld();
+    const a = w.spawnOnGround(d, [0, 0, 0], 'player');
+    const b = w.spawnOnGround(scoutPreset(), [0, 0, 100], 'enemy');
+    for (const id of Object.keys(b.damage.parts)) b.damage.parts[id] = 0;
+    run(w, 1);
+    expect(w.sees(b, a)).toBe(false);
+    expect(w.concealment(a).amount).toBeGreaterThanOrEqual(0.2);
+    const events: HitEvent[] = [];
+    const shells: { damage: number; penetration: number; ambush?: boolean }[] = [];
+    const shoot = (): void => {
+      a.guns[0].reload = 0;
+      a.ammo = 10;
+      const n = w.shells.length;
+      a.aimTarget = [b.pose().pos[0], b.pose().pos[1] + 0.8, b.pose().pos[2]];
+      expect(a.fire(a.guns[0].slot)).toBe(true);
+      const s = w.shells[w.shells.length - 1];
+      expect(w.shells.length).toBe(n + 1);
+      shells.push({ damage: s.damage, penetration: s.penetration, ambush: s.ambush });
+      for (let i = 0; i < 60 * 3 && events.length < shells.length; i++) {
+        w.step(DT);
+        events.push(...w.stepCombat(DT).filter((h) => h.target === b.uid));
+      }
+    };
+    shoot();
+    shoot();
+    expect(events.length).toBe(2);
+    expect(events[0].ambush).toBe(true);
+    expect(events[1].ambush).toBeFalsy();
+    expect(shells[0].damage).toBeCloseTo(shells[1].damage * AMBUSH_BONUS, 6);
+    expect(shells[0].penetration).toBe(shells[1].penetration);
+  });
+});
