@@ -101,8 +101,12 @@ function cheek<K extends 'cheek' | 'upperCheek'>(key: K, v: unknown): Partial<Re
   return { [key]: { depth: num(r.depth, 'cheekDepth'), width: num(r.width, 'cheekWidth') } } as Record<K, Cheek>;
 }
 
+/** Only 'mg' is a known kind; anything else loads as a cannon. */
 function gun(v: unknown): Gun {
   const r = rec(v);
+  if (r.kind === 'mg') {
+    return { kind: 'mg', caliber: num(r.caliber, 'mgCaliber'), length: num(r.length, 'gunLength'), mantlet: num(r.mantlet, 'mantlet') };
+  }
   return { caliber: num(r.caliber, 'caliber'), length: num(r.length, 'gunLength'), mantlet: num(r.mantlet, 'mantlet') };
 }
 
@@ -195,11 +199,13 @@ function internal(v: unknown, seen: Set<string>, turretIds: ReadonlySet<string>,
   const r = rec(v);
   const where = renamed(r.mount, old);
   const base = { id: id(r.id, seen), pos: vec(r.pos, POS_LIMIT), axis: oneOf(r.axis, ['x', 'z'] as const), mount: where === 'hull' || (typeof where === 'string' && turretIds.has(where)) ? where : bad() };
-  switch (oneOf(r.kind, ['engine', 'fuel', 'ammo'] as const)) {
+  switch (oneOf(r.kind, ['engine', 'fuel', 'ammo', 'mgbox'] as const)) {
     case 'engine':
       return { ...base, kind: 'engine', cylinders: num(r.cylinders, 'cylinders', true), bore: num(r.bore, 'bore'), stroke: num(r.stroke, 'stroke') };
     case 'fuel':
       return { ...base, kind: 'fuel', length: num(r.length, 'fuelLength'), radius: num(r.radius, 'fuelRadius') };
+    case 'mgbox':
+      return { ...base, kind: 'mgbox', rounds: num(r.rounds, 'mgRounds', true) };
     default:
       return { ...base, kind: 'ammo', rounds: num(r.rounds, 'rounds', true) };
   }
@@ -247,7 +253,12 @@ function sponson(v: unknown): Sponson {
     z: clampLimit(r.z, 'sponsonZ'),
     y: clampLimit(r.y, 'sponsonY'),
     bulge: clampLimit(r.bulge, 'sponsonBulge'),
-    gun: { caliber: clampLimit(g.caliber, 'caliber'), length: clampLimit(g.length, 'gunLength'), mantlet: clampLimit(g.mantlet, 'mantlet') },
+    gun: {
+      ...(g.kind === 'mg' && { kind: 'mg' as const }),
+      caliber: clampLimit(g.caliber, g.kind === 'mg' ? 'mgCaliber' : 'caliber'),
+      length: clampLimit(g.length, 'gunLength'),
+      mantlet: clampLimit(g.mantlet, 'mantlet'),
+    },
     armor: clampLimit(r.armor, 'armor'),
   };
 }
