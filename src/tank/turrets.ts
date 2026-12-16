@@ -30,6 +30,8 @@ export interface TurretFrame {
   turret: Turret;
   /** The turret's ring centre in the hull frame (turret yaw is not applied). */
   origin: V3;
+  /** Where the ring centre stands in the parent's frame (traverse yaw 0 of the parent's own turning): (ringX, roof height, ringZ). */
+  offset: V3;
   /** Cumulative mountYaw of this turret and the turrets under it (traverse yaw 0), radians. */
   heading: number;
 }
@@ -57,7 +59,7 @@ export function turretFrameChain(d: Design, id: string): TurretFrame[] {
     const s = Math.sin(parentHeading);
     const origin: V3 = [base[0] + x * c + z * s, base[1] + finiteOr(roof?.y, 0), base[2] - x * s + z * c];
     const heading = parentHeading + finiteOr(turret.mountYaw, 0);
-    frames.push({ turret, origin, heading });
+    frames.push({ turret, origin, offset: [x, finiteOr(roof?.y, 0), z], heading });
     base = origin;
     parentHeading = heading;
   });
