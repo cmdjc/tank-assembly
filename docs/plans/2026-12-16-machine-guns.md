@@ -14,7 +14,7 @@ Branch: `feat/machine-guns`. Status: not started.
 - [x] Task 1: MG data model: gun kind, spec, ammo box, storage, stats
 - [x] Task 2: MG mounts in the data: bow, cupola, coax, heavy-MG turret, sponson/casemate MG
 - [x] Task 3: MG sim: bullets, held fire, MG ammo, arcs
-- [ ] Task 4: MG hit rules and damage: soft spots only
+- [x] Task 4: MG hit rules and damage: soft spots only
 - [x] Task 5: MG rendering
 - [x] Task 6: Builder: MG mounts, ammo box, class choice
 - [ ] Task 7: Fight UI: F key, HUD, rings, ammo, sound
@@ -116,6 +116,8 @@ Note (Task 3 merged): `src/sim/bullets.ts`: `Bullet`, `MgSpec`, `MgHitEvent { sh
 - [ ] **Step 3: Implement** `resolveMgHit` and wire it into the bullet step; the sim calls it with `Math.random`-free seeded rng from the world (follow how existing hits get randomness).
 - [ ] **Step 4: Run** `npm run typecheck && npm test`; PASS; refactor.
 - [ ] **Step 5: Commit** `feat: machine gun soft-spot damage`.
+
+Note (Task 4 merged): `src/tank/mgDamage.ts`: pure `resolveMgHit(design, state, hit, spec, rng): MgResult`, `applyMgResult(state, res)`, `softSpotDamage(part, open)`, `MG_KNOCK_CHANCE`, `SLIT_DAMAGE`, `OPTIC_DAMAGE`, `TRACK_CHIP`. A slit has no cover so it is always exposed; a visor and other covered parts take damage only while `state.open`. `MgHitEvent` gained optional `partId`, `partDamage`, `knocked`, `trackChip`; `solid` may be `track:left|right` or `foliage`. `status().canFire` has keys `bow`, `cupola:<id>`, `coax:<id>`; `alive` counts MGs with ammo; `mgAmmo` is clamped to living `mgbox` rounds. Known quirk: the bow gun aims by the hull, not by `aimAt`.
 
 ## Task 5: MG rendering
 
