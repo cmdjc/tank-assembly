@@ -1275,7 +1275,7 @@ export function mountBuilder(
     const mud = gearToggle(body, 'mud', 'Coat the tank in mud and dust', describeMud(), () => !!model.design.mud, (on) => void model.setMud(on));
 
     make('h3', body, '', 'Decoys');
-    make('p', body, 'tk-note', 'Press X in a fight to drop a dummy tank ahead of you. Enemies hear and see it as you.');
+    make('p', body, 'tk-note', 'Press X in a fight to drop a dummy tank ahead of you. Enemies that can see it come to investigate it instead of you; it is not a target and does not last long.');
     const decoy = choices(
       'decoy',
       (Object.keys(DECOY_SPECS) as DecoyType[]).map((t): [DecoyType, string] => [t, DECOY_SPECS[t].name]),
