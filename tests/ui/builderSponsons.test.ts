@@ -38,6 +38,21 @@ describe('addSponson', () => {
     expect(m.addSponson('left')).toBe(false);
     expect(JSON.stringify(m.design)).toBe(before);
   });
+  it('searches fast: a hull with no room and a stock hull each finish in under 1.5 s', () => {
+    const d = leePreset();
+    const squash = (shape: typeof d.hull.shape) => shape.map((p) => ({ ...p, z: p.z * 0.1 }));
+    d.hull.shape = squash(d.hull.shape);
+    if (d.hull.upper) d.hull.upper = squash(d.hull.upper);
+    const [none, stock] = [new BuilderModel(d), new BuilderModel(leePreset())];
+    let t0 = performance.now();
+    expect(none.addSponson('left')).toBe(false);
+    const tNone = performance.now() - t0;
+    t0 = performance.now();
+    expect(stock.addSponson('left')).toBe(true);
+    const tStock = performance.now() - t0;
+    expect(tNone).toBeLessThan(1500);
+    expect(tStock).toBeLessThan(1500);
+  });
   it('is one undo step', () => {
     const m = new BuilderModel(leePreset());
     m.addSponson('right');

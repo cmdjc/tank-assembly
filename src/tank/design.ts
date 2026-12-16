@@ -531,6 +531,13 @@ function checkSponsons(errors: string[], d: Design, hull: Solid[]): void {
   }
 }
 
+/** Just the sponson problems of `validate(d)`, without the rest of the checks (cheap enough to search with). */
+export function sponsonErrors(d: Design): string[] {
+  const errors: string[] = [];
+  checkSponsons(errors, d, hullSolids(d));
+  return errors;
+}
+
 /** One sentence per problem; an empty list means the design is valid. */
 export function validate(d: Design): string[] {
   const errors: string[] = [];
