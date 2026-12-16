@@ -41,7 +41,7 @@ describe('internals, turret and hull gun in the model', () => {
     const m = new BuilderModel(noInternals(leePreset()));
     const id = m.addInternal('ammo', 'turret')!;
     expect(id).not.toBeNull();
-    expect(m.design.internals.find((i) => i.id === id)!.mount).toBe('turret');
+    expect(m.design.internals.find((i) => i.id === id)!.mount).toBe('t1');
     expect(problems(m, id)).toEqual([]);
     expect(m.addInternal('engine', 'turret')).toBeNull();
     expect(new BuilderModel(noInternals(casematePreset())).addInternal('ammo', 'turret')).toBeNull();
@@ -75,18 +75,18 @@ describe('internals, turret and hull gun in the model', () => {
 
   it('adds a turret that fits and removes it with its internals', () => {
     const m = new BuilderModel(casematePreset());
-    expect(m.design.turret).toBeNull();
+    expect(m.design.turrets).toEqual([]);
     m.setTurret(true);
-    expect(m.design.turret).not.toBeNull();
+    expect(m.design.turrets).not.toEqual([]);
     expect(m.errors()).toEqual([]);
     m.addInternal('ammo', 'turret');
-    expect(m.design.internals.some((i) => i.mount === 'turret')).toBe(true);
+    expect(m.design.internals.some((i) => i.mount !== 'hull')).toBe(true);
     m.setTurret(false);
-    expect(m.design.turret).toBeNull();
-    expect(m.design.internals.some((i) => i.mount === 'turret')).toBe(false);
+    expect(m.design.turrets).toEqual([]);
+    expect(m.design.internals.some((i) => i.mount !== 'hull')).toBe(false);
     m.undo();
-    expect(m.design.turret).not.toBeNull();
-    expect(m.design.internals.some((i) => i.mount === 'turret')).toBe(true);
+    expect(m.design.turrets).not.toEqual([]);
+    expect(m.design.internals.some((i) => i.mount !== 'hull')).toBe(true);
   });
 
   it('adding what exists or removing what is missing changes nothing', () => {
@@ -114,7 +114,7 @@ describe('internals, turret and hull gun in the model', () => {
   it('adds a turret to every preset hull without a ring error', () => {
     for (const make of [scoutPreset, leePreset, casematePreset]) {
       const d = make();
-      d.turret = null;
+      d.turrets = [];
       d.internals = d.internals.filter((i) => i.mount === 'hull');
       const m = new BuilderModel(d);
       m.setTurret(true);

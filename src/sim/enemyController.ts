@@ -11,6 +11,7 @@ import {
   type AiView,
   type Sighting,
 } from '../tank/ai';
+import { slotConfig } from './combat';
 import { boundsOf } from '../tank/geometry';
 import { gunSpec } from '../tank/parts';
 import type { V3 } from '../tank/types';
@@ -162,7 +163,8 @@ export class EnemyController {
     for (const g of tank.guns) {
       const m = tank.muzzle(g.slot);
       if (!m) continue;
-      const cfg = g.slot === 'turret' ? tank.design.turret!.gun : tank.design.casemate!.gun;
+      const cfg = slotConfig(tank.design, g.slot);
+      if (!cfg) continue;
       guns.push({
         slot: g.slot,
         shellSpeed: gunSpec(cfg).shellSpeed,
@@ -252,7 +254,7 @@ export class EnemyController {
     this.drive(dt, a);
     const c = hullCentre(target);
     tank.aimAt([c[0] + this.offset[0], c[1] + this.offset[1], c[2] + this.offset[2]]);
-    if (a.fire.turret) tank.fire('turret');
+    if (a.fire.turret) tank.fireTurrets();
     if (a.fire.casemate) tank.fire('casemate');
   }
 

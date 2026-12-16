@@ -57,13 +57,13 @@ describe('design geometry', () => {
 
   it('takes the largest caliber for ammo', () => {
     const d = leePreset();
-    expect(maxCaliber(d)).toBe(Math.max(d.turret!.gun.caliber, d.casemate!.gun.caliber));
+    expect(maxCaliber(d)).toBe(Math.max(d.turrets[0].gun.caliber, d.casemate!.gun.caliber));
   });
 
   it('puts the turret pivot on the deck', () => {
     const d = scoutPreset();
     expect(deckY(d)).toBeCloseTo(1);
-    expect(turretPivot(d)).toEqual([0, deckY(d), d.turret!.ringZ]);
+    expect(turretPivot(d)).toEqual([0, deckY(d), d.turrets[0].ringZ]);
     expect(deckY(casematePreset())).toBeNull();
     expect(turretPivot(casematePreset())).toBeNull();
   });
@@ -88,9 +88,9 @@ describe('presets', () => {
     expect(validate(d)).toEqual([]);
     const s = computeStats(d);
     expect(s.cost).toBeLessThanOrEqual(cap);
-    expect(!!d.turret).toBe(turret);
+    expect(d.turrets.length > 0).toBe(turret);
     expect(!!d.casemate).toBe(casemate);
-    expect(s.guns.map((g) => g.slot)).toEqual([...(turret ? ['turret'] : []), ...(casemate ? ['casemate'] : [])]);
+    expect(s.guns.map((g) => g.slot)).toEqual([...(turret ? ['t1'] : []), ...(casemate ? ['casemate'] : [])]);
     expect(new Set(d.internals.map((i) => i.id)).size).toBe(d.internals.length);
   });
 
@@ -140,7 +140,7 @@ describe('computeStats', () => {
     expect(s.fuel).toBeCloseTo(litres);
     expect(s.range).toBeCloseTo((litres / e.burn) * s.topSpeed);
     expect(s.ammo).toBe(find(d, 'ammo').rounds);
-    expect(s.guns[0].penetration).toBeCloseTo(gunSpec(d.turret!.gun).penetration);
+    expect(s.guns[0].penetration).toBeCloseTo(gunSpec(d.turrets[0].gun).penetration);
     expect(s.turretTurnRate).toBeGreaterThanOrEqual(0.3);
     expect(s.turretTurnRate).toBeLessThanOrEqual(1.8);
     expect(computeStats(casematePreset()).turretTurnRate).toBe(0);
@@ -171,19 +171,19 @@ describe('computeStats', () => {
 
   it.each<[string, (d: Design) => void]>([
     ['unbuildable hull', (d) => { d.hull.shape = []; }],
-    ['unbuildable turret', (d) => { d.turret!.shape = d.turret!.shape.slice(0, 2); }],
+    ['unbuildable turret', (d) => { d.turrets[0].shape = d.turrets[0].shape.slice(0, 2); }],
     ['NaN everywhere', (d) => {
       d.hull.shape[0].z = NaN;
       d.hull.armor.front = NaN;
       d.running.wheelRadius = NaN;
       d.running.trackWidth = Infinity;
-      d.turret!.gun.caliber = NaN;
-      d.turret!.ringZ = NaN;
+      d.turrets[0].gun.caliber = NaN;
+      d.turrets[0].ringZ = NaN;
       find(d, 'engine').bore = Infinity;
       find(d, 'fuel').radius = NaN;
       find(d, 'ammo').rounds = NaN;
     }],
-    ['huge values', (d) => { find(d, 'engine').bore = 1e308; d.turret!.gun.caliber = 1e308; }],
+    ['huge values', (d) => { find(d, 'engine').bore = 1e308; d.turrets[0].gun.caliber = 1e308; }],
     ['no internals', (d) => { d.internals = []; }],
   ])('stays finite with %s', (_n, mutate) => {
     const d = scoutPreset();
@@ -198,35 +198,35 @@ describe('computeStats', () => {
 describe('validate', () => {
   it.each<[string, () => Design, (d: Design) => void, RegExp]>([
     ['unbuildable hull', scoutPreset, (d) => { d.hull.shape = d.hull.shape.slice(0, 3); }, /hull shape/i],
-    ['unbuildable turret', scoutPreset, (d) => { d.turret!.shape = []; }, /turret shape/i],
+    ['unbuildable turret', scoutPreset, (d) => { d.turrets[0].shape = []; }, /turret shape/i],
     ['armor limit', scoutPreset, (d) => { d.hull.armor.side = 5; }, /hull side armor/i],
-    ['turret armor limit', scoutPreset, (d) => { d.turret!.armor.top = 300; }, /turret top armor/i],
+    ['turret armor limit', scoutPreset, (d) => { d.turrets[0].armor.top = 300; }, /turret top armor/i],
     ['wheel radius limit', scoutPreset, (d) => { d.running.wheelRadius = 0.1; }, /wheel radius/i],
     ['fractional wheels', scoutPreset, (d) => { d.running.wheelCount = 4.5; }, /wheel count/i],
-    ['caliber limit', scoutPreset, (d) => { d.turret!.gun.caliber = 200; }, /turret gun caliber/i],
+    ['caliber limit', scoutPreset, (d) => { d.turrets[0].gun.caliber = 200; }, /turret gun caliber/i],
     ['mantlet limit', casematePreset, (d) => { d.casemate!.gun.mantlet = NaN; }, /hull gun mantlet/i],
     ['bore limit', scoutPreset, (d) => { find(d, 'engine').bore = 50; }, /bore/i],
     ['rounds limit', scoutPreset, (d) => { find(d, 'ammo').rounds = 0; }, /rounds/i],
     ['hull point limit', scoutPreset, (d) => { d.hull.shape.forEach((p) => (p.w = 2.5)); }, /hull point/i],
-    ['gun above turret', scoutPreset, (d) => { d.turret!.gunY = 3; }, /turret gun.*height/i],
+    ['gun above turret', scoutPreset, (d) => { d.turrets[0].gunY = 3; }, /turret gun.*height/i],
     ['wheels too long', scoutPreset, (d) => { d.running.wheelCount = 8; d.running.wheelRadius = 0.5; }, /wheels do not fit/i],
     ['no engine', scoutPreset, (d) => { d.internals = d.internals.filter((i) => i.kind !== 'engine'); }, /exactly one engine/i],
     ['two engines', scoutPreset, (d) => { d.internals.push({ ...find(d, 'engine'), id: 'e2' }); }, /exactly one engine/i],
     ['no fuel', scoutPreset, (d) => { d.internals = d.internals.filter((i) => i.kind !== 'fuel'); }, /fuel tank/i],
-    ['no gun', scoutPreset, (d) => { d.turret = null; }, /at least one gun/i],
+    ['no gun', scoutPreset, (d) => { d.turrets = []; }, /at least one gun/i],
     ['no ammo', scoutPreset, (d) => { d.internals = d.internals.filter((i) => i.kind !== 'ammo'); }, /ammo rack/i],
     ['internal outside', scoutPreset, (d) => { find(d, 'ammo').pos = [0, 1.5, 0]; }, /ammo rack .* inside the hull/i],
     ['NaN position', scoutPreset, (d) => { find(d, 'ammo').pos = [NaN, 0.4, 0]; }, /ammo rack .* inside the hull/i],
     ['hull shrunk around internals', scoutPreset, (d) => {
       d.hull.shape.forEach((p) => (p.w = 0.5));
     }, /fuel tank .* inside the hull/i],
-    ['turret internal without turret', casematePreset, (d) => { find(d, 'ammo').mount = 'turret'; }, /no turret/i],
-    ['engine in turret', scoutPreset, (d) => { find(d, 'engine').mount = 'turret'; }, /only ammo/i],
-    ['outside turret', scoutPreset, (d) => { const a = find(d, 'ammo'); a.mount = 'turret'; a.pos = [0, 1.2, 0]; }, /inside the turret/i],
+    ['turret internal without turret', casematePreset, (d) => { find(d, 'ammo').mount = 't1'; }, /no turret/i],
+    ['engine in turret', scoutPreset, (d) => { find(d, 'engine').mount = 't1'; }, /only ammo/i],
+    ['outside turret', scoutPreset, (d) => { const a = find(d, 'ammo'); a.mount = 't1'; a.pos = [0, 1.2, 0]; }, /inside the turret/i],
     ['overlap', scoutPreset, (d) => { find(d, 'ammo').pos = [...find(d, 'engine').pos]; }, /overlap/i],
-    ['ring off the deck', scoutPreset, (d) => { d.turret!.ringZ = 3; }, /turret ring/i],
-    ['ring wider than deck', scoutPreset, (d) => { d.turret!.ringRadius = 1.1; }, /turret ring/i],
-    ['ring on a slope', scoutPreset, (d) => { d.turret!.ringZ = 1.4; }, /turret ring/i],
+    ['ring off the deck', scoutPreset, (d) => { d.turrets[0].ringZ = 3; }, /turret ring/i],
+    ['ring wider than deck', scoutPreset, (d) => { d.turrets[0].ringRadius = 1.1; }, /turret ring/i],
+    ['ring on a slope', scoutPreset, (d) => { d.turrets[0].ringZ = 1.4; }, /turret ring/i],
     ['casemate above the front', casematePreset, (d) => { d.casemate!.y = 1.8; }, /hull gun .* front/i],
   ])('reports %s', (_n, make, mutate, message) => {
     const d = make();
@@ -238,7 +238,7 @@ describe('validate', () => {
     const d = scoutPreset();
     const a = find(d, 'ammo');
     a.rounds = 8;
-    a.mount = 'turret';
+    a.mount = 't1';
     a.pos = [0, 0.25, -0.35];
     expect(validate(d)).toEqual([]);
   });
