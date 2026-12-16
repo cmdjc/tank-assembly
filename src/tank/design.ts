@@ -17,7 +17,7 @@ import { hasGun, onSurface, partName } from './mounting';
 import { isTurretBody, isTurretSlot, parentChain, turretById, turretSlot, turretsOf } from './turrets';
 import { partSpec } from './optics';
 import { endsFit, trackExtra } from './running';
-import { ammoSpec, engineSpec, fuelSpec, gunSpec, size } from './parts';
+import { GUN_TYPES, ammoSpec, engineSpec, fuelSpec, gunRanges, gunSpec, size } from './parts';
 import { LIMITS, MAX_TURRETS, type Armor, type Cheek, type Design, type Gun, type GunSlot, type Internal, type Mountable, type Part, type Running, type Shape, type V3 } from './types';
 
 const STEEL = 7850; // kg/m3
@@ -66,10 +66,15 @@ export function maxCaliber(d: Design): number {
   return Math.max(0, ...gunsOf(d).map((g) => size(g.gun.caliber)));
 }
 
+/** The biggest round carried: caliber times the gun type's round size. Racks are sized by it. */
+export function maxRoundSize(d: Design): number {
+  return Math.max(0, ...gunsOf(d).map((g) => size(g.gun.caliber) * gunSpec(g.gun).round));
+}
+
 /** AABB of the internal's cylinder, in the frame of its mount (turret-mounted: turret local). */
 export function internalBox(i: Internal, d: Design): { min: V3; max: V3 } {
   const { length, radius } =
-    i.kind === 'engine' ? engineSpec(i) : i.kind === 'ammo' ? ammoSpec(i, maxCaliber(d)) : i;
+    i.kind === 'engine' ? engineSpec(i) : i.kind === 'ammo' ? ammoSpec(i, maxRoundSize(d)) : i;
   const half: V3 = i.axis === 'x' ? [length / 2, radius, radius] : [radius, radius, length / 2];
   return {
     min: [i.pos[0] - half[0], i.pos[1] - half[1], i.pos[2] - half[2]],
@@ -147,7 +152,7 @@ export function computeStats(d: Design): Stats {
     size(r.wheelCount) * 2 * size(r.wheelRadius) ** 2 * 600 * style.mass +
     size(r.trackWidth) * Math.max(hullLength(d) + (Number.isFinite(extra) ? extra : 0), 0) * 2 * 250;
 
-  const caliber = maxCaliber(d);
+  const caliber = maxRoundSize(d);
   let internalKg = 0;
   const carried = new Map<string, number>(); // kg of internals, parts and nets on each turret
   const carry = (id: string, kg: number): void => void carried.set(id, (carried.get(id) ?? 0) + kg);
@@ -176,6 +181,7 @@ export function computeStats(d: Design): Stats {
 
   const guns = gunsOf(d).map(({ slot, gun }) => ({ slot, ...gunSpec(gun) }));
   const gunKg = guns.reduce((sum, g) => sum + g.mass, 0);
+  const gunCostKg = guns.reduce((sum, g) => sum + g.mass * g.cost, 0);
   let partKg = 0;
   let partCost = 0;
   for (const p of d.parts) {
@@ -209,7 +215,7 @@ export function computeStats(d: Design): Stats {
   return {
     mass,
     cost: Math.round(
-      0.1 * (hullArmorKg + turretArmorKg) + 5 * power + 2 * gunKg + 0.2 * runningKg + fuel + ammo * caliber * 0.05 + partCost,
+      0.1 * (hullArmorKg + turretArmorKg) + 5 * power + 2 * gunCostKg + 0.2 * runningKg + fuel + ammo * caliber * 0.05 + partCost,
     ),
     power,
     powerToWeight,
@@ -260,6 +266,13 @@ function checkGun(errors: string[], what: string, g: Gun): void {
   checkLimit(errors, `${what} caliber`, g.caliber, 'caliber');
   checkLimit(errors, `${what} barrel length`, g.length, 'gunLength');
   checkLimit(errors, `${what} mantlet`, g.mantlet, 'mantlet');
+  // The type's own ranges are tighter than the outer limits.
+  const known = Object.hasOwn(GUN_TYPES, g.type);
+  const name = known ? g.type : 'cannon';
+  const r = gunRanges(g.type);
+  if (!known) errors.push(`${what} has an unknown gun type.`);
+  if (!(g.caliber >= r.caliber[0] && g.caliber <= r.caliber[1])) errors.push(`${what} caliber must be ${r.caliber[0]} to ${r.caliber[1]} mm for a ${name}.`);
+  if (!(g.length >= r.length[0] && g.length <= r.length[1])) errors.push(`${what} barrel length must be ${r.length[0]} to ${r.length[1]} calibers for a ${name}.`);
 }
 
 /** The deck must be wide and level enough along the whole ring, and the ring must clear the cheeks. */

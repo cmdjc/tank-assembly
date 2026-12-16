@@ -55,8 +55,8 @@ function missHeight(w: SimWorld, a: SimTank, at: V3): number {
 
 describe('long range shells', () => {
   it('flies at 300 + 4 * length m/s', () => {
-    expect(gunSpec({ caliber: 40, length: 35, mantlet: 25 }).shellSpeed).toBe(440);
-    expect(gunSpec({ caliber: 75, length: 50, mantlet: 25 }).shellSpeed).toBe(500);
+    expect(gunSpec({ type: 'cannon', caliber: 40, length: 35, mantlet: 25 }).shellSpeed).toBe(440);
+    expect(gunSpec({ type: 'cannon', caliber: 75, length: 50, mantlet: 25 }).shellSpeed).toBe(500);
   });
 
   it('drops half g t squared along its path', () => {

@@ -218,7 +218,7 @@ function defaultTurret(id: string, parent: string | null, ringZ: number, ringRad
     ringRadius,
     mountYaw: 0,
     armor: { front: 40, side: 25, rear: 20, top: 12 },
-    gun: { caliber: 50, length: 45, mantlet: 45 },
+    gun: { type: 'cannon', caliber: 50, length: 45, mantlet: 45 },
     gunY: 0.28 * k,
   };
 }
@@ -664,7 +664,7 @@ export class BuilderModel {
       const plate = raySolids(solids, [0, y, 100], [0, y, -100])?.face.cls;
       if (plate === 'front' || plate === 'cheek') ys.push(y);
     }
-    draft.casemate = { gun: { caliber: 75, length: 32, mantlet: 60 }, y: ys.length ? ys[Math.floor(ys.length / 2)] : 0.5 };
+    draft.casemate = { gun: { type: 'cannon', caliber: 75, length: 32, mantlet: 60 }, y: ys.length ? ys[Math.floor(ys.length / 2)] : 0.5 };
     this.addSight(draft, 'casemate');
     this.commit(draft);
   }

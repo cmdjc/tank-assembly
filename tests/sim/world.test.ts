@@ -49,7 +49,7 @@ function boxDesign(halfLength: number, height: number): Design {
     hull: { shape, upper: null, armor: { front: 20, side: 15, rear: 15, top: 10 } },
     running: { wheelCount: 3, wheelRadius: 0.2, wheelStyle: 'large', sprocket: 'rear', trackWidth: 0.25, ends: { front: { z: 0, y: 0 }, rear: { z: 0, y: 0 } } },
     turrets: [],
-    casemate: { gun: { caliber: 20, length: 20, mantlet: 20 }, y: 0.4 },
+    casemate: { gun: { type: 'cannon', caliber: 20, length: 20, mantlet: 20 }, y: 0.4 },
     internals: [
       { id: 'engine', kind: 'engine', pos: [0, 0.25, -halfLength + 0.25], axis: 'z', mount: 'hull', cylinders: 2, bore: 100, stroke: 80 },
       { id: 'fuel', kind: 'fuel', pos: [0, 0.65, -halfLength + 0.25], axis: 'z', mount: 'hull', length: 0.3, radius: 0.15 },
