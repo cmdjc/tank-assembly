@@ -407,7 +407,9 @@ export function status(d: Design, s: DamageState): TankStatus {
   if (!rightTrack) reasons.push('Right track destroyed');
   const canDrive = !s.exploded && engineOk && hasFuel && (leftTrack || rightTrack);
   const hasAmmo = s.ammo >= 1;
-  if (!hasAmmo && !s.exploded) reasons.push('Out of ammo');
+  // An all-MG tank has no ammo rack and fires no shells (validate demands a rack for any cannon).
+  const usesShells = d.internals.some((i) => i.kind === 'ammo');
+  if (usesShells && !hasAmmo && !s.exploded) reasons.push('Out of ammo');
   const fire: Record<string, boolean> = {};
   const turrets = turretsOf(d);
   for (const t of turrets) fire[t.id] = canFire(d, s, t.id);
