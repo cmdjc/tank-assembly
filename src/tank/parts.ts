@@ -50,6 +50,9 @@ export function gunSpec(g: Gun) {
 }
 
 /** The fixed barrel length (calibers) and mantlet (mm) every machine gun is built with. */
+/** The bow gun sits on the hull front this far to the left (+x) of the centre line, beside the casemate gun; metres. */
+export const BOW_GUN_X = 0.45;
+
 export const MG_GUN = { length: 60, mantlet: 10 } as const;
 
 export const isMg = (g: Gun): boolean => g.kind === 'mg';
