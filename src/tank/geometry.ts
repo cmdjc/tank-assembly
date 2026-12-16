@@ -263,14 +263,17 @@ export function raySolid(s: Solid, a: V3, b: V3): { t: number; face: Face; point
   return { t, face, point: [a[0] + d[0] * t, a[1] + d[1] * t, a[2] + d[2] * t] };
 }
 
-/** Deck height on the centreline at z, and how far to each side the deck stays at that height. */
-export function topAt(s: Solid, z: number): { y: number; halfWidth: number } | null {
+/**
+ * Deck height at (x, z) (x defaults to the centreline), and how far to each side of the centreline
+ * the deck stays at that height (an absolute x extent). Null if (x, z) is not over the solid.
+ */
+export function topAt(s: Solid, z: number, x = 0): { y: number; halfWidth: number } | null {
   let low = -Infinity;
   let high = Infinity;
   for (const f of s.faces) {
-    const [, ny, nz] = f.normal;
-    // Plane at x = 0: ny * y <= rest
-    const rest = dot(f.normal, f.verts[0]) - nz * z;
+    const [nx, ny, nz] = f.normal;
+    // Plane at this x: ny * y <= rest
+    const rest = dot(f.normal, f.verts[0]) - nx * x - nz * z;
     if (Math.abs(ny) < EPS) {
       if (rest < -EPS) return null;
     } else if (ny > 0) {
@@ -334,11 +337,11 @@ export function raySolids(
   return best;
 }
 
-/** Highest deck at z over all solids, with that deck's half width. */
-export function topOfSolids(s: Solid[], z: number): { y: number; halfWidth: number } | null {
+/** Highest deck at (x, z) over all solids, with that deck's half width. */
+export function topOfSolids(s: Solid[], z: number, x = 0): { y: number; halfWidth: number } | null {
   let best: { y: number; halfWidth: number } | null = null;
   for (const solid of s) {
-    const top = topAt(solid, z);
+    const top = topAt(solid, z, x);
     if (top && (!best || top.y > best.y + EPS || (Math.abs(top.y - best.y) <= EPS && top.halfWidth > best.halfWidth))) {
       best = top;
     }

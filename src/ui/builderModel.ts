@@ -185,8 +185,8 @@ const RING_RADII = [0.6, 0.5, 0.45, 0.4, 0.35];
 /** True if the turret's ring fits its parent's roof (or the hull deck) and clears the other turrets there. */
 function ringOk(d: Design, t: Turret): boolean {
   const roof = t.parent === null ? hullSolids(d) : [turretSolidById(d, t.parent)].filter((x): x is Solid => x !== null);
-  if (!roof.length || !ringFits(roof, t.ringZ, t.ringRadius)) return false;
-  return d.turrets.every((o) => o.id === t.id || o.parent !== t.parent || Math.abs(o.ringZ - t.ringZ) >= o.ringRadius + t.ringRadius - 1e-6);
+  if (!roof.length || !ringFits(roof, t.ringZ, t.ringRadius, t.ringX)) return false;
+  return d.turrets.every((o) => o.id === t.id || o.parent !== t.parent || Math.hypot(o.ringX - t.ringX, o.ringZ - t.ringZ) >= o.ringRadius + t.ringRadius - 1e-6);
 }
 
 /** A ring position for `t` (its parent set, the rest of `d` as is): its own if it fits, else the nearest ringZ, else a smaller ring. */
@@ -214,7 +214,9 @@ function defaultTurret(id: string, parent: string | null, ringZ: number, ringRad
     parent,
     shape: base.map((p) => ({ z: p.z * k, y: p.y * k, w: p.w * k })),
     ringZ,
+    ringX: 0,
     ringRadius,
+    mountYaw: 0,
     armor: { front: 40, side: 25, rear: 20, top: 12 },
     gun: { caliber: 50, length: 45, mantlet: 45 },
     gunY: 0.28 * k,
