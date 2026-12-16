@@ -6,7 +6,7 @@ import { fuelSpec } from './parts';
 import { runningLayout, trackCircles, TRACK_THICKNESS, wrapLoop } from './running';
 import type { Design, GunSlot, Internal, V3 } from './types';
 
-export const HP = { engine: 100, fuel: 100, ammo: 80, track: 150, gun: 100 } as const;
+export const HP = { engine: 100, fuel: 100, ammo: 80, mgbox: 80, track: 150, gun: 100 } as const;
 /** Internals take this multiple of the shell's damage. */
 export const INTERNAL_DAMAGE = 1.2;
 /** Leftover penetration each internal absorbs (mm). */
