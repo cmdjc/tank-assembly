@@ -5,7 +5,7 @@ import { hasGun } from '../../src/tank/mounting';
 import { gunKey, isSponsonSlot, isTurretSlot } from '../../src/tank/turrets';
 import type { Design, Sponson } from '../../src/tank/types';
 
-const sponson = (side: 'left' | 'right'): Sponson => ({ side, z: 0, y: 0.9, bulge: 0.5, gun: { caliber: 57, length: 30, mantlet: 20 }, armor: 12 });
+const sponson = (side: 'left' | 'right'): Sponson => ({ side, z: 0, y: 0.9, bulge: 0.5, gun: { type: 'cannon', caliber: 57, length: 30, mantlet: 20 }, armor: 12 });
 const both = (): Design => ({ ...leePreset(), sponsons: [sponson('left'), sponson('right')] });
 const shell = { penetration: 100, damage: 50, caliber: 50 };
 

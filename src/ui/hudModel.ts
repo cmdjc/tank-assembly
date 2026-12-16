@@ -82,6 +82,12 @@ function mgName(slot: GunSlot): string {
   return slot === 'casemate' ? 'Hull MG' : `Turret MG (${slot})`;
 }
 
+/** The HUD's line for one gun: its name, the gun type when known, and ready / reload time / out of action. */
+export function gunStatusText(g: { label: string; typeLabel?: string; reload: number; usable: boolean }): string {
+  const name = g.typeLabel ? `${g.label} (${g.typeLabel})` : g.label;
+  return `${name}: ${!g.usable ? 'OUT OF ACTION' : g.reload <= 0 ? 'READY' : `${g.reload.toFixed(1)} s`}`;
+}
+
 /** The HUD's name of a gun: "Turret gun" and "Hull gun", with the turret's id when there are several turrets. */
 export const gunLabel = (d: Design, slot: GunSlot): string =>
   isMgGun(d, slot)

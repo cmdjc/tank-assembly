@@ -1,5 +1,5 @@
 // Component formulas. Starting values; tune freely.
-import type { Gun } from './types';
+import type { Gun, GunType } from './types';
 
 /** Keeps stats finite for any input: non-finite or negative sizes count as 0. */
 export const size = (v: number): number => (Number.isFinite(v) ? Math.min(Math.max(v, 0), 1e4) : 0);
@@ -25,7 +25,7 @@ export function fuelSpec(f: { length: number; radius: number }) {
   return { litres, mass: 30 + 0.8 * litres };
 }
 
-/** A rack's size follows its round count and the largest caliber carried. */
+/** A rack's size follows its round count and the largest round size (caliber times the type's round factor) carried. */
 export function ammoSpec(a: { rounds: number }, caliber: number) {
   const rounds = size(a.rounds);
   const c = size(caliber);
@@ -36,16 +36,57 @@ export function ammoSpec(a: { rounds: number }, caliber: number) {
   };
 }
 
+/** Per gun class: multipliers on the cannon formulas, the ammo round size, and the allowed caliber (mm) and length (calibers). */
+export const GUN_TYPES: Record<
+  GunType,
+  {
+    label: string;
+    penetration: number;
+    damage: number;
+    reload: number;
+    shellSpeed: number;
+    mass: number;
+    cost: number;
+    round: number;
+    caliber: [number, number];
+    length: [number, number];
+  }
+> = {
+  cannon: { label: 'Cannon', penetration: 1, damage: 1, reload: 1, shellSpeed: 1, mass: 1, cost: 1, round: 1, caliber: [20, 152], length: [20, 70] },
+  highVelocity: { label: 'High-velocity', penetration: 1.25, damage: 0.9, reload: 1.15, shellSpeed: 1.25, mass: 1.2, cost: 1.3, round: 1, caliber: [20, 120], length: [35, 70] },
+  howitzer: { label: 'Howitzer', penetration: 0.55, damage: 1.5, reload: 1.4, shellSpeed: 0.65, mass: 0.9, cost: 1, round: 1.15, caliber: [100, 305], length: [20, 35] },
+  autocannon: { label: 'Autocannon', penetration: 0.7, damage: 0.35, reload: 0.25, shellSpeed: 1.1, mass: 1, cost: 1.2, round: 0.7, caliber: [20, 60], length: [30, 70] },
+};
+
+/** An unknown or missing type (old fixtures, corrupt data) acts as a cannon. */
+const typeOf = (type: unknown): (typeof GUN_TYPES)[GunType] =>
+  (Object.hasOwn(GUN_TYPES, type as string) ? GUN_TYPES[type as GunType] : undefined) ?? GUN_TYPES.cannon;
+
+export function gunRanges(type: GunType | undefined): { caliber: [number, number]; length: [number, number] } {
+  const t = typeOf(type);
+  return { caliber: t.caliber, length: t.length };
+}
+
+/** The gun with caliber and length clamped into its type's ranges. */
+export function clampGun(g: Gun): Gun {
+  const r = gunRanges(g.type);
+  const clamp = (v: number, [lo, hi]: [number, number]) => Math.min(Math.max(v, lo), hi);
+  return { ...g, caliber: clamp(g.caliber, r.caliber), length: clamp(g.length, r.length) };
+}
+
 export function gunSpec(g: Gun) {
   const caliber = size(g.caliber);
   const length = size(g.length);
+  const t = typeOf(g.type);
   return {
-    penetration: caliber * (0.6 + length / 50), // mm
-    damage: caliber,
-    reload: 1 + 2 * (caliber / 75) ** 2, // s
-    shellSpeed: 300 + 4 * length, // m/s
-    mass: 0.0035 * caliber * caliber * length,
+    penetration: caliber * (0.6 + length / 50) * t.penetration, // mm
+    damage: caliber * t.damage,
+    reload: (1 + 2 * (caliber / 75) ** 2) * t.reload, // s
+    shellSpeed: (300 + 4 * length) * t.shellSpeed, // m/s
+    mass: 0.0035 * caliber * caliber * length * t.mass,
     barrel: (caliber * length) / 1000, // m
+    cost: t.cost, // multiplier on the gun's mass in the cost formula
+    round: t.round, // ammo round size relative to the caliber
   };
 }
 

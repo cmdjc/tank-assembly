@@ -44,9 +44,13 @@ export interface Running {
   ends: { front: { z: number; y: number }; rear: { z: number; y: number } };
 }
 
+export type GunType = 'cannon' | 'highVelocity' | 'howitzer' | 'autocannon';
+
 export interface Gun {
   /** 'mg' is a machine gun (see mgSpec); absent means a cannon. */
   kind?: 'mg';
+  /** The cannon family; absent means 'cannon'. Ignored for a machine gun. */
+  type?: GunType;
   caliber: number;
   /** In calibers. */
   length: number;
@@ -76,7 +80,11 @@ export interface Turret {
   /** Local coordinates: origin at the ring centre, y = 0 at the base. */
   shape: Shape;
   ringZ: number;
+  /** Sideways offset (metres) of the ring centre in the parent's frame (hull deck or parent turret, mount heading applied). */
+  ringX: number;
   ringRadius: number;
+  /** Radians: the heading the turret faces at traverse yaw 0, relative to its parent's frame. */
+  mountYaw: number;
   armor: Armor;
   gun: Gun;
   gunY: number;
@@ -207,7 +215,7 @@ export const LIMITS: Record<string, [number, number]> = {
   wheelCount: [3, 8],
   wheelRadius: [0.2, 0.55],
   trackWidth: [0.25, 0.8],
-  caliber: [20, 152],
+  caliber: [20, 305],
   gunLength: [20, 70],
   armor: [10, 200],
   mantlet: [10, 200],
@@ -226,6 +234,8 @@ export const LIMITS: Record<string, [number, number]> = {
   hullY: [0, 2],
   hullW: [0.5, 2],
   turretZ: [-2, 2],
+  turretX: [-1.5, 1.5],
+  mountYaw: [-Math.PI, Math.PI],
   turretY: [0, 1.4],
   turretW: [0.3, 1.6],
   endZ: [-0.4, 1.2],

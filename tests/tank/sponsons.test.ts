@@ -33,7 +33,7 @@ const sponson = (side: 'left' | 'right', patch: Partial<Sponson> = {}): Sponson 
   z: 0,
   y: 0.9,
   bulge: 0.5,
-  gun: { caliber: 57, length: 30, mantlet: 20 },
+  gun: { type: 'cannon', caliber: 57, length: 30, mantlet: 20 },
   armor: 12,
   ...patch,
 });
@@ -74,7 +74,7 @@ describe('sponson data', () => {
   });
 
   it('non-finite and out-of-range values are invalid and keep stats finite', () => {
-    const d = withSponsons(sponson('left', { z: NaN, bulge: Infinity, armor: NaN, gun: { caliber: NaN, length: 30, mantlet: 20 } }));
+    const d = withSponsons(sponson('left', { z: NaN, bulge: Infinity, armor: NaN, gun: { type: 'cannon', caliber: NaN, length: 30, mantlet: 20 } }));
     expect(validate(d).length).toBeGreaterThan(0);
     const stats = computeStats(d);
     expect(Number.isFinite(stats.mass)).toBe(true);
