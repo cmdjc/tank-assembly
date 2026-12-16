@@ -100,3 +100,47 @@ export function puffTexture(glow: boolean) {
   texture.needsUpdate = true;
   return texture;
 }
+
+const MG_LIFETIME_MS = 90;
+/** Removes `o` from its scene after the short life of an MG effect, freeing what it made. */
+function expireLater(o: THREE.Object3D): void {
+  setTimeout(() => {
+    o.removeFromParent();
+    o.traverse((n) => {
+      if (n instanceof THREE.Mesh) {
+        n.geometry.dispose();
+        (n.material as THREE.Material).dispose();
+      }
+    });
+  }, MG_LIFETIME_MS);
+}
+
+/** A short bright streak from `from` to `to`; it removes itself after a moment. Returns the added object. */
+export function mgTracer(scene: THREE.Scene, from: V3, to: V3): THREE.Object3D {
+  const a = new THREE.Vector3(...from);
+  const b = new THREE.Vector3(...to);
+  const length = a.distanceTo(b);
+  const streak = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.012, 0.012, Math.max(length, 0.001), 5).rotateX(Math.PI / 2),
+    new THREE.MeshBasicMaterial({ color: 0xffe9a0, transparent: true, opacity: 0.95, depthWrite: false }),
+  );
+  streak.name = 'mgTracer';
+  streak.position.lerpVectors(a, b, 0.5);
+  if (length > 0.001) streak.lookAt(b);
+  scene.add(streak);
+  expireLater(streak);
+  return streak;
+}
+
+/** A small muzzle flash at `at`; it removes itself after a moment. Returns the added object. */
+export function mgFlash(scene: THREE.Scene, at: V3): THREE.Object3D {
+  const flash = new THREE.Mesh(
+    new THREE.SphereGeometry(0.07, 8, 6),
+    new THREE.MeshBasicMaterial({ color: 0xffd36a, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending }),
+  );
+  flash.name = 'mgFlash';
+  flash.position.set(...at);
+  scene.add(flash);
+  expireLater(flash);
+  return flash;
+}
