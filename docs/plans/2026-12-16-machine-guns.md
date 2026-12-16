@@ -16,7 +16,7 @@ Branch: `feat/machine-guns`. Status: not started.
 - [ ] Task 3: MG sim: bullets, held fire, MG ammo, arcs
 - [ ] Task 4: MG hit rules and damage: soft spots only
 - [x] Task 5: MG rendering
-- [ ] Task 6: Builder: MG mounts, ammo box, class choice
+- [x] Task 6: Builder: MG mounts, ammo box, class choice
 - [ ] Task 7: Fight UI: F key, HUD, rings, ammo, sound
 - [ ] Task 8: Mark V female preset, balance, README, e2e
 
@@ -144,6 +144,8 @@ Note (Task 5 merged): `mgGunGroup(gun, paint, at?, ball?)`, `TankVisual.mgGuns: 
 - [ ] **Step 3: Implement** the model and the DOM controls (class selectors on the Hull gun / Sponson / Turret tabs, an MG section, the ammo box on the Internals tab).
 - [ ] **Step 4: Run** `npm run typecheck && npm test`; PASS; refactor.
 - [ ] **Step 5: Commit** `feat: machine gun builder controls`.
+
+Note (Task 6 merged): builder model functions `setSponsonClass`, `setCasemateClass`, `setTurretClass`, `addBowGun/removeBowGun/setBowGun`, `addCupolaMg/removeCupolaMg/setCupolaMg`, `setCoax/setCoaxCaliber`, `addMgBox(rounds=500)/setMgBoxRounds`. Class selectors are `<select>` elements (use `selectOption('mg')` in e2e): `mg-class-sponson-left|right`, `mg-class-casemate`, `turret-class-<turretId>`; buttons `bow-add`, `bow-remove`, `mgbox-add`; toggles `cupola-mg-<partId>` (Optics tab), `coax-<turretId>` (Turret tab). The "no ammunition box" message names only the first MG's slot.
 
 ## Task 7: Fight UI: key, HUD, rings, ammo, sound
 
