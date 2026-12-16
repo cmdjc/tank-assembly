@@ -1,12 +1,12 @@
 # Turret sideways placing and heading (plan, 2026-12-16)
 
-Spec: `docs/specs/2026-12-16-turret-placement-design.md`. Branch: `feat/turret-placement`. Status: in progress.
+Spec: `docs/specs/2026-12-16-turret-placement-design.md`. Branch: `feat/turret-placement`. Status: complete.
 
 - [x] Task 1: Data model, storage and geometry (ringX, mountYaw, frame chain, validation)
 - [x] Task 2: Sim, combat, damage and spotting use the heading and offset
 - [x] Task 3: Rendering and fight views (meshes, sights, reticles follow the heading)
 - [x] Task 4: Builder model and UI (sliders, plan-view drag, refit)
-- [ ] Task 5: README, e2e, finish
+- [x] Task 5: README, e2e, finish
 
 Dependencies: 1 first. Then 2 and 4 are independent. 3 needs 2. 5 is last.
 Every task keeps `npm run typecheck`, `npm test` and `npm run build` green.
@@ -59,3 +59,7 @@ Sliders X, Z, heading (degrees); dragging the ring on the plan view; clamp and r
 ## Task 5: Finish
 README (controls/builder/design rules, remove any "turrets stay centred" text), e2e for an off-centre
 rear-facing turret, full suite and build.
+
+Note (Task 5 merged): `e2e/turret-placement.spec.ts` covers the sliders, the off-hull refusal and a rear-facing off-centre turret starting backwards. It fires the
+first shot with `player.fireTurrets()` because the first pointer event traverses the turret toward the cursor. Not covered: the plan-view ring drag with real
+pointer events, the builder 3D view, gunner/cupola crew views on a rear turret, landing rings with a turned turret, camo paint offset on a turned turret.
