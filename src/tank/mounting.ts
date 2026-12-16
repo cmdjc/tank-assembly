@@ -83,7 +83,7 @@ function exposure(d: Design, body: PartBody): (p: V3) => boolean {
   const other = own ? null : body === 'hull' ? upperSolid(d) : lowerSolid(d);
   return (p) => {
     if (other && contains(other, p, -MOUNT_TOLERANCE)) return false;
-    return !carried.some(({ t, deck }) => p[1] > deck - 0.05 && Math.hypot(p[0], p[2] - t.ringZ) < t.ringRadius - MOUNT_TOLERANCE);
+    return !carried.some(({ t, deck }) => p[1] > deck - 0.05 && Math.hypot(p[0] - t.ringX, p[2] - t.ringZ) < t.ringRadius - MOUNT_TOLERANCE);
   };
 }
 
