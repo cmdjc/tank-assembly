@@ -7,6 +7,12 @@ const TANK_GREEN = 0x5c7a4a;
 export const MAX_PAINT_COLORS = 3;
 export const MAX_FOLIAGE = 12;
 
+/** What a knocked-off unditching beam is called in `knocked`. */
+export const BEAM_ID = 'beam';
+
+/** True while the tank carries its beam: fitted, and not yet knocked off. */
+export const beamLeft = (d: Pick<Design, 'beam'>, knocked: readonly string[]): boolean => !!d.beam && !knocked.includes(BEAM_ID);
+
 export const defaultPaint = (): Paint => ({ pattern: 'solid', colors: [TANK_GREEN], scale: 1 });
 
 /** The camouflage of a tank with nothing fitted. */

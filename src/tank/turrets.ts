@@ -1,7 +1,7 @@
 // Helpers for a design's turrets. A turret stands on the hull deck (parent null) or on another turret.
 import { boundsOf, hullSolids, topAt, topOfSolids, turretSolidById } from './geometry';
 import type { Solid } from './geometry';
-import type { Design, GunSlot, PartBody, Turret, V3 } from './types';
+import type { Design, GunSlot, PartBody, Sponson, Turret, V3 } from './types';
 
 export const turretsOf = (d: Design): readonly Turret[] => d.turrets;
 
@@ -103,11 +103,20 @@ export const FIRST_TURRET_ID = 't1';
 /** True for a body that is a turret rather than the hull or the superstructure. */
 export const isTurretBody = (body: PartBody): boolean => body !== 'hull' && body !== 'upper';
 
-/** True for a gun slot that is a turret gun rather than the casemate gun. */
-export const isTurretSlot = (slot: GunSlot): boolean => slot !== 'casemate';
+/** True for the gun slot of a sponson ('sponson-left' or 'sponson-right'). */
+export const isSponsonSlot = (slot: GunSlot): boolean => slot === 'sponson-left' || slot === 'sponson-right';
 
-/** The per-gun record key (damage, AI orders) of a slot: every turret gun shares 'turret'. */
+/** True for a gun slot that is a turret gun rather than the casemate or a sponson gun. */
+export const isTurretSlot = (slot: GunSlot): boolean => slot !== 'casemate' && !isSponsonSlot(slot);
+
+/** The per-gun record key (damage, AI orders) of a slot: every turret gun shares 'turret'; sponsons fire with the hull gun. */
 export const gunKey = (slot: GunSlot): 'turret' | 'casemate' => (isTurretSlot(slot) ? 'turret' : 'casemate');
 
 /** The id of the first turret, or the one a turret added to this design would get. */
 export const firstTurretId = (d: Design): string => d.turrets[0]?.id ?? FIRST_TURRET_ID;
+
+/** The gun slot of the sponson on `side`. */
+export const sponsonSlot = (side: Sponson['side']): GunSlot => (side === 'left' ? 'sponson-left' : 'sponson-right');
+
+/** The design's sponsons; none for a design without the field. */
+export const sponsonsOf = (d: Design): readonly Sponson[] => d.sponsons ?? [];

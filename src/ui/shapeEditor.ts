@@ -3,7 +3,7 @@ import { turretHeadingOf, turretOriginOf, turretsOf } from '../tank/turrets';
 import { internalBox, deckY } from '../tank/design';
 import { boundsOf, buildSolid, cheekSpan, hullSolids } from '../tank/geometry';
 import { gunSpec } from '../tank/parts';
-import { runningLayout } from '../tank/running';
+import { runningLayout, TRACK_THICKNESS, wrapLoop } from '../tank/running';
 import type { Cheek, Design, ShapePoint } from '../tank/types';
 import { cheekOf, edgeInsertCandidates, hullOutline, planToRingOffset, shapeOf, type BuilderModel, type ShapeTarget } from './builderModel';
 
@@ -192,10 +192,12 @@ export function createShapeEditor(
     const box = boundsOf(hullSolids(d));
     if (!box) return;
     const { min, max } = box;
-    const gear = runningLayout(d.running, min, max);
+    const gear = runningLayout(d.running, min, max, d.hull.shape);
     const deck = deckY(d);
 
-    if (side) {
+    if (side && d.running.style === 'wrap') {
+      polygon(wrapLoop(d.hull.shape, TRACK_THICKNESS / 2).map((q): [number, number] => [q.z, q.y]), 'wheel');
+    } else if (side) {
       for (const z of gear.roadZ) {
         const [x, y] = toPx(z, gear.axleY);
         draw('circle', { class: 'wheel', cx: x, cy: y, r: gear.radius * scale });
