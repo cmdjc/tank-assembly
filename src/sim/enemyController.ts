@@ -13,7 +13,7 @@ import {
 } from '../tank/ai';
 import { slotConfig } from './combat';
 import { boundsOf } from '../tank/geometry';
-import { gunSpec } from '../tank/parts';
+import { gunSpec, isMg } from '../tank/parts';
 import type { V3 } from '../tank/types';
 import type { SimTank, TankInput } from './world';
 
@@ -38,6 +38,12 @@ export function hullCentre(t: SimTank): V3 {
  * (`decideAction`, refreshed every `reaction` s); otherwise the tank goes looking (`Seeker`). The
  * positions of targets it does not see are never read.
  */
+/** True if the gun in `slot` is a machine gun; the AI leaves those alone. */
+const isMgSlotOf = (tank: SimTank, slot: string): boolean => {
+  const cfg = slotConfig(tank.design, slot);
+  return cfg !== undefined && isMg(cfg);
+};
+
 export class EnemyController {
   private reaction: number;
   private inaccuracy: number;
@@ -164,7 +170,8 @@ export class EnemyController {
       const m = tank.muzzle(g.slot);
       if (!m) continue;
       const cfg = slotConfig(tank.design, g.slot);
-      if (!cfg) continue;
+      // Enemy tanks do not use machine guns.
+      if (!cfg || isMg(cfg)) continue;
       guns.push({
         slot: g.slot,
         shellSpeed: gunSpec(cfg).shellSpeed,
@@ -212,7 +219,7 @@ export class EnemyController {
       cooldown: tank.smokeCooldown,
       sinceHit: tank.sinceHit(),
       reaction: this.reaction,
-      loaded: tank.guns.some((g) => st.canFire[g.slot] && g.reload <= 0),
+      loaded: tank.guns.some((g) => st.canFire[g.slot] && g.reload <= 0 && !isMgSlotOf(tank, g.slot)),
       offThreat: threat && angleDiff(Math.atan2(threat[0] - at[0], threat[2] - at[2]), tank.smokeHeading()),
     });
     if (wanted && tank.fireSmoke()) this.smokeHold = AI.SMOKE_HOLD;

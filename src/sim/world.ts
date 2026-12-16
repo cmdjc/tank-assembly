@@ -6,8 +6,10 @@ import { concealment, type Concealment } from '../tank/concealment';
 import { computeStats, maxCaliber, turretPivot, turretTurnRate, type Stats } from '../tank/design';
 import { boundsOf, buildSolid, hullSolids, plateThickness, sponsonSolid, turretSolidById, turretSolidOf, type Solid } from '../tank/geometry';
 import { createDamageState, status as damageStatus, stepDamage, trackBoxes, HP, type DamageState, type TankStatus, type TrackBox } from '../tank/damage';
-import { createGuns, fireGun, fireSponsons, fireTurrets, firstCover, muzzleOf, stepGuns, stepShells, STONE_DEPTH, type GunSlot, type GunState, type HitEvent, type Shell, type TurretRig } from './combat';
-import { ammoSpec, engineSpec, fuelSpec, gunSpec, mgBoxSpec } from '../tank/parts';
+import { createGuns, fireGun, fireMgs, fireSponsons, fireTurrets, firstCover, muzzleOf, stepGuns, stepShells, STONE_DEPTH, type GunSlot, type GunState, type HitEvent, type Shell, type TurretRig } from './combat';
+import { ammoSpec, BOW_GUN_X, engineSpec, fuelSpec, gunSpec, isMg, mgBoxSpec, mgSpec } from '../tank/parts';
+import { stepBullets, type Bullet, type MgHitEvent } from './bullets';
+import { mulberry32 } from '../tank/scenery';
 import { runningLayout, TRACK_THICKNESS } from '../tank/running';
 import type { LevelDef } from '../tank/levels';
 import { levelScenery, type Bush, type Prop, type Stone, type Tree } from '../tank/scenery';
@@ -15,7 +17,7 @@ import { mountPoint } from '../tank/mounting';
 import { SMOKE, smokeBlocks, type SmokeCloud } from '../tank/smoke';
 import { canSee, eyesOf, flashSeen, samplePoints, SPOTTING, type Eye } from '../tank/spotting';
 import { GROUND_HALF, Terrain } from '../tank/terrain';
-import type { Armor, Design, V3 } from '../tank/types';
+import type { Armor, Design, Gun, V3 } from '../tank/types';
 
 type Q4 = [number, number, number, number];
 
@@ -156,6 +158,8 @@ function yawQuat(yaw: number): Q4 {
 }
 const xyz = (v: V3) => ({ x: v[0], y: v[1], z: v[2] });
 
+const gunMass = (g: Gun): number => (isMg(g) ? mgSpec(g).mass : gunSpec(g).mass);
+
 /** Mass-weighted centre of the components, hull-local. */
 export function centreOfMass(d: Design, hull: Solid[], stats: Stats): V3 {
   const { min, max } = boundsOf(hull)!;
@@ -184,15 +188,18 @@ export function centreOfMass(d: Design, hull: Solid[], stats: Stats): V3 {
   for (const turret of turretsOf(d)) {
     const origin = turretOriginOf(d, turret.id);
     plates(turretSolidById(d, turret.id), turret.armor, origin);
-    put(gunSpec(turret.gun).mass, add(origin, [0, turret.gunY, 0]));
+    put(gunMass(turret.gun), add(origin, [0, turret.gunY, 0]));
+    if (turret.coax) put(gunMass(turret.coax), add(origin, [0.12, turret.gunY, 0]));
   }
-  if (d.casemate) put(gunSpec(d.casemate.gun).mass, [0, d.casemate.y, max[2]]);
+  if (d.casemate) put(gunMass(d.casemate.gun), [0, d.casemate.y, max[2]]);
+  if (d.bowGun) put(gunMass(d.bowGun.gun), [BOW_GUN_X, d.bowGun.y, max[2]]);
+  for (const p of d.parts) if (p.kind === 'cupola' && p.mg) put(gunMass(p.mg), mountPoint(d, p.mount));
   for (const s of sponsonsOf(d)) {
     const box = sponsonSolid(d, s);
     const out = s.side === 'left' ? 1 : -1;
     plates({ ...box, faces: box.faces.filter((f) => f.normal[0] * out > -0.5) }, { front: s.armor, side: s.armor, rear: s.armor, top: s.armor }, [0, 0, 0]);
     const outer = boundsOf([box]);
-    if (outer) put(gunSpec(s.gun).mass, [(s.side === 'left' ? 1 : -1) * Math.max(Math.abs(outer.min[0]), Math.abs(outer.max[0])), s.y, s.z]);
+    if (outer) put(gunMass(s.gun), [(s.side === 'left' ? 1 : -1) * Math.max(Math.abs(outer.min[0]), Math.abs(outer.max[0])), s.y, s.z]);
   }
   for (const i of d.internals) {
     const spec = i.kind === 'engine' ? engineSpec(i) : i.kind === 'fuel' ? fuelSpec(i) : i.kind === 'mgbox' ? mgBoxSpec(i) : ammoSpec(i, maxCaliber(d));
@@ -521,6 +528,19 @@ export class SimTank {
     return fireGun(this, 'casemate', this.spawnShell) || sponsons;
   }
 
+  /** Set by SimWorld: where fired machine gun bullets go. */
+  spawnBullet: (b: Bullet) => void = () => {};
+  /** Random source for bullet spread; seeded, so a fight replays. */
+  mgRng: () => number = mulberry32(1);
+
+  /**
+   * The machine gun input, called every step with the state of the key: while held, every machine gun
+   * that is whole, has a round in the pool and has cooled fires a bullet. True if any fired.
+   */
+  fireMgs(held: boolean, spawn: (b: Bullet) => void = this.spawnBullet): boolean {
+    return fireMgs(this, held && !this.dead, spawn, this.mgRng);
+  }
+
   /** Fires one gun if it exists, is ready and there is ammo. */
   fire(slot: GunSlot): boolean {
     return fireGun(this, slot, this.spawnShell);
@@ -797,6 +817,10 @@ export class SimWorld {
   /** Static obstacles added via addStaticBox (read-only view). */
   readonly obstacles: StaticBoxInfo[] = [];
   shells: Shell[] = [];
+  /** Machine gun bullets in flight: plain points, no physics bodies. */
+  bullets: Bullet[] = [];
+  /** Every bullet strike so far (Task 4 turns them into damage). */
+  mgHits: MgHitEvent[] = [];
   /** Smoke clouds in the air: they cut sight lines, not shells. */
   smoke: SmokeCloud[] = [];
   private nextCloud = 1;
@@ -977,6 +1001,10 @@ export class SimWorld {
       this.shells.push(s);
       t.revealedUntil = this.time + SPOTTING.REVEAL_SECONDS;
     };
+    t.spawnBullet = (b) => {
+      this.bullets.push(b);
+      t.revealedUntil = this.time + SPOTTING.REVEAL_SECONDS;
+    };
     // Tanks take turns, so that their sight lines are not all traced in the same step.
     t.lookIn = this.tanks.length % LOOK_TICKS;
     t.lineBlocked = (from, to) => this.blocked(from, to);
@@ -1028,6 +1056,7 @@ export class SimWorld {
         stepDamage(t.design, t.damage, h);
       }
       this.shells = stepShells(this.tanks, this.shells, h, hits, this, this.rng);
+      stepBullets(this, h);
     }
     for (const e of hits) {
       const target = this.tanks.find((t) => t.uid === e.target);
