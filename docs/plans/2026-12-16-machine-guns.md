@@ -9,7 +9,7 @@
 **Tech Stack:** TypeScript, Vite, Three.js, Rapier, Vitest, Playwright.
 
 **Spec:** `docs/specs/2026-12-16-machine-guns-design.md` · Research: `docs/research/2026-12-16-machine-guns.md`
-Branch: `feat/machine-guns`. Status: not started.
+Branch: `feat/machine-guns`. Status: complete.
 
 - [x] Task 1: MG data model: gun kind, spec, ammo box, storage, stats
 - [x] Task 2: MG mounts in the data: bow, cupola, coax, heavy-MG turret, sponson/casemate MG
@@ -18,7 +18,7 @@ Branch: `feat/machine-guns`. Status: not started.
 - [x] Task 5: MG rendering
 - [x] Task 6: Builder: MG mounts, ammo box, class choice
 - [x] Task 7: Fight UI: F key, HUD, rings, ammo, sound
-- [ ] Task 8: Mark V female preset, balance, README, e2e
+- [x] Task 8: Mark V female preset, balance, README, e2e
 
 Dependencies: 1 → 2 → 3 → 4. After 2: tasks 5 and 6 are independent of 3/4 and of each other (6 also needs the `mgbox` from 1). 7 needs 3 (and 4 for hit feedback). 8 is last.
 Every task keeps `npm run typecheck`, `npm test` and `npm run build` green.
@@ -173,8 +173,8 @@ Note (Task 7 merged): `src/ui/mgFire.ts` (`MG_KEY = 'KeyF'`, `createFireKey`, `c
 
 **Interfaces:** Produces `markVFemalePreset(): Design`: the Mark V hull, wrap tracks, raised cab, beam, **no cannon**, two MG sponsons (7.7 mm), a bow MG, an `mgbox` with 1000 rounds; it must pass `validate` and round-trip storage.
 
-- [ ] **Step 1: Write failing tests:** `markVFemalePreset passes validate and round-trips`, `it has two MG sponsons, a bow MG and an mgbox and no cannon`, a headless fight: `a female Mark V with held F destroys an open-hatch viewport on a stationary Scout within 10 s and cannot penetrate it (Scout armor intact)`, and the existing balance bands untouched.
-- [ ] **Step 2: Run** `npx vitest run tests/tank/markVFemale.test.ts`; expect FAIL.
-- [ ] **Step 3: Implement** the preset and the button; write `e2e/machine-guns.spec.ts` first (follow `e2e/mark-v.spec.ts`): load the preset, fight, hold `F` with `page.keyboard.down('f')`, assert every MG slot's ammo or `mgAmmo` dropped and the tank is alive. Run `npm run e2e` (the one known pre-existing failure in `e2e/game.spec.ts` "scout preset: level 1, drive, fire, win with real input" stays untouched).
-- [ ] **Step 4: README:** an "Machine guns" section (mounts, the F key, what they hurt, what they cannot, the ammo box, the preset); tick this plan and set `Status: complete`.
-- [ ] **Step 5: Run** `npm run typecheck && npm test && npm run build && npm run e2e`; commit `feat: Mark V female preset, README and e2e`.
+- [x] **Step 1: Write failing tests:** `markVFemalePreset passes validate and round-trips`, `it has two MG sponsons, a bow MG and an mgbox and no cannon`, a headless fight: `a female Mark V with held F destroys an open-hatch viewport on a stationary Scout within 10 s and cannot penetrate it (Scout armor intact)`, and the existing balance bands untouched.
+- [x] **Step 2: Run** `npx vitest run tests/tank/markVFemale.test.ts`; expect FAIL.
+- [x] **Step 3: Implement** the preset and the button; write `e2e/machine-guns.spec.ts` first (follow `e2e/mark-v.spec.ts`): load the preset, fight, hold `F` with `page.keyboard.down('f')`, assert every MG slot's ammo or `mgAmmo` dropped and the tank is alive. Run `npm run e2e` (the one known pre-existing failure in `e2e/game.spec.ts` "scout preset: level 1, drive, fire, win with real input" stays untouched).
+- [x] **Step 4: README:** an "Machine guns" section (mounts, the F key, what they hurt, what they cannot, the ammo box, the preset); tick this plan and set `Status: complete`.
+- [x] **Step 5: Run** `npm run typecheck && npm test && npm run build && npm run e2e`; commit `feat: Mark V female preset, README and e2e`.
