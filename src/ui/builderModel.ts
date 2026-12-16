@@ -4,6 +4,7 @@ import { MAX_FOLIAGE, MAX_PAINT_COLORS, netParts } from '../tank/camo';
 import { cloneDesign, computeStats, internalFits, ringFits, validate, type Stats } from '../tank/design';
 import { defaultParts, hasGun, mountPoint, partName, resnapParts, snapToSurface, type PartChoices } from '../tank/mounting';
 import { boundsOf, buildSolid, hullSolids, raySolids, turretSolidById, type Solid } from '../tank/geometry';
+import { GUN_TYPES, clampGun } from '../tank/parts';
 import { endsFit } from '../tank/running';
 import {
   LIMITS,
@@ -13,6 +14,7 @@ import {
   type Design,
   type Foliage,
   type GunSlot,
+  type GunType,
   type Internal,
   type Mount,
   type Mountable,
@@ -429,6 +431,30 @@ export class BuilderModel {
     (slot === 'turret' ? this.turretIn(draft)!.gun : draft.casemate!.gun).length = length;
     this.commit(draft);
     return true;
+  }
+
+  /**
+   * Sets the gun class of the selected turret's gun ('turret') or the hull gun ('casemate'), pulling its
+   * caliber and barrel length into the new class's ranges. Returns a sentence when that changed a value,
+   * or when the edit was refused (design unchanged); null otherwise. One undo step.
+   */
+  setGunType(slot: UiGun, type: GunType): string | null {
+    if (!Object.hasOwn(GUN_TYPES, type)) return 'There is no such gun type.';
+    const gun = slot === 'turret' ? this.turretIn()?.gun : slot === 'casemate' ? this.current.casemate?.gun : undefined;
+    if (!gun) return 'There is no such gun.';
+    const draft = cloneDesign(this.current);
+    const target = slot === 'turret' ? this.turretIn(draft)!.gun : draft.casemate!.gun;
+    target.type = type;
+    const fitted = clampGun(target);
+    target.caliber = fitted.caliber;
+    target.length = fitted.length;
+    this.commit(draft);
+    const t = GUN_TYPES[type];
+    const name = t.label.toLowerCase();
+    const notes: string[] = [];
+    if (fitted.caliber !== gun.caliber) notes.push(`Caliber set to ${fitted.caliber} mm: a ${name} is ${t.caliber[0]} to ${t.caliber[1]} mm.`);
+    if (fitted.length !== gun.length) notes.push(`Barrel set to ${fitted.length} calibers: a ${name} is ${t.length[0]} to ${t.length[1]} calibers.`);
+    return notes.length ? notes.join(' ') : null;
   }
 
   /**
