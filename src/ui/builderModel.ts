@@ -628,7 +628,9 @@ export class BuilderModel {
       const s = sponsonsOf(d).find((x) => x.side === side)!;
       const limits = { z: 'sponsonZ', y: 'sponsonY', bulge: 'sponsonBulge', armor: 'armor' } as const;
       for (const [key, value] of Object.entries(own) as [keyof typeof limits, number][]) if (key in limits) s[key] = clampTo(value, limits[key]);
-      for (const [key, value] of Object.entries(gun ?? {}) as [keyof Gun, number][]) s.gun[key] = clampTo(value, key === 'length' ? 'gunLength' : key);
+      for (const [key, value] of Object.entries(gun ?? {}) as [Exclude<keyof Gun, 'kind'>, number][]) {
+        s.gun[key] = clampTo(value, key === 'length' ? 'gunLength' : key === 'caliber' && s.gun.kind === 'mg' ? 'mgCaliber' : key);
+      }
     });
     return true;
   }

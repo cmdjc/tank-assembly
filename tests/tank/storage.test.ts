@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { listDesigns, loadDesign, loadProgress, saveDesign, saveProgress } from '../../src/tank/storage';
-import { casematePreset, leePreset, scoutPreset } from '../../src/tank/presets';
+import { casematePreset, leePreset, markVPreset, scoutPreset } from '../../src/tank/presets';
 import { validate } from '../../src/tank/design';
 import { defaultParts } from '../../src/tank/mounting';
 import type { Design } from '../../src/tank/types';
@@ -345,5 +345,59 @@ describe('design storage versions', () => {
     const j = JSON.parse(JSON.stringify(leePreset()));
     j.turrets[0].parent = 5;
     expect(load(j)).toBeNull();
+  });
+});
+
+describe('machine gun storage', () => {
+  const mgGun = { kind: 'mg', caliber: 7.7, length: 60, mantlet: 10 };
+  const mgBox = { id: 'mgb', kind: 'mgbox', pos: [0, 0.3, -1], axis: 'z', mount: 'hull', rounds: 300 };
+
+  it('round-trips kind mg and mgbox and old saves load unchanged', () => {
+    const s = new MemoryStorage();
+    const d = casematePreset();
+    d.casemate = { ...d.casemate!, gun: { kind: 'mg', caliber: 7.7, length: 60, mantlet: 10 } };
+    d.internals.push({ id: 'mgb', kind: 'mgbox', pos: [0, 0.3, -1], axis: 'z', mount: 'hull', rounds: 300 });
+    expect(saveDesign(0, d, s)).toBe(true);
+    expect(loadDesign(0, s)).toEqual(d);
+    const old = leePreset();
+    expect(saveDesign(1, old, s)).toBe(true);
+    const back = loadDesign(1, s)!;
+    expect(back).toEqual(old);
+    expect(JSON.stringify(back)).not.toContain('"kind":"mg"');
+  });
+
+  it('an unknown gun kind is dropped and the gun is a cannon', () => {
+    const r = damaged((j) => {
+      j.casemate.gun.kind = 'laser';
+    }, casematePreset());
+    expect(r).not.toBeNull();
+    expect(r!.casemate!.gun.kind).toBeUndefined();
+  });
+
+  it('kind mg with a non-numeric caliber rejects the save', () => {
+    expect(damaged((j) => { j.casemate.gun = { ...mgGun, caliber: 'big' }; }, casematePreset())).toBeNull();
+  });
+
+  it('an MG caliber outside 7..15 rejects the save (cannon limits do not apply)', () => {
+    expect(damaged((j) => { j.casemate.gun = { ...mgGun, caliber: 30 }; }, casematePreset())).toBeNull();
+    expect(damaged((j) => { j.casemate.gun = { ...mgGun, caliber: 12.7 }; }, casematePreset())).not.toBeNull();
+  });
+
+  it('mgbox with bad rounds rejects the save', () => {
+    for (const rounds of [null, 'x', 50, 5000, 150.5]) {
+      expect(damaged((j) => { j.internals.push({ ...mgBox, rounds }); }, casematePreset())).toBeNull();
+    }
+    expect(damaged((j) => { j.internals.push(mgBox); }, casematePreset())).not.toBeNull();
+  });
+
+  it('unknown internal kinds are still rejected', () => {
+    expect(damaged((j) => { j.internals.push({ ...mgBox, kind: 'radio' }); }, casematePreset())).toBeNull();
+  });
+
+  it('an MG sponson gun clamps to the MG limits', () => {
+    const d = markVPreset();
+    expect(d.sponsons?.length).toBeGreaterThan(0);
+    const r = damaged((j) => { j.sponsons[0].gun = { ...mgGun, caliber: 30 }; }, d);
+    expect(r?.sponsons?.[0]?.gun).toEqual({ ...mgGun, caliber: 15 });
   });
 });

@@ -45,6 +45,8 @@ export interface Running {
 }
 
 export interface Gun {
+  /** 'mg' is a machine gun (see mgSpec); absent means a cannon. */
+  kind?: 'mg';
   caliber: number;
   /** In calibers. */
   length: number;
@@ -63,7 +65,8 @@ interface InternalBase {
 export type Internal =
   | (InternalBase & { kind: 'engine'; cylinders: number; bore: number; stroke: number })
   | (InternalBase & { kind: 'fuel'; length: number; radius: number })
-  | (InternalBase & { kind: 'ammo'; rounds: number });
+  | (InternalBase & { kind: 'ammo'; rounds: number })
+  | (InternalBase & { kind: 'mgbox'; rounds: number });
 
 export interface Turret {
   /** Unique among the design's turrets; a gun mounted in it uses this as its slot. */
@@ -206,6 +209,8 @@ export const LIMITS: Record<string, [number, number]> = {
   fuelLength: [0.3, 2.5],
   fuelRadius: [0.1, 0.6],
   rounds: [1, 60],
+  mgCaliber: [7, 15],
+  mgRounds: [100, 2000],
   ringRadius: [0.35, 1.2],
   hullZ: [-4, 4],
   hullY: [0, 2],
