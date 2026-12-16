@@ -1,5 +1,5 @@
 // The builder's state and edit rules; no DOM.
-import { FIRST_TURRET_ID, firstTurretId, isTurretBody, parentChain, turretById, turretOriginOf, turretSlot, turretsOf } from '../tank/turrets';
+import { FIRST_TURRET_ID, firstTurretId, isTurretBody, parentChain, turretById, turretHeadingOf, turretOriginOf, turretSlot, turretsOf } from '../tank/turrets';
 import { MAX_FOLIAGE, MAX_PAINT_COLORS, netParts } from '../tank/camo';
 import { cloneDesign, computeStats, internalFits, ringFits, validate, type Stats } from '../tank/design';
 import { defaultParts, hasGun, mountPoint, partName, resnapParts, snapToSurface, type PartChoices } from '../tank/mounting';
@@ -221,6 +221,25 @@ function defaultTurret(id: string, parent: string | null, ringZ: number, ringRad
     gun: { caliber: 50, length: 45, mantlet: 45 },
     gunY: 0.28 * k,
   };
+}
+
+/** Heading in whole degrees for display (radians stored). */
+export const headingDegrees = (rad: number): number => Math.round((rad * 180) / Math.PI);
+
+/** Radians for a heading typed or slid in degrees. */
+export const headingFromDegrees = (deg: number): number => (deg * Math.PI) / 180;
+
+/**
+ * Where a ring dragged to hull-frame point (hullX, hullZ) sits in its parent's frame: the offset from
+ * the parent's ring centre, turned back by the parent's heading. Unknown turret: the point itself.
+ */
+export function planToRingOffset(d: Design, id: string, hullX: number, hullZ: number): { x: number; z: number } {
+  const t = turretById(d, id);
+  if (!t || t.parent === null) return { x: hullX, z: hullZ };
+  const o = turretOriginOf(d, t.parent);
+  const h = turretHeadingOf(d, t.parent);
+  const [dx, dz] = [hullX - o[0], hullZ - o[2]];
+  return { x: dx * Math.cos(h) - dz * Math.sin(h), z: dx * Math.sin(h) + dz * Math.cos(h) };
 }
 
 const NETS_WITHOUT_TURRET: Record<NetCover, NetCover> = { none: 'none', hull: 'hull', turret: 'none', both: 'hull' };
@@ -562,6 +581,32 @@ export class BuilderModel {
     else if (!ringOk(draft, moved)) return false;
     this.commit(draft);
     return true;
+  }
+
+  /**
+   * Moves and/or turns a turret (default: the selected one): `x`, `z` are the ring centre in its parent's
+   * frame (metres), `yaw` its heading in radians. Values are clamped to the limits. Returns null when
+   * applied, else a sentence saying why not; the design is then unchanged. Parts, foliage and racks refit
+   * as for any edit; turrets standing on it keep their own offsets and so move with it.
+   */
+  placeTurret(change: { x?: number; z?: number; yaw?: number }, id: string | null = this.selectedTurretId): string | null {
+    const t = id === null ? undefined : turretById(this.current, id);
+    if (!t) return 'There is no such turret.';
+    const draft = cloneDesign(this.current);
+    const moved = turretById(draft, t.id)!;
+    const set = (key: 'ringX' | 'ringZ' | 'mountYaw', limits: [number, number], v: number | undefined): void => {
+      if (v !== undefined && Number.isFinite(v)) moved[key] = Math.min(Math.max(v, limits[0]), limits[1]);
+    };
+    set('ringX', LIMITS.turretX, change.x);
+    set('ringZ', LIMITS.turretZ, change.z);
+    set('mountYaw', LIMITS.mountYaw, change.yaw);
+    if (!ringOk(draft, moved)) {
+      const roof = t.parent === null ? 'the hull deck' : `the roof of turret "${t.parent}"`;
+      const clash = draft.turrets.some((o) => o.id !== t.id && o.parent === t.parent && Math.hypot(o.ringX - moved.ringX, o.ringZ - moved.ringZ) < o.ringRadius + moved.ringRadius - 1e-6);
+      return clash ? `Turret ${t.id}'s ring would overlap another turret's ring there.` : `Turret ${t.id}'s ring does not fit on ${roof} there.`;
+    }
+    this.commit(draft);
+    return null;
   }
 
   /** Adds a default turret on a level part of the deck, or removes it with what is in and on it. */
