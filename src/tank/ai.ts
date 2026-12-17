@@ -67,7 +67,7 @@ export const AI = {
   /** Stuck: trying to drive, yet within this distance and heading change for STUCK_SECONDS. */
   STUCK_DISTANCE: 0.5,
   STUCK_TURN: 15 * RAD,
-  STUCK_SECONDS: 2,
+  STUCK_SECONDS: 1.2,
   ESCAPE_SECONDS: 1.5,
   /** Gentle, because at full throttle both tracks are at their force limit and the tank cannot turn. */
   ESCAPE_THROTTLE: 0.35,
@@ -95,6 +95,8 @@ export const AI = {
   BLANKET_AFTER: 8,
   /** A contact this close (m), seen or not, takes the blanket off. */
   SENTRY_UNCOVER: 150,
+  /** How many inexact fixes the running mean averages over before it starts forgetting the oldest. */
+  FIX_MEMORY: 8,
   /** A last-seen point this close (m) has been reached: inside SPOTTING.NOTICE_RANGE. */
   PURSUE_ARRIVE: 5,
   /** A patrol waypoint this close (m) has been reached. */
@@ -235,6 +237,8 @@ export function wantsSmoke(v: SmokeView): boolean {
 export interface Sighting {
   pos: V3;
   time: number;
+  /** A heard or lured fix, off by design (10 m or more): getting near it is not arriving. */
+  inexact?: boolean;
 }
 
 export interface SeekAction {
@@ -261,6 +265,9 @@ export class Seeker {
   private legTime = 0;
   private sweepTime = 0;
   private firstLeg = true;
+  /** Running mean of the inexact (heard or lured) fixes being followed: each is off by design, the mean settles. */
+  private meanFix: V3 | null = null;
+  private fixCount = 0;
 
   constructor(
     private home: number,
@@ -288,6 +295,12 @@ export class Seeker {
 
   private followUp(dt: number, self: Omit<AiView['self'], 'guns'>, last: Sighting): SeekAction {
     if (last.time !== this.following) {
+      if (!last.inexact) this.fixCount = 0;
+      else {
+        const n = Math.min(this.fixCount, AI.FIX_MEMORY);
+        this.meanFix = this.meanFix && n > 0 ? ([0, 1, 2].map((i) => (this.meanFix![i]! * n + last.pos[i]!) / (n + 1)) as V3) : last.pos;
+        this.fixCount++;
+      }
       this.following = last.time;
       this.followTime = 0;
       this.looking = null;
@@ -295,6 +308,12 @@ export class Seeker {
       this.firstLeg = false;
     }
     this.followTime += dt;
+    // An inexact fix is never searched: it is only a direction. Keep driving at the newest one.
+    if (last.inexact) {
+      this.looking = null;
+      const at = this.meanFix ?? last.pos;
+      return { ...driveTo(self.heading, Math.atan2(at[0] - self.pos[0], at[2] - self.pos[2])), aimAt: [at[0], at[1] + 1, at[2]] };
+    }
     const dx = last.pos[0] - self.pos[0];
     const dz = last.pos[2] - self.pos[2];
     const dist = Math.hypot(dx, dz);

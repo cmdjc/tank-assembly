@@ -129,14 +129,24 @@ describe('EnemyController', () => {
   });
 
   it('a tank stuck on a stone near the target gets past it', async () => {
-    // Seeded: the enemy hears the player and follows random heard fixes, and a few draws leave it searching
-    // beside the stone for the whole 14 s (about 7 seeds in 100; see the seed sweep in the commit message).
-    const { w, player, ctl } = await setup(leePreset(), 0, 1);
+    const { w, player, ctl } = await setup(leePreset());
     w.addStone({ x: 0, z: 18, r: 1.8, h: 4 });
     const hits = hitsOn(w, player);
     run(w, ctl, 14);
     expect(hits()).toBeGreaterThan(0);
   });
+
+  it('a tank stuck on a stone near the target gets past it for every seed (heard fixes must not trap it)', async () => {
+    const failing: number[] = [];
+    for (let seed = 1; seed <= 100; seed++) {
+      const { w, player, ctl } = await setup(leePreset(), 0, seed);
+      w.addStone({ x: 0, z: 18, r: 1.8, h: 4 });
+      const hits = hitsOn(w, player);
+      run(w, ctl, 14);
+      if (!(hits() > 0)) failing.push(seed);
+    }
+    expect(failing, `seeds with no hit in 14 s: ${failing.join(',')}`).toEqual([]);
+  }, 120000);
 
   it('a tank backing into a stone gets round it and finishes its retreat', async () => {
     const { w, enemy, ctl } = await setup(scoutPreset());

@@ -221,7 +221,7 @@ describe('stale heard contacts', () => {
     const last = () => (ctl as unknown as { lookForTarget(): { visible: SimTank | null; last: { pos: V3; time: number } | null } }).lookForTarget();
     run(w, HEARD_STALE - 1);
     expect(w.time - c.lastSeen).toBeLessThan(HEARD_STALE);
-    expect(last().last).toEqual({ pos: c.lastPos, time: c.lastSeen });
+    expect(last().last).toEqual({ pos: c.lastPos, time: c.lastSeen, inexact: true });
     run(w, 1.5);
     expect(w.time - c.lastSeen).toBeGreaterThan(HEARD_STALE);
     expect(c.lastSeen).toBe(c.heardAt);
