@@ -21,6 +21,10 @@ import { obscured } from '../tank/obstruction';
 import { shellPosition } from '../tank/ballistics';
 import { magnification, particleBoost, rayThrough, Zoom, ZOOM, type Look } from './zoom';
 import { enemyShown, lastSeen } from './sighting';
+import { noiseLabel } from '../tank/noise';
+import { createDecoyView } from '../render/decoyMesh';
+import { setAdaptiveFit } from '../render/paint';
+import { CONCEALMENT } from '../tank/concealment';
 import { createViewOverlay, type OverlayModel } from './viewOverlay';
 import * as views from './views';
 import { raySolid, raySolids } from '../tank/geometry';
@@ -28,7 +32,7 @@ import { GUN_TYPES, gunSpec, isMg } from '../tank/parts';
 import type { LevelDef } from '../tank/levels';
 import type { Design, V3 } from '../tank/types';
 import { createHud, type HudFeedLine, type HudView } from './hud';
-import { aimLimit, canFireSlot, componentRows, gunLabel, gunSlots, hasMgs, healthFraction, leftClickFires, reloadOf, ringColor, ringScale, ringSpeed, smokeStatus } from './hudModel';
+import { aimLimit, canFireSlot, componentRows, gunLabel, gunSlots, ambushMessage, decoyStatus, hasMgs, healthFraction, heardMarkers, noiseRow, leftClickFires, reloadOf, ringColor, ringScale, ringSpeed, smokeStatus } from './hudModel';
 import { createFireKey, createThrottle, createTracerGate, mgAimOf, mgHitText } from './mgFire';
 import { hitMessage } from './hitMessage';
 import { errMsg, showError } from './fatal';
@@ -247,21 +251,22 @@ export function chasePosition(tank: V3, yaw: number, cover: Cover, distance = 10
   return at;
 }
 
-/** A dashed ring with a question mark, pointing down at the spot. */
-function lastSeenTexture(): THREE.Texture {
+/** A dashed ring with a question mark, pointing down at the spot; the heard one is amber, open and thinner. */
+function lastSeenTexture(heard = false): THREE.Texture {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 128;
   const g = canvas.getContext('2d');
   if (g) {
-    g.lineWidth = 9;
-    g.strokeStyle = '#f4f4f4';
-    g.fillStyle = 'rgba(20,24,28,0.65)';
+    const ink = heard ? '#ffc060' : '#f4f4f4';
+    g.lineWidth = heard ? 6 : 9;
+    g.strokeStyle = ink;
+    g.fillStyle = heard ? 'rgba(20,24,28,0.3)' : 'rgba(20,24,28,0.65)';
     g.beginPath();
     g.arc(64, 52, 44, 0, 2 * Math.PI);
     g.fill();
-    g.setLineDash([18, 10]);
+    g.setLineDash(heard ? [8, 12] : [18, 10]);
     g.stroke();
-    g.fillStyle = '#f4f4f4';
+    g.fillStyle = ink;
     g.font = 'bold 62px sans-serif';
     g.textAlign = 'center';
     g.textBaseline = 'middle';
@@ -757,6 +762,21 @@ export function startFight(
       return { tank, mesh: m };
     });
 
+    // Where an enemy is only heard (or lured by a decoy): the sim's fuzzed position, never the true one.
+    const heardTexture = lastSeenTexture(true);
+    const heardGhosts = enemies.map((tank) => {
+      const m = new THREE.Mesh(
+        ghostGeo,
+        new THREE.MeshBasicMaterial({ map: heardTexture, transparent: true, depthTest: false, depthWrite: false, fog: false }),
+      );
+      m.renderOrder = 997;
+      m.name = 'heard';
+      m.visible = false;
+      scene.add(m);
+      return { tank, mesh: m };
+    });
+    const decoyView = createDecoyView(scene);
+
     const camera = new THREE.PerspectiveCamera(ZOOM.FOV, size().w / size().h, 0.5, VIEW_DISTANCE);
     const lens = glass(container, reduced);
     const overlay = createViewOverlay(container);
@@ -768,9 +788,27 @@ export function startFight(
         sound.hiss();
       } else flash(!me.smokeLeft ? 'Smoke used up' : 'Smoke ready in ' + Math.ceil(me.smokeCooldown) + ' s');
     };
+    const decoyAction = () => {
+      if (paused || won !== null || rally) return;
+      sound.resume();
+      if (me.deployDecoy()) {
+        flash('Decoy dropped');
+        sound.click();
+      } else flash(me.decoysLeft < 1 ? 'No decoys left' : 'Decoy ready in ' + Math.ceil(me.decoyCooldown) + ' s');
+    };
+    const sneakAction = () => {
+      if (paused || won !== null || rally) return;
+      sound.resume();
+      const want = !me.sneaking();
+      me.setSneak(want);
+      if (want && !me.sneaking()) flash("Can't sneak right after firing");
+      else sound.click();
+    };
     const hud = createHud(container, {
       onPause: () => setPaused(true),
       onSmoke: rally ? undefined : smokeAction,
+      onDecoy: rally ? undefined : decoyAction,
+      decoy: !rally && me.design.decoy !== undefined && me.design.decoy !== 'none',
       mgs: !rally && hasMgs(opts.design),
       onSurrender: rally
         ? undefined
@@ -829,6 +867,8 @@ export function startFight(
       if (rally) return;
       if (e.code === 'KeyH') me.toggleOpen();
       else if (e.code === 'KeyG') smokeAction();
+      else if (e.code === 'KeyC') sneakAction();
+      else if (e.code === 'KeyX') decoyAction();
       else setView(views.chooseView(choice, e.code, me.design));
     };
     const onKeyUp = (e: KeyboardEvent): void => {
@@ -942,8 +982,22 @@ export function startFight(
     const updateMarkers = (): void => {
       // World size per metre of depth of MARKER_PIXELS on the screen.
       const scale = (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * MARKER_PIXELS) / size().h;
+      const contacts = enemies.map((t) => ({ t, c: t.dead ? null : w.contact(me, t) }));
+      const visibleUids = new Set(contacts.filter((x) => x.c?.visible).map((x) => x.t.uid));
+      const heard = new Map(heardMarkers(contacts.flatMap((x) => (x.c ? [x.c] : [])), visibleUids, w.time).map((m) => [m.uid, m.pos]));
+      for (const { tank, mesh } of heardGhosts) {
+        const pos = heard.get(tank.uid);
+        mesh.visible = !!pos;
+        if (pos) {
+          mesh.position.set(pos[0], pos[1] + 2.5, pos[2]);
+          mesh.scale.setScalar(mesh.position.distanceTo(camera.position) * ((scale * GHOST_PIXELS) / MARKER_PIXELS));
+          mesh.quaternion.copy(camera.quaternion);
+        }
+      }
       sighting = ghosts.map(({ tank, mesh }) => {
-        const mark = lastSeen(tank.dead, w.contact(me, tank), w.time);
+        const contact = w.contact(me, tank);
+        // A heard contact gets the dashed amber marker above, not the solid last-seen one.
+        const mark = contact?.heard || contact?.lure ? null : lastSeen(tank.dead, contact, w.time);
         mesh.visible = !!mark;
         if (mark) {
           mesh.position.set(mark.pos[0], mark.pos[1] + 2.5, mark.pos[2]);
@@ -951,7 +1005,7 @@ export function startFight(
           mesh.quaternion.copy(camera.quaternion);
           mesh.material.opacity = 0.2 + 0.65 * mark.fade;
         }
-        return { shown: shown(tank), marker: !!mark };
+        return { shown: shown(tank), marker: !!mark || heard.has(tank.uid) };
       });
       for (const tag of tags) {
         tag.mesh.visible = !tag.tank.dead && shown(tag.tank);
@@ -980,7 +1034,11 @@ export function startFight(
     const onHits = (hits: HitEvent[]): void => {
       for (const e of hits) {
         hitEffect(e);
-        if (e.shooter === me.uid) report('dealt', hitMessage(e));
+        if (e.shooter === me.uid) {
+          report('dealt', hitMessage(e));
+          const ambush = ambushMessage(e, me.uid);
+          if (ambush) report('dealt', ambush);
+        }
         else if (e.target === me.uid) report('taken', hitMessage(e));
       }
     };
@@ -1133,6 +1191,7 @@ export function startFight(
         vis.root.position.set(...p.pos);
         vis.root.quaternion.set(...p.quat);
         for (const [id, yaw] of Object.entries(v.tank.turretYaws)) setTurretYaw(vis, id, yaw);
+        if (v.tank.design.paint.pattern === 'adaptive') setAdaptiveFit(vis, Math.min(1, v.tank.stillFor / CONCEALMENT.ADAPT_SECONDS));
         for (const g of v.tank.guns) {
           if (isTurretSlot(g.slot)) setTurretPitch(vis, g.slot, g.pitch);
           if (isSponsonSlot(g.slot)) setSponsonAim(vis, g.slot, g.yaw, g.pitch);
@@ -1185,6 +1244,7 @@ export function startFight(
       }
 
       smokeView.update(w.smoke);
+      decoyView.update(w.decoys);
       trails.update(dt, camera);
       light.intensity *= Math.exp(-dt * 9);
       // Particles.
@@ -1353,6 +1413,8 @@ export function startFight(
               ? 'Smoke · 1 use (G)'
               : 'Smoke used up'
             : smokeStatus(me.design.smoke, me.smokeLeft, me.smokeCooldown),
+        noise: noiseRow(noiseLabel(me.noise()), me.sneaking()),
+        decoy: decoyStatus(me.design.decoy ?? 'none', me.decoysLeft, me.decoyCooldown),
       };
     };
 
@@ -1450,6 +1512,9 @@ export function startFight(
       for (const mk of markers) (mk.mesh.material as THREE.Material).dispose();
       scenery.dispose();
       smokeView.dispose();
+      decoyView.dispose();
+      heardTexture.dispose();
+      for (const g of heardGhosts) g.mesh.material.dispose();
       renderer.dispose();
       renderer.domElement.remove();
       try {
