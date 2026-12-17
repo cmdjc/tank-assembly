@@ -1,6 +1,6 @@
 import { SHELL_GRAVITY, shellDrop } from '../tank/ballistics';
 import { bowSlot, isSponsonSlot, coaxSlot, cupolaSlot, parseCoaxSlot, parseCupolaSlot, sponsonSlot, sponsonsOf, turretSlot } from '../tank/turrets';
-import { BEAM_ID, beamLeft, coverLeft, foliageSphere, MUD_ID, netId, netParts, SKIRTS_ID, type NetPart } from '../tank/camo';
+import { BEAM_ID, BLANKET, BLANKET_ID, beamLeft, coverLeft, foliageSphere, MUD_ID, netId, netParts, SKIRTS_ID, type NetPart } from '../tank/camo';
 import { applyShell, enterTank, HP, hitGun, hitPart, hitTrack, penetrate, type Entry } from '../tank/damage';
 import { boundsOf, raySolid, raySolids, sponsonSolid, type Face, type Solid } from '../tank/geometry';
 import { partArmor } from '../tank/optics';
@@ -322,6 +322,8 @@ export function resolveHit(target: SimTank, a: V3, b: V3, shell: Shell, rng: () 
     knocked.push(id);
   };
   strikeMud(MUD_ID, d.mud);
+  strikeMud(BLANKET_ID, d.blanket);
+  target.loseBlanket();
   /** A part has been got through: from here on the hit is a penetration, whatever follows. */
   let through = false;
   let penetration = shell.penetration;
@@ -611,7 +613,7 @@ export function alignGuns(t: SimTank, h: number | null): void {
       wantYaw = angleDiff(Math.atan2(dx, dz), parentYaw + rig.mountYaw);
       origin = fromFrames(rig.chain, g.mount, (i) => (i === rig.id ? rig.mountYaw + wantYaw : yawOfRig(i)));
       const own = ownYaw(t, rig.id);
-      t.turretYaws[rig.id] = h === null ? wantYaw : step(own, angleDiff(wantYaw, own), rig.turnRate * h);
+      t.turretYaws[rig.id] = h === null ? wantYaw : step(own, angleDiff(wantYaw, own), rig.turnRate * (t.blanketState() === 'on' ? BLANKET.TRAVERSE : 1) * h);
       g.yaw = parentYaw + rig.mountYaw + t.turretYaws[rig.id];
     } else if (isSponsonSlot(g.slot)) {
       const dx = aim[0] - g.mount[0];

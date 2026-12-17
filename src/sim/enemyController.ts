@@ -268,6 +268,25 @@ export class EnemyController {
     if (a.fire.casemate) tank.fireHull();
   }
 
+  /**
+   * A tank with a blanket that has seen nothing for BLANKET_AFTER s, and has no contact within
+   * SENTRY_UNCOVER m, stops, throws it and holds still. Returns whether it is holding.
+   */
+  private sentry(last: Sighting | null): boolean {
+    const tank = this.tank;
+    if (!tank.design.blanket || tank.blanketState() === 'lost' || this.unseenFor < AI.BLANKET_AFTER) return false;
+    if (last) {
+      const at = tank.pose().pos;
+      if (Math.hypot(last.pos[0] - at[0], last.pos[2] - at[2]) <= AI.SENTRY_UNCOVER) return false;
+    }
+    this.anchor = null;
+    this.escapeTime = 0;
+    this.detourTime = 0;
+    tank.setInput({ throttle: 0, steer: 0 });
+    if (tank.blanketState() === 'off') tank.throwBlanket();
+    return true;
+  }
+
   private seek(dt: number, seeker: Seeker, last: Sighting | null): void {
     const tank = this.tank;
     this.action = null;
@@ -276,6 +295,7 @@ export class EnemyController {
     this.unseenFor += dt;
     // Open sees further and wider; worth the weaker plates while there is nobody to shoot back.
     if (this.unseenFor >= AI.OPEN_AFTER) tank.setOpen(true);
+    if (this.sentry(last)) return;
     const self = { pos: tank.pose().pos, heading: tank.headingYaw(), canDrive: tank.status().canDrive, ammo: tank.ammo };
     const a = seeker.step(dt, self, last);
     this.drive(dt, { ...a, fire: { turret: false, casemate: false } });

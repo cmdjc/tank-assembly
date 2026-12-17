@@ -216,6 +216,8 @@ export interface Design {
   skirts?: boolean;
   flashHider?: boolean;
   silencer?: boolean;
+  /** A camouflage blanket the tank can throw over itself (camo.ts BLANKET). */
+  blanket?: boolean;
   muffler?: Muffler;
   decoy?: DecoyType;
 }

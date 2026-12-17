@@ -1,6 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { firstTurretId, sponsonSlot, sponsonsOf, turretFrameChain, turretHeadingOf, turretOriginOf, turretsOf } from '../tank/turrets';
-import { beamLeft, coverLeft, DECOY_SPECS, SMOKE_SPECS } from '../tank/camo';
+import { BLANKET, beamLeft, coverLeft, DECOY_SPECS, SMOKE_SPECS } from '../tank/camo';
 import { BEAM } from '../tank/design';
 import { concealment, CONCEALMENT, type Concealment } from '../tank/concealment';
 import { computeStats, maxRoundSize, turretPivot, turretTurnRate, type Stats } from '../tank/design';
@@ -362,8 +362,39 @@ export class SimTank {
   noise(): number {
     return engineNoise(this.design, this.stats, this.speed(), { sneak: this.sneak, engineAlive: this.mobility.engine && !this.dead });
   }
-  /** @internal A shot ends sneaking for SNEAK_BLOCK s. */
+  private blanket: 'off' | 'deploying' | 'on' | 'lost' = 'off';
+  private blanketTimer = 0;
+  /** The blanket: `off`, being thrown (`deploying`), over the tank (`on`), or destroyed for the fight (`lost`). */
+  blanketState(): 'off' | 'deploying' | 'on' | 'lost' {
+    return this.blanket;
+  }
+  /** Starts throwing the blanket; needs one, a living tank standing still, and none already out or lost. */
+  throwBlanket(): boolean {
+    if (!this.design.blanket || this.dead || this.blanket !== 'off' || this.motion() >= CONCEALMENT.STILL_SPEED) return false;
+    this.blanket = 'deploying';
+    this.blanketTimer = BLANKET.DEPLOY;
+    return true;
+  }
+  /** @internal A shell hit destroys the blanket for the rest of the fight. */
+  loseBlanket(): void {
+    if (this.design.blanket) this.blanket = 'lost';
+  }
+  /** Runs the blanket's timer; true while it holds the tank (deploying), whose input is then ignored. */
+  private stepBlanket(dt: number): boolean {
+    if (this.blanket !== 'deploying' && this.blanket !== 'on') return false;
+    const { throttle, steer } = this.input;
+    if (Math.abs(throttle) > 0.05 || Math.abs(steer) > 0.05 || this.motion() >= CONCEALMENT.STILL_SPEED) {
+      this.blanket = 'off';
+      return false;
+    }
+    if (this.blanket === 'on') return false;
+    this.blanketTimer -= dt;
+    if (this.blanketTimer <= 0) this.blanket = 'on';
+    return this.blanket === 'deploying';
+  }
+  /** @internal A shot ends sneaking for SNEAK_BLOCK s, and takes the blanket off. */
   firedShot(): void {
+    if (this.blanket === 'on' || this.blanket === 'deploying') this.blanket = 'off';
     this.sneak = false;
     this.sneakBlockedUntil = this.clock() + SNEAK_BLOCK;
   }
@@ -561,6 +592,7 @@ export class SimTank {
       guns: this.guns,
       toWorld: (p) => this.toWorld(p),
       cover: coverLeft(this.design, this.damage.knocked),
+      ...(this.blanket === 'on' && { blanketLoss: BLANKET.OBSTRUCTION }),
     });
   }
 
@@ -782,7 +814,9 @@ export class SimTank {
     const share = body.mass() / this.rays.length;
 
     const powered = this.mobility.engine && this.fuel > 0 && !this.dead;
-    const { throttle, steer } = this.input;
+    const held = this.stepBlanket(dt);
+    const throttle = held ? 0 : this.input.throttle;
+    const steer = held ? 0 : this.input.steer;
     if (powered) {
       const load = Math.max(Math.abs(throttle), Math.abs(steer));
       this.fuel = Math.max(0, this.fuel - this.burn * load * dt);
@@ -1208,6 +1242,7 @@ export class SimWorld {
         motion: target.motion(),
         revealed: this.time < target.revealedUntil,
         sneak: target.sneaking(),
+        blanket: target.blanketState(),
         stillFor: target.stillFor,
         knocked: target.damage.knocked,
         ...coverLeft(target.design, target.damage.knocked),
