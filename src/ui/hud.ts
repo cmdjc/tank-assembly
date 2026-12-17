@@ -81,6 +81,8 @@ export interface HudView {
   noise: string;
   /** The decoy line (decoyStatus); '' without a decoy fitted. */
   decoy: string;
+  /** The blanket line (blanketStatus); '' or absent without one fitted. */
+  blanket?: string;
 }
 
 export interface Hud {
@@ -108,7 +110,7 @@ const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
 /** Fight HUD overlay: reload bars, speed, enemy count, component status, hit feed, pause menu. */
 export function createHud(
   root: HTMLElement,
-  opts: { onPause(): void; onResume(): void; onQuit(): void; onMenu(): void; daily?: boolean; onSurrender?(): void; onSmoke?(): void; onDecoy?(): void; mgs?: boolean; decoy?: boolean },
+  opts: { onPause(): void; onResume(): void; onQuit(): void; onMenu(): void; daily?: boolean; onSurrender?(): void; onSmoke?(): void; onDecoy?(): void; mgs?: boolean; decoy?: boolean; blanket?: boolean },
 ): Hud {
   const wrap = el('div', 'hud');
   wrap.dataset.testid = 'hud';
@@ -141,7 +143,10 @@ export function createHud(
   decoy.className = 'hud-smoke';
   decoy.hidden = true;
   decoy.dataset.testid = 'hud-decoy';
-  right.append(enemies, speed, optics, noise, smoke, decoy);
+  const blanket = el('div', 'hud-noise');
+  blanket.dataset.testid = 'hud-blanket';
+  blanket.hidden = true;
+  right.append(enemies, speed, optics, noise, smoke, decoy, blanket);
   let confirming = false;
   const flag = button(
     '⚑  Surrender',
@@ -158,7 +163,7 @@ export function createHud(
   feed.dataset.testid = 'hud-feed';
   const status = el('div', 'hud-status');
   status.dataset.testid = 'hud-status';
-  const help = el('div', 'hud-help', controlsHelp(!!opts.mgs, !!opts.decoy));
+  const help = el('div', 'hud-help', controlsHelp(!!opts.mgs, !!opts.decoy, !!opts.blanket));
   wrap.append(top, right, status, comps, feed, help);
 
   let pauseOverlay: HTMLElement | null = null;
@@ -198,6 +203,8 @@ export function createHud(
       noise.textContent = v.noise;
       decoy.textContent = v.decoy;
       decoy.hidden = !v.decoy;
+      blanket.textContent = v.blanket ?? '';
+      blanket.hidden = !v.blanket;
 
       if (compRows.length !== v.rows.length) {
         comps.replaceChildren();
@@ -242,7 +249,7 @@ export function createHud(
           );
         } else {
           card.appendChild(el('h2', undefined, 'Paused'));
-          if (opts.mgs) card.appendChild(el('p', 'hud-controls', controlsHelp(true, !!opts.decoy)));
+          if (opts.mgs) card.appendChild(el('p', 'hud-controls', controlsHelp(true, !!opts.decoy, !!opts.blanket)));
           card.append(
             button('Resume', opts.onResume, 'resume'),
             button(opts.daily ? 'Return to rivalry' : 'Quit to builder', opts.onQuit, 'quit'),
