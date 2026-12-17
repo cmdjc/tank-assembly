@@ -1,7 +1,7 @@
 // Smoke clouds: soft puffs filling the space in which each cloud blocks sight (tank/smoke.ts).
 import * as THREE from 'three';
 import { mulberry32 } from '../tank/scenery';
-import { SMOKE, smokeFade, smokeRadius, type SmokeCloud } from '../tank/smoke';
+import { SMOKE, type SmokeCloud } from '../tank/smoke';
 
 /** Puffs per cloud: enough, at this size and thickness, to leave no window through the middle. */
 const PUFFS = 70;
@@ -34,6 +34,16 @@ function puffTexture(): THREE.Texture {
   t.generateMipmaps = true;
   t.needsUpdate = true;
   return t;
+}
+
+/** A cloud may carry its own full size and life (m, s); the default is the standard smoke. */
+type SizedCloud = SmokeCloud & { radius?: number; life?: number };
+const sizeOf = (c: SmokeCloud): { radius: number; life: number } => ({ radius: (c as SizedCloud).radius ?? SMOKE.RADIUS, life: (c as SizedCloud).life ?? SMOKE.LIFE });
+
+/** Radius on the ground at this age for a cloud of full size `radius` that lasts `life`; 0 once gone. */
+function radiusAt(age: number, radius: number, life: number): number {
+  if (!(age >= 0) || age >= life) return 0;
+  return age >= SMOKE.GROW ? radius : radius * (SMOKE.START + ((1 - SMOKE.START) * age) / SMOKE.GROW);
 }
 
 export interface SmokeView {
@@ -91,11 +101,12 @@ export function createSmokeView(): SmokeView {
           group.add(v.puffs);
         }
         v.puffs.position.set(...c.pos);
-        const radius = smokeRadius(c.age);
+        const { radius: full, life } = sizeOf(c);
+        const radius = Math.max(radiusAt(c.age, full, life), 1e-3);
         v.puffs.scale.setScalar(radius);
         // In cloud radii; the cloud's middle is RISE above the ground.
         for (const p of v.puffs.children) p.position.y = Math.max(heights.get(p)!, CLEARANCE * p.scale.y - SMOKE.RISE / radius);
-        for (const m of v.materials) m.opacity = OPACITY * smokeFade(c.age);
+        for (const m of v.materials) m.opacity = OPACITY * Math.max(0, Math.min(1, (life - c.age) / SMOKE.FADE));
         // It rolls slowly while it hangs there.
         v.puffs.rotation.y = c.age * 0.06 * (c.id % 2 ? 1 : -1);
       }

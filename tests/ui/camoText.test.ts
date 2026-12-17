@@ -8,7 +8,7 @@ describe('camouflage in plain words', () => {
     expect(PAINT_PRESETS.map((p) => p.id)).toEqual(['green', 'desert', 'autumn', 'grey']);
     for (const p of PAINT_PRESETS) expect(p.colors.length).toBe(3);
     expect(PAINT_PRESETS[0].colors[0]).toBe(defaultPaint().colors[0]);
-    expect(Object.keys(PATTERN_NAMES)).toEqual(['solid', 'stripes', 'blotches', 'splinter']);
+    expect(Object.keys(PATTERN_NAMES)).toEqual(['solid', 'stripes', 'blotches', 'splinter', 'adaptive']);
   });
 
   it('says what foliage costs and weighs, one bunch and all fitted', () => {

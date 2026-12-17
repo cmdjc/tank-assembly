@@ -13,9 +13,9 @@ import {
 } from '../tank/ai';
 import { slotConfig } from './combat';
 import { boundsOf } from '../tank/geometry';
-import { gunSpec } from '../tank/parts';
+import { gunSpec, isMg } from '../tank/parts';
 import type { V3 } from '../tank/types';
-import type { SimTank, TankInput } from './world';
+import { HEARD_STALE, type SimTank, type TankInput } from './world';
 
 export interface EnemyControllerOpts {
   /** Seconds between decision refreshes. */
@@ -38,6 +38,12 @@ export function hullCentre(t: SimTank): V3 {
  * (`decideAction`, refreshed every `reaction` s); otherwise the tank goes looking (`Seeker`). The
  * positions of targets it does not see are never read.
  */
+/** True if the gun in `slot` is a machine gun; the AI leaves those alone. */
+const isMgSlotOf = (tank: SimTank, slot: string): boolean => {
+  const cfg = slotConfig(tank.design, slot);
+  return cfg !== undefined && isMg(cfg);
+};
+
 export class EnemyController {
   private reaction: number;
   private inaccuracy: number;
@@ -93,6 +99,8 @@ export class EnemyController {
       any = true;
       const contact = this.tank.contactOf(t);
       if (!contact) continue;
+      // A heard or lured contact that has gone quiet for HEARD_STALE s is dropped.
+      if ((contact.heard || contact.lure) && !contact.visible && this.tank.clock() - contact.lastSeen > HEARD_STALE) continue;
       if (contact.visible) {
         const p = t.pose().pos;
         const d = Math.hypot(p[0] - at[0], p[2] - at[2]);
@@ -101,7 +109,7 @@ export class EnemyController {
           visible = t;
         }
       } else if (!last || contact.lastSeen > last.time) {
-        last = { pos: contact.lastPos, time: contact.lastSeen };
+        last = { pos: contact.lastPos, time: contact.lastSeen, inexact: !!(contact.heard || contact.lure) };
       }
     }
     return { any, visible, last };
@@ -164,7 +172,8 @@ export class EnemyController {
       const m = tank.muzzle(g.slot);
       if (!m) continue;
       const cfg = slotConfig(tank.design, g.slot);
-      if (!cfg) continue;
+      // Enemy tanks do not use machine guns.
+      if (!cfg || isMg(cfg)) continue;
       guns.push({
         slot: g.slot,
         shellSpeed: gunSpec(cfg).shellSpeed,
@@ -212,8 +221,9 @@ export class EnemyController {
       cooldown: tank.smokeCooldown,
       sinceHit: tank.sinceHit(),
       reaction: this.reaction,
-      loaded: tank.guns.some((g) => st.canFire[g.slot] && g.reload <= 0),
-      offThreat: threat && angleDiff(Math.atan2(threat[0] - at[0], threat[2] - at[2]), tank.smokeHeading()),
+      loaded: tank.guns.some((g) => st.canFire[g.slot] && g.reload <= 0 && !isMgSlotOf(tank, g.slot)),
+      // Engine smoke fires behind the hull, so the launch arc does not apply.
+      offThreat: tank.design.smoke === 'engine' ? (threat ? 0 : null) : threat && angleDiff(Math.atan2(threat[0] - at[0], threat[2] - at[2]), tank.smokeHeading()),
     });
     if (wanted && tank.fireSmoke()) this.smokeHold = AI.SMOKE_HOLD;
   }
@@ -258,6 +268,25 @@ export class EnemyController {
     if (a.fire.casemate) tank.fireHull();
   }
 
+  /**
+   * A tank with a blanket that has seen nothing for BLANKET_AFTER s, and has no contact within
+   * SENTRY_UNCOVER m, stops, throws it and holds still. Returns whether it is holding.
+   */
+  private sentry(last: Sighting | null): boolean {
+    const tank = this.tank;
+    if (!tank.design.blanket || tank.blanketState() === 'lost' || this.unseenFor < AI.BLANKET_AFTER) return false;
+    if (last) {
+      const at = tank.pose().pos;
+      if (Math.hypot(last.pos[0] - at[0], last.pos[2] - at[2]) <= AI.SENTRY_UNCOVER) return false;
+    }
+    this.anchor = null;
+    this.escapeTime = 0;
+    this.detourTime = 0;
+    tank.setInput({ throttle: 0, steer: 0 });
+    if (tank.blanketState() === 'off') tank.throwBlanket();
+    return true;
+  }
+
   private seek(dt: number, seeker: Seeker, last: Sighting | null): void {
     const tank = this.tank;
     this.action = null;
@@ -266,6 +295,7 @@ export class EnemyController {
     this.unseenFor += dt;
     // Open sees further and wider; worth the weaker plates while there is nobody to shoot back.
     if (this.unseenFor >= AI.OPEN_AFTER) tank.setOpen(true);
+    if (this.sentry(last)) return;
     const self = { pos: tank.pose().pos, heading: tank.headingYaw(), canDrive: tank.status().canDrive, ammo: tank.ammo };
     const a = seeker.step(dt, self, last);
     this.drive(dt, { ...a, fire: { turret: false, casemate: false } });

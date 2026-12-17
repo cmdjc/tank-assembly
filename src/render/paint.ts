@@ -6,7 +6,13 @@ import * as THREE from 'three';
 import { defaultPaint } from '../tank/camo';
 import type { Paint, PaintPattern } from '../tank/types';
 
-const PATTERNS: Record<PaintPattern, number> = { solid: 0, stripes: 1, blotches: 2, splinter: 3 };
+const PATTERNS: Record<PaintPattern, number> = { solid: 0, stripes: 1, blotches: 2, splinter: 3, adaptive: 2 };
+
+/** The ground colour an adaptive paint blends toward as it matches its surroundings. */
+export const GROUND_TINT = 0x6b7a3a;
+/** Mud: the colour it is, and how much of it covers the paint. */
+const MUD_COLOR = new THREE.Color(0x4a3a26);
+const MUD_COVER = 0.55;
 
 /** The colour an unpainted side plate has; every other shade on the model is relative to it. */
 const TANK_GREEN = defaultPaint().colors[0];
@@ -25,6 +31,8 @@ uniform vec3 paintColors[3];
 uniform int paintCount;
 uniform int paintPattern;
 uniform float paintScale;
+uniform float paintMud;
+uniform vec3 paintMudColor;
 varying vec3 vPaintPos;
 
 float paintHash(vec3 p) {
@@ -89,6 +97,25 @@ vec3 tankPaint(vec3 at) {
 export class PaintMaterial extends THREE.MeshStandardMaterial {
   paint: Paint = defaultPaint();
   offset = new THREE.Vector3();
+  /** Splashed with mud: browner and darker. Set at any time. */
+  get mud(): boolean {
+    return this.mudOn;
+  }
+  set mud(on: boolean) {
+    this.mudOn = on;
+    this.refresh();
+  }
+  /** How well an adaptive paint matches the ground, 0 to 1. Set at any time. */
+  get fit(): number {
+    return this.fitTo;
+  }
+  set fit(v: number) {
+    this.fitTo = Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
+    this.refresh();
+  }
+  private mudOn = false;
+  private fitTo = 0;
+  private uniforms: Record<string, { value: unknown }> | null = null;
 
   constructor(paint?: Paint, offset?: THREE.Vector3) {
     super({ flatShading: true });
@@ -96,11 +123,34 @@ export class PaintMaterial extends THREE.MeshStandardMaterial {
     if (offset) this.offset.copy(offset);
   }
 
+  /** The colours as drawn: an adaptive paint is always three, blended toward the ground by `fit`. */
+  private shown(): THREE.Color[] {
+    const { colors, pattern } = this.paint;
+    const ground = new THREE.Color(GROUND_TINT);
+    return [0, 1, 2].map((i) => {
+      if (pattern !== 'adaptive') return new THREE.Color(colors[i] ?? colors[0]);
+      // An adaptive paint always shows three colours; missing ones are shades of the first.
+      const c = new THREE.Color(colors[i] ?? colors[0]);
+      if (colors[i] === undefined) c.multiplyScalar(i === 1 ? 0.65 : 1.3);
+      return c.lerp(ground, this.fitTo);
+    });
+  }
+
+  /** Pushes `mud` and `fit` into a compiled shader. */
+  private refresh(): void {
+    if (!this.uniforms) return;
+    this.uniforms.paintColors.value = this.shown();
+    this.uniforms.paintMud.value = this.mudOn ? MUD_COVER : 0;
+  }
+
   override onBeforeCompile(shader: THREE.WebGLProgramParametersWithUniforms): void {
     const { colors, pattern, scale } = this.paint;
+    this.uniforms = shader.uniforms;
     Object.assign(shader.uniforms, {
-      paintColors: { value: [0, 1, 2].map((i) => new THREE.Color(colors[i] ?? colors[0])) },
-      paintCount: { value: colors.length },
+      paintColors: { value: this.shown() },
+      paintMud: { value: this.mudOn ? MUD_COVER : 0 },
+      paintMudColor: { value: MUD_COLOR },
+      paintCount: { value: pattern === 'adaptive' ? 3 : colors.length },
       paintPattern: { value: PATTERNS[pattern] },
       paintScale: { value: scale },
       paintOffset: { value: this.offset.clone() },
@@ -110,7 +160,7 @@ export class PaintMaterial extends THREE.MeshStandardMaterial {
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPaintPos = position + paintOffset;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${FRAGMENT}`)
-      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= tankPaint(vPaintPos);');
+      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= tankPaint(vPaintPos);\ndiffuseColor.rgb = mix(diffuseColor.rgb, paintMudColor * dot(diffuseColor.rgb, vec3(0.3333)) * 1.6, paintMud);');
   }
 
   /** All paints share one program; only their uniforms differ. */
@@ -122,6 +172,16 @@ export class PaintMaterial extends THREE.MeshStandardMaterial {
     super.copy(source);
     this.paint = structuredClone(source.paint);
     this.offset.copy(source.offset);
+    this.mudOn = source.mudOn;
+    this.fitTo = source.fitTo;
     return this;
   }
+}
+
+/** Sets how well an adaptive paint matches the ground (0..1) on every adaptive material of the tank; other paints are left alone. */
+export function setAdaptiveFit(v: { root: THREE.Object3D }, fit: number): void {
+  v.root.traverse((n) => {
+    const m = n instanceof THREE.Mesh ? n.material : null;
+    for (const x of Array.isArray(m) ? m : [m]) if (x instanceof PaintMaterial && x.paint.pattern === 'adaptive') x.fit = fit;
+  });
 }

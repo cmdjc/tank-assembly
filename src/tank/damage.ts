@@ -1,12 +1,12 @@
 // Penetration and internal damage. Pure: no three, no Rapier, no sim.
-import { isSponsonSlot, parentChain, sponsonSlot, sponsonsOf, turretById, turretFrameChain, turretHeadingOf, turretOriginOf, turretsOf } from './turrets';
+import { bowSlot, coaxSlot, cupolaSlot, isSponsonSlot, parseCoaxSlot, parseCupolaSlot, parentChain, sponsonSlot, sponsonsOf, turretById, turretFrameChain, turretHeadingOf, turretOriginOf, turretsOf } from './turrets';
 import { computeStats, internalBox } from './design';
 import { boundsOf, hullSolids, plateThickness, type Face } from './geometry';
-import { fuelSpec } from './parts';
+import { fuelSpec, isMg, size } from './parts';
 import { runningLayout, trackCircles, TRACK_THICKNESS, wrapLoop } from './running';
-import type { Design, GunSlot, Internal, V3 } from './types';
+import type { Design, Gun, GunSlot, Internal, V3 } from './types';
 
-export const HP = { engine: 100, fuel: 100, ammo: 80, track: 150, gun: 100 } as const;
+export const HP = { engine: 100, fuel: 100, ammo: 80, mgbox: 80, track: 150, gun: 100 } as const;
 /** Internals take this multiple of the shell's damage. */
 export const INTERNAL_DAMAGE = 1.2;
 /** Leftover penetration each internal absorbs (mm). */
@@ -36,6 +36,8 @@ export interface DamageState {
   fuel: number;
   /** Rounds left. */
   ammo: number;
+  /** Machine gun rounds left, one pool for every MG; starts at the rounds of every ammunition box. */
+  mgAmmo: number;
   /** Seconds of fire left. */
   fire: number;
   /** Id of the burning internal. */
@@ -89,6 +91,10 @@ function gunHpRecord(d: Design): Record<string, number> {
   for (const t of turretsOf(d)) guns[t.id] = HP.gun;
   guns.casemate = d.casemate ? HP.gun : 0;
   for (const s of sponsonsOf(d)) guns[sponsonSlot(s.side)] = HP.gun;
+  // The machine guns that have a slot of their own.
+  if (d.bowGun) guns[bowSlot] = HP.gun;
+  for (const t of turretsOf(d)) if (t.coax) guns[coaxSlot(t.id)] = HP.gun;
+  for (const p of d.parts) if (p.kind === 'cupola' && p.mg) guns[cupolaSlot(p.id)] = HP.gun;
   return guns;
 }
 
@@ -102,6 +108,7 @@ export function createDamageState(d: Design): DamageState {
     guns: gunHpRecord(d),
     fuel: stats.fuel,
     ammo: stats.ammo,
+    mgAmmo: stats.mgRounds,
     fire: 0,
     fireAt: null,
     exploded: false,
@@ -130,7 +137,7 @@ export function internalName(i: Internal): string {
 const dot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
 /** Parameter in [0,1] where the segment first enters the box, or null. */
-function segmentBox(a: V3, b: V3, min: V3, max: V3): number | null {
+export function segmentBox(a: V3, b: V3, min: V3, max: V3): number | null {
   let t0 = 0;
   let t1 = 1;
   for (let i = 0; i < 3; i++) {
@@ -315,9 +322,30 @@ function hasAmmoFor(d: Design, s: DamageState, slot: GunSlot): boolean {
   return racks.some((r) => feeds.has(r.mount) && s.internals[r.id] > 0);
 }
 
-/** True when the gun in `slot` is intact, has ammo that reaches it, and the ammo has not exploded. */
-export const canFire = (d: Design, s: DamageState, slot: GunSlot): boolean =>
-  !s.exploded && gunHp(s, slot) > 0 && hasAmmoFor(d, s, slot);
+/** The gun fitted in a slot, if any (turret, casemate, sponson, bow, cupola or coax). */
+function slotGun(d: Design, slot: GunSlot): Gun | undefined {
+  if (slot === 'casemate') return d.casemate?.gun;
+  if (slot === bowSlot) return d.bowGun?.gun;
+  const cupola = parseCupolaSlot(slot);
+  if (cupola !== null) {
+    const part = d.parts.find((p) => p.id === cupola);
+    return part?.kind === 'cupola' ? part.mg : undefined;
+  }
+  const coax = parseCoaxSlot(slot);
+  if (coax !== null) return d.turrets.find((x) => x.id === coax)?.coax;
+  if (isSponsonSlot(slot)) return sponsonsOf(d).find((x) => sponsonSlot(x.side) === slot)?.gun;
+  return d.turrets.find((x) => x.id === slot)?.gun;
+}
+
+/**
+ * True when the gun in `slot` is intact, has ammo that reaches it, and the ammo has not exploded. A machine
+ * gun draws on the MG pool, a cannon on the shells.
+ */
+export const canFire = (d: Design, s: DamageState, slot: GunSlot): boolean => {
+  if (s.exploded || !(gunHp(s, slot) > 0)) return false;
+  const gun = slotGun(d, slot);
+  return gun && isMg(gun) ? s.mgAmmo >= 1 : hasAmmoFor(d, s, slot);
+};
 
 /** A shell got through a viewport, cupola or sight; at 0 hp it is destroyed and stays so. */
 export function hitPart(s: DamageState, id: string, shell: ShellStats): void {
@@ -335,6 +363,11 @@ function hullPos(d: Design, i: Internal): V3 {
 /** Leaks drain fuel; a fire burns internals near its source. */
 export function stepDamage(d: Design, s: DamageState, dt: number): void {
   if (!(dt > 0)) return;
+  // A destroyed box takes its rounds with it.
+  if (s.mgAmmo > 0) {
+    const rounds = d.internals.reduce((n, i) => (i.kind === 'mgbox' && s.internals[i.id] > 0 ? n + size(i.rounds) : n), 0);
+    if (s.mgAmmo > rounds) s.mgAmmo = rounds;
+  }
   if (s.leaks.length) s.fuel = Math.max(0, s.fuel - LEAK_RATE * s.leaks.length * dt);
   if (s.fire > 0) {
     const source = d.internals.find((i) => i.id === s.fireAt);
@@ -376,16 +409,24 @@ export function status(d: Design, s: DamageState): TankStatus {
   if (!rightTrack) reasons.push('Right track destroyed');
   const canDrive = !s.exploded && engineOk && hasFuel && (leftTrack || rightTrack);
   const hasAmmo = s.ammo >= 1;
-  if (!hasAmmo && !s.exploded) reasons.push('Out of ammo');
+  // An all-MG tank has no ammo rack and fires no shells (validate demands a rack for any cannon).
+  const usesShells = d.internals.some((i) => i.kind === 'ammo');
+  if (usesShells && !hasAmmo && !s.exploded) reasons.push('Out of ammo');
   const fire: Record<string, boolean> = {};
   const turrets = turretsOf(d);
   for (const t of turrets) fire[t.id] = canFire(d, s, t.id);
   fire.casemate = canFire(d, s, 'casemate');
   for (const sp of sponsonsOf(d)) fire[sponsonSlot(sp.side)] = canFire(d, s, sponsonSlot(sp.side));
   fire.turret = turrets.some((t) => fire[t.id]);
+  // The machine guns with a slot of their own; sponson, casemate and turret MGs are in the keys above.
+  const mgSlots = [...(d.bowGun ? [bowSlot] : []), ...d.parts.flatMap((p) => (p.kind === 'cupola' && p.mg ? [cupolaSlot(p.id)] : [])), ...turrets.flatMap((t) => (t.coax ? [coaxSlot(t.id)] : []))];
+  for (const slot of mgSlots) fire[slot] = canFire(d, s, slot);
   for (const t of turrets) if (s.guns[t.id] <= 0) reasons.push(turrets.length > 1 ? `Turret ${t.id} gun destroyed` : 'Turret gun destroyed');
   if (d.casemate && s.guns.casemate <= 0) reasons.push('Hull gun destroyed');
   for (const sp of sponsonsOf(d)) if (s.guns[sponsonSlot(sp.side)] <= 0) reasons.push(`${sp.side === 'left' ? 'Left' : 'Right'} sponson gun destroyed`);
+  if (d.bowGun && s.guns[bowSlot] <= 0) reasons.push('Bow machine gun destroyed');
+  for (const p of d.parts) if (p.kind === 'cupola' && p.mg && s.guns[cupolaSlot(p.id)] <= 0) reasons.push('Cupola machine gun destroyed');
+  for (const t of turrets) if (t.coax && s.guns[coaxSlot(t.id)] <= 0) reasons.push('Coaxial machine gun destroyed');
   const anyGun = Object.values(fire).some(Boolean);
   return {
     alive: !s.exploded && (canDrive || anyGun),

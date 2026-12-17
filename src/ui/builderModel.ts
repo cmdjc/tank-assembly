@@ -1,11 +1,12 @@
 // The builder's state and edit rules; no DOM.
 import { FIRST_TURRET_ID, firstTurretId, isTurretBody, parentChain, sponsonsOf, turretById, turretHeadingOf, turretOriginOf, turretSlot, turretsOf } from '../tank/turrets';
-import { MAX_FOLIAGE, MAX_PAINT_COLORS, netParts } from '../tank/camo';
+import { DECOY_SPECS, MAX_FOLIAGE, MAX_PAINT_COLORS, MUFFLER_SPECS, netParts, SMOKE_SPECS } from '../tank/camo';
 import { cloneDesign, computeStats, internalFits, ringFits, sponsonErrors, validate, type Stats } from '../tank/design';
 import { defaultParts, hasGun, mountPoint, partName, resnapParts, snapToSurface, type PartChoices } from '../tank/mounting';
 import { boundsOf, buildSolid, hullSolids, raySolids, SPONSON_HALF_LENGTH, turretSolidById, type Solid } from '../tank/geometry';
 import { GUN_TYPES, clampGun } from '../tank/parts';
 import { endsFit } from '../tank/running';
+import { isMg, MG_GUN } from '../tank/parts';
 import {
   LIMITS,
   MAX_TURRETS,
@@ -18,6 +19,8 @@ import {
   type Internal,
   type Mount,
   type Mountable,
+  type DecoyType,
+  type Muffler,
   type NetCover,
   type PaintPattern,
   type Part,
@@ -62,6 +65,8 @@ function newPart(d: Design, slot: PartSlot, type?: Part['type'], turretId?: stri
   };
   return partIn({ ...d, parts: defaultParts(d, choices) }, slot, turretId);
 }
+
+const PAINT_PATTERNS: readonly PaintPattern[] = ['solid', 'stripes', 'blotches', 'splinter', 'adaptive'];
 
 /** Colours a pattern takes when it has too few of its own: dark green and earth brown. */
 const SECOND_COLORS = [0x3a4a2a, 0x6e5a3a];
@@ -304,6 +309,8 @@ export class BuilderModel {
   private selected: string | null = null;
   /** Where the cupola was on a removed turret, and where on the hull it went. */
   private cupolaMoved: { from: Mount; to: Mount } | null = null;
+  /** The cannon a slot had before it became an MG, to put back. */
+  private cannons: Record<string, Gun> = {};
   /** The foliage that came off with the last turret. */
   private turretFoliage: Foliage[] = [];
   /** The nets before the turret was removed, and what was left of them. */
@@ -448,6 +455,7 @@ export class BuilderModel {
     if (!Object.hasOwn(GUN_TYPES, type)) return 'There is no such gun type.';
     const gun = slot === 'turret' ? this.turretIn()?.gun : slot === 'casemate' ? this.current.casemate?.gun : undefined;
     if (!gun) return 'There is no such gun.';
+    if (isMg(gun)) return 'A machine gun has no gun type.';
     const draft = cloneDesign(this.current);
     const target = slot === 'turret' ? this.turretIn(draft)!.gun : draft.casemate!.gun;
     target.type = type;
@@ -482,11 +490,11 @@ export class BuilderModel {
    * then rear to front) and returns its id; null, and no change, if there is none.
    * Turret-mounted ones are ammo racks only, in turret coordinates.
    */
-  addInternal(kind: Internal['kind'], mount: string = 'hull'): string | null {
+  addInternal(kind: Internal['kind'], mount: string = 'hull', rounds?: number): string | null {
     const d = this.current;
     // 'turret' is the selected turret; any other name must be a turret id.
     const turretId = mount === 'hull' ? null : mount === 'turret' ? (this.turretIn()?.id ?? null) : (turretById(d, mount)?.id ?? null);
-    if (mount !== 'hull' && (turretId === null || kind !== 'ammo')) return null;
+    if (mount !== 'hull' && (turretId === null || (kind !== 'ammo' && kind !== 'mgbox'))) return null;
     const solids = turretId !== null ? [turretSolidById(d, turretId)].filter((x) => x !== null) : hullSolids(d);
     const box = boundsOf(solids);
     if (!box) return null;
@@ -498,7 +506,9 @@ export class BuilderModel {
         ? { ...base, kind, cylinders: 6, bore: 100, stroke: 110 }
         : kind === 'fuel'
           ? { ...base, kind, length: 0.8, radius: 0.2 }
-          : { ...base, kind, rounds: 10 };
+          : kind === 'mgbox'
+            ? { ...base, kind, rounds: rounds ?? 500 }
+            : { ...base, kind, rounds: rounds ?? 10 };
 
     const spot = findInternalSpot(d, proto, solids);
     if (!spot) return null;
@@ -517,7 +527,7 @@ export class BuilderModel {
     const d = this.current;
     const item = d.internals.find((i) => i.id === id);
     const turret = mount === 'hull' ? null : turretById(d, mount);
-    if (!item || (mount !== 'hull' && (!turret || item.kind !== 'ammo'))) return false;
+    if (!item || (mount !== 'hull' && (!turret || (item.kind !== 'ammo' && item.kind !== 'mgbox')))) return false;
     const solids = turret ? [turretSolidById(d, turret.id)].filter((x): x is Solid => x !== null) : hullSolids(d);
     const rest = { ...d, internals: d.internals.filter((i) => i.id !== id) };
     const spot = findInternalSpot(rest, { ...item, mount: turret?.id ?? 'hull' }, solids);
@@ -703,8 +713,161 @@ export class BuilderModel {
       const s = sponsonsOf(d).find((x) => x.side === side)!;
       const limits = { z: 'sponsonZ', y: 'sponsonY', bulge: 'sponsonBulge', armor: 'armor' } as const;
       for (const [key, value] of Object.entries(own) as [keyof typeof limits, number][]) if (key in limits) s[key] = clampTo(value, limits[key]);
-      for (const [key, value] of Object.entries(gun) as [keyof Omit<Gun, 'type'>, number][]) s.gun[key] = clampTo(value, key === 'length' ? 'gunLength' : key);
+      for (const [key, value] of Object.entries(gun) as [Exclude<keyof Gun, 'kind' | 'type'>, number][]) {
+        s.gun[key] = clampTo(value, key === 'length' ? 'gunLength' : key === 'caliber' && s.gun.kind === 'mg' ? 'mgCaliber' : key);
+      }
     });
+    return true;
+  }
+
+  /** The gun in a slot for class changes: 'sponson-left', 'sponson-right', 'casemate' or a turret id. */
+  private gunIn(d: Design, key: string): Gun | undefined {
+    if (key === 'casemate') return d.casemate?.gun;
+    if (key === 'sponson-left' || key === 'sponson-right') return sponsonsOf(d).find((s) => `sponson-${s.side}` === key)?.gun;
+    return turretById(d, key)?.gun;
+  }
+
+  /** Makes the gun in `key` a machine gun or a cannon again. False, and no change, for no such gun, no change of class or a bad class. */
+  private setClass(key: string, cls: 'cannon' | 'mg', fallback: Gun): boolean {
+    if (cls !== 'cannon' && cls !== 'mg') return false;
+    const old = this.gunIn(this.current, key);
+    if (!old || isMg(old) === (cls === 'mg')) return false;
+    const draft = cloneDesign(this.current);
+    const gun = this.gunIn(draft, key)!;
+    if (cls === 'mg') {
+      this.cannons[key] = { ...old };
+      const inRange = old.caliber >= LIMITS.mgCaliber[0] && old.caliber <= LIMITS.mgCaliber[1];
+      delete gun.type; // a machine gun has no cannon type
+      Object.assign(gun, { kind: 'mg', caliber: inRange ? old.caliber : 7.7, length: MG_GUN.length, mantlet: MG_GUN.mantlet });
+    } else {
+      delete gun.kind;
+      Object.assign(gun, this.cannons[key] ?? fallback);
+    }
+    this.commit(draft);
+    return true;
+  }
+
+  /** Switches the sponson on `side` between a cannon (back to 57 mm, or what it was) and a machine gun. */
+  setSponsonClass(side: Sponson['side'], cls: 'cannon' | 'mg'): boolean {
+    return this.setClass(`sponson-${side}`, cls, { type: 'cannon', caliber: 57, length: 23, mantlet: 30 });
+  }
+
+  /** The same for the hull gun. */
+  setCasemateClass(cls: 'cannon' | 'mg'): boolean {
+    return this.setClass('casemate', cls, { type: 'cannon', caliber: 75, length: 32, mantlet: 60 });
+  }
+
+  /** The same for a turret's main gun: an MG there makes a heavy-MG turret. */
+  setTurretClass(turretId: string, cls: 'cannon' | 'mg'): boolean {
+    return this.setClass(turretId, cls, { type: 'cannon', caliber: 50, length: 45, mantlet: 45 });
+  }
+
+  /**
+   * Fits a 7.7 mm machine gun in the hull front, at the spot that validates nearest the middle of the
+   * front plate and away from the hull gun. False, and no change, when there already is one or none fits.
+   */
+  addBowGun(): boolean {
+    const d = this.current;
+    if (d.bowGun) return false;
+    const solids = hullSolids(d);
+    const box = boundsOf(solids);
+    if (!box) return false;
+    const fits: number[] = [];
+    for (let k = 0; k * 0.05 <= Math.min(box.max[1], LIMITS.hullY[1]); k++) {
+      const y = Math.round(k * 5) / 100;
+      const plate = raySolids(solids, [0, y, 100], [0, y, -100])?.face.cls;
+      if (plate === 'front' || plate === 'cheek') fits.push(y);
+    }
+    if (!fits.length) return false;
+    const middle = fits[Math.floor(fits.length / 2)];
+    const apart = d.casemate ? fits.filter((y) => Math.abs(y - d.casemate!.y) >= 0.15) : fits;
+    const y = d.casemate && Math.abs(middle - d.casemate.y) < 0.15 && apart.length ? apart.reduce((a, b) => (Math.abs(b - middle) < Math.abs(a - middle) ? b : a)) : middle;
+    const draft = cloneDesign(d);
+    draft.bowGun = { gun: { kind: 'mg', caliber: 7.7, length: MG_GUN.length, mantlet: MG_GUN.mantlet }, y };
+    this.commit(draft);
+    return true;
+  }
+
+  removeBowGun(): boolean {
+    if (!this.current.bowGun) return false;
+    this.update((d) => void delete d.bowGun);
+    return true;
+  }
+
+  /** Changes the bow gun's height or MG caliber, clamped. False, and no change, with none fitted or a value not finite. */
+  setBowGun(patch: { y?: number; gun?: { caliber?: number } }): boolean {
+    if (!this.current.bowGun || !Object.values({ ...patch, ...patch.gun }).every((v) => typeof v === 'number' ? Number.isFinite(v) : v === undefined || typeof v === 'object')) return false;
+    this.update((d) => {
+      if (patch.y !== undefined) d.bowGun!.y = clampTo(patch.y, 'hullY');
+      if (patch.gun?.caliber !== undefined) d.bowGun!.gun.caliber = clampTo(patch.gun.caliber, 'mgCaliber');
+    });
+    return true;
+  }
+
+  private cupolaIn(d: Design, id: string): Extract<Part, { kind: 'cupola' }> | undefined {
+    const p = d.parts.find((x) => x.id === id);
+    return p?.kind === 'cupola' ? p : undefined;
+  }
+
+  /** Mounts a 7.7 mm pintle machine gun on a cupola. False, and no change, for no such cupola or one that has a gun. */
+  addCupolaMg(partId: string): boolean {
+    const c = this.cupolaIn(this.current, partId);
+    if (!c || c.mg) return false;
+    const draft = cloneDesign(this.current);
+    this.cupolaIn(draft, partId)!.mg = { kind: 'mg', caliber: 7.7, length: MG_GUN.length, mantlet: MG_GUN.mantlet };
+    this.commit(draft);
+    return true;
+  }
+
+  removeCupolaMg(partId: string): boolean {
+    if (!this.cupolaIn(this.current, partId)?.mg) return false;
+    const draft = cloneDesign(this.current);
+    delete this.cupolaIn(draft, partId)!.mg;
+    this.commit(draft);
+    return true;
+  }
+
+  /** The cupola gun's caliber, clamped. False, and no change, with no such gun or a value not finite. */
+  setCupolaMg(partId: string, patch: { caliber?: number }): boolean {
+    if (!this.cupolaIn(this.current, partId)?.mg || (patch.caliber !== undefined && !Number.isFinite(patch.caliber))) return false;
+    const draft = cloneDesign(this.current);
+    if (patch.caliber !== undefined) this.cupolaIn(draft, partId)!.mg!.caliber = clampTo(patch.caliber, 'mgCaliber');
+    this.commit(draft);
+    return true;
+  }
+
+  /** Fits or takes off a coaxial 7.7 mm machine gun on a turret. False, and no change, for no such turret or no change. */
+  setCoax(turretId: string, on: boolean): boolean {
+    const t = turretById(this.current, turretId);
+    if (!t || typeof on !== 'boolean' || on === (t.coax !== undefined)) return false;
+    const draft = cloneDesign(this.current);
+    const mine = turretById(draft, turretId)!;
+    if (on) mine.coax = { kind: 'mg', caliber: 7.7, length: MG_GUN.length, mantlet: MG_GUN.mantlet };
+    else delete mine.coax;
+    this.commit(draft);
+    return true;
+  }
+
+  /** The coax caliber, clamped. False, and no change, with no such coax or a value not finite. */
+  setCoaxCaliber(turretId: string, caliber: number): boolean {
+    if (!turretById(this.current, turretId)?.coax || !Number.isFinite(caliber)) return false;
+    const draft = cloneDesign(this.current);
+    turretById(draft, turretId)!.coax!.caliber = clampTo(caliber, 'mgCaliber');
+    this.commit(draft);
+    return true;
+  }
+
+  /** Adds an MG ammo box (default 500 rounds) in the first free spot in the hull, else in a turret. Its id, or null for no room. */
+  addMgBox(rounds = 500): string | null {
+    if (!Number.isFinite(rounds)) return null;
+    const n = Math.round(clampTo(rounds, 'mgRounds'));
+    return this.addInternal('mgbox', 'hull', n) ?? this.current.turrets.map((t) => this.addInternal('mgbox', t.id, n)).find((id) => id !== null) ?? null;
+  }
+
+  /** Sets the rounds of an MG box, clamped. False, and no change, for no such box or a value not finite. */
+  setMgBoxRounds(id: string, rounds: number): boolean {
+    if (!Number.isFinite(rounds) || this.current.internals.find((i) => i.id === id)?.kind !== 'mgbox') return false;
+    this.editInternal(id, (i) => void ((i as Extract<Internal, { kind: 'mgbox' }>).rounds = Math.round(clampTo(rounds, 'mgRounds'))));
     return true;
   }
 
@@ -853,6 +1016,7 @@ export class BuilderModel {
 
   /** A pattern other than solid gets a second colour if it has only one. */
   setPattern(pattern: PaintPattern): boolean {
+    if (!PAINT_PATTERNS.includes(pattern)) return false;
     const draft = cloneDesign(this.current);
     const { paint } = draft;
     paint.pattern = pattern;
@@ -931,7 +1095,60 @@ export class BuilderModel {
   }
 
   setSmoke(smoke: SmokeType): boolean {
+    if (!(smoke in SMOKE_SPECS)) return false;
     this.update((d) => void (d.smoke = smoke));
+    return true;
+  }
+
+  /** Stealth gear: each setter is one undo step; false and no change for a no-op or an unknown value. */
+  setMud(on: boolean): boolean {
+    return this.setFlag('mud', on);
+  }
+
+  setSkirts(on: boolean): boolean {
+    return this.setFlag('skirts', on);
+  }
+
+  /** A camouflage blanket to throw over the tank in a fight (B). */
+  setBlanket(on: boolean): boolean {
+    return this.setFlag('blanket', on);
+  }
+
+  /** Tank-wide: affects every gun. */
+  setFlashHider(on: boolean): boolean {
+    return this.setFlag('flashHider', on);
+  }
+
+  /** Tank-wide: affects every gun. */
+  setSilencer(on: boolean): boolean {
+    return this.setFlag('silencer', on);
+  }
+
+  setMuffler(muffler: Muffler): boolean {
+    return this.setChoice('muffler', muffler, MUFFLER_SPECS);
+  }
+
+  setDecoy(decoy: DecoyType): boolean {
+    return this.setChoice('decoy', decoy, DECOY_SPECS);
+  }
+
+  /** A gear flag; off deletes the field so a plain design stays plain. */
+  private setFlag(key: 'mud' | 'skirts' | 'flashHider' | 'silencer' | 'blanket', on: boolean): boolean {
+    if (typeof on !== 'boolean' || !!this.current[key] === on) return false;
+    this.update((d) => {
+      if (on) d[key] = true;
+      else delete d[key];
+    });
+    return true;
+  }
+
+  /** A gear choice; 'none' deletes the field. */
+  private setChoice<K extends 'muffler' | 'decoy'>(key: K, value: NonNullable<Design[K]>, specs: Record<string, unknown>): boolean {
+    if (typeof value !== 'string' || !Object.hasOwn(specs, value) || (this.current[key] ?? 'none') === value) return false;
+    this.update((d) => {
+      if (value === 'none') delete d[key];
+      else d[key] = value;
+    });
     return true;
   }
 
@@ -968,6 +1185,7 @@ export class BuilderModel {
     this.stash = {};
     this.selected = null;
     this.cupolaMoved = null;
+    this.cannons = {};
     this.turretFoliage = [];
     this.netsMoved = null;
     this.commit(cloneDesign(d));

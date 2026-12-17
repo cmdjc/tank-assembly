@@ -2,7 +2,7 @@ import { glass } from './glass';
 import { isSponsonSlot, isTurretSlot } from '../tank/turrets';
 import { rubble } from '../render/rubble';
 import { tracks } from '../render/ruts';
-import { puffTexture, tracers } from '../render/tracers';
+import { mgFlash, mgTracer, puffTexture, tracers } from '../render/tracers';
 import { LastChance, type Finish } from './lastChance';
 import { precipitation, shadow } from '../render/effects';
 import { detail, type Profile, type Region } from '../rivalry';
@@ -12,23 +12,28 @@ import * as THREE from 'three';
 import { createWorld, type SimTank, type SimWorld } from '../sim/world';
 import { alignGuns, firstCover, slotConfig, toTurretChain, type Cover, type HitEvent } from '../sim/combat';
 import { EnemyController } from '../sim/enemyController';
-import { buildDesignMesh, disposeObject, setPartsOpen, setSponsonAim, setTurretPitch, setTurretYaw, type TankVisual } from '../render/tankMesh';
+import { buildDesignMesh, disposeObject, setMgAim, setPartsOpen, setSponsonAim, setTurretPitch, setTurretYaw, type TankVisual } from '../render/tankMesh';
 import { buildScenery, VIEW_DISTANCE } from '../render/scenery';
-import { hideCamo, smokeMuzzles } from '../render/camoMesh';
+import { hideCamo, setBlanket, smokeMuzzles } from '../render/camoMesh';
 import { createSmokeView } from '../render/smokeMesh';
-import { coverLeft } from '../tank/camo';
+import { BLANKET, coverLeft } from '../tank/camo';
 import { obscured } from '../tank/obstruction';
 import { shellPosition } from '../tank/ballistics';
 import { magnification, particleBoost, rayThrough, Zoom, ZOOM, type Look } from './zoom';
 import { enemyShown, lastSeen } from './sighting';
+import { noiseLabel } from '../tank/noise';
+import { createDecoyView } from '../render/decoyMesh';
+import { setAdaptiveFit } from '../render/paint';
+import { CONCEALMENT } from '../tank/concealment';
 import { createViewOverlay, type OverlayModel } from './viewOverlay';
 import * as views from './views';
 import { raySolid, raySolids } from '../tank/geometry';
-import { GUN_TYPES, gunSpec } from '../tank/parts';
+import { GUN_TYPES, gunSpec, isMg } from '../tank/parts';
 import type { LevelDef } from '../tank/levels';
 import type { Design, V3 } from '../tank/types';
 import { createHud, type HudFeedLine, type HudView } from './hud';
-import { aimLimit, canFireSlot, componentRows, gunLabel, gunSlots, healthFraction, leftClickFires, ringColor, smokeStatus } from './hudModel';
+import { aimLimit, canFireSlot, componentRows, gunLabel, gunSlots, ambushMessage, blanketStatus, decoyStatus, hasMgs, healthFraction, heardMarkers, noiseRow, leftClickFires, reloadOf, ringColor, ringScale, ringSpeed, smokeStatus } from './hudModel';
+import { createFireKey, createThrottle, createTracerGate, mgAimOf, mgHitText } from './mgFire';
 import { hitMessage } from './hitMessage';
 import { errMsg, showError } from './fatal';
 
@@ -110,6 +115,9 @@ interface Model {
   open: boolean;
   /** How many of the pieces knocked off the tank have been hidden. */
   hidden: number;
+  /** The blanket state last seen and the sim time it changed (for the throw animation). */
+  blanketState: 'off' | 'deploying' | 'on' | 'lost';
+  blanketAt: number;
 }
 
 /** What a crew position of this tank looks through, with what still hangs in front of it. */
@@ -246,21 +254,22 @@ export function chasePosition(tank: V3, yaw: number, cover: Cover, distance = 10
   return at;
 }
 
-/** A dashed ring with a question mark, pointing down at the spot. */
-function lastSeenTexture(): THREE.Texture {
+/** A dashed ring with a question mark, pointing down at the spot; the heard one is amber, open and thinner. */
+function lastSeenTexture(heard = false): THREE.Texture {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 128;
   const g = canvas.getContext('2d');
   if (g) {
-    g.lineWidth = 9;
-    g.strokeStyle = '#f4f4f4';
-    g.fillStyle = 'rgba(20,24,28,0.65)';
+    const ink = heard ? '#ffc060' : '#f4f4f4';
+    g.lineWidth = heard ? 6 : 9;
+    g.strokeStyle = ink;
+    g.fillStyle = heard ? 'rgba(20,24,28,0.3)' : 'rgba(20,24,28,0.65)';
     g.beginPath();
     g.arc(64, 52, 44, 0, 2 * Math.PI);
     g.fill();
-    g.setLineDash([18, 10]);
+    g.setLineDash(heard ? [8, 12] : [18, 10]);
     g.stroke();
-    g.fillStyle = '#f4f4f4';
+    g.fillStyle = ink;
     g.font = 'bold 62px sans-serif';
     g.textAlign = 'center';
     g.textBaseline = 'middle';
@@ -435,18 +444,20 @@ export function startFight(
 
     // Tanks.
     const models: Model[] = [];
+    const tracerGate = createTracerGate(3);
+    const burstReady = createThrottle(0.12);
     const addTank = (design: Design, pos: V3, team: 'player' | 'enemy', yaw = 0): SimTank => {
       const tank = w.spawnOnGround(design, pos, team, yaw);
       const kit = team === 'player' ? profile?.kit : profile?.rivalKit;
       if (profile && kit !== 'Marsh skis') tank.surface = profile.surface;
       const visual = buildDesignMesh(tank.design);
       scene.add(visual.root);
-      const model: Model = { tank, visual, wrecked: false, exploded: false, smokeTimer: 0, open: false, hidden: 0 };
+      const model: Model = { tank, visual, wrecked: false, exploded: false, smokeTimer: 0, open: false, hidden: 0, blanketState: 'off', blanketAt: 0 };
       models.push(model);
       // The salvo leaving the tubes, on its way to where the cloud forms.
       const spawnSmoke = tank.spawnSmoke;
-      tank.spawnSmoke = (at) => {
-        spawnSmoke(at);
+      tank.spawnSmoke = (at, radius, life) => {
+        spawnSmoke(at, radius, life);
         if (team !== 'player' && !shown(tank)) return;
         report(team === 'player' ? 'dealt' : 'taken', 'Smoke deployed');
         model.visual.root.updateMatrixWorld(true);
@@ -475,6 +486,18 @@ export function startFight(
         // Behind optics your own flash would fill the picture; from outside it is a small one.
         if (team !== 'player') muzzleFlash(new THREE.Vector3(...s.pos), 1);
         else if (choice.name === 'chase') muzzleFlash(new THREE.Vector3(...s.pos), 0.86);
+      };
+      // A tracer for every 3rd bullet of each gun, and a small flash with it; the rest are not drawn.
+      const spawnBullet = tank.spawnBullet;
+      tank.spawnBullet = (b, slot) => {
+        spawnBullet(b, slot);
+        if (team !== 'player' && !shown(tank)) return;
+        if (tracerGate(`${tank.uid}:${slot}`)) {
+          const to: V3 = [b.pos[0] + b.vel[0] * 0.04, b.pos[1] + b.vel[1] * 0.04, b.pos[2] + b.vel[2] * 0.04];
+          mgTracer(scene, b.pos, to);
+          mgFlash(scene, b.pos);
+        }
+        if (burstReady(w.time)) sound.burst(team !== 'player');
       };
       return tank;
     };
@@ -742,6 +765,21 @@ export function startFight(
       return { tank, mesh: m };
     });
 
+    // Where an enemy is only heard (or lured by a decoy): the sim's fuzzed position, never the true one.
+    const heardTexture = lastSeenTexture(true);
+    const heardGhosts = enemies.map((tank) => {
+      const m = new THREE.Mesh(
+        ghostGeo,
+        new THREE.MeshBasicMaterial({ map: heardTexture, transparent: true, depthTest: false, depthWrite: false, fog: false }),
+      );
+      m.renderOrder = 997;
+      m.name = 'heard';
+      m.visible = false;
+      scene.add(m);
+      return { tank, mesh: m };
+    });
+    const decoyView = createDecoyView(scene);
+
     const camera = new THREE.PerspectiveCamera(ZOOM.FOV, size().w / size().h, 0.5, VIEW_DISTANCE);
     const lens = glass(container, reduced);
     const overlay = createViewOverlay(container);
@@ -753,9 +791,41 @@ export function startFight(
         sound.hiss();
       } else flash(!me.smokeLeft ? 'Smoke used up' : 'Smoke ready in ' + Math.ceil(me.smokeCooldown) + ' s');
     };
+    const decoyAction = () => {
+      if (paused || won !== null || rally) return;
+      sound.resume();
+      if (me.deployDecoy()) {
+        flash('Decoy dropped');
+        sound.click();
+      } else flash(me.decoysLeft < 1 ? 'No decoys left' : 'Decoy ready in ' + Math.ceil(me.decoyCooldown) + ' s');
+    };
+    const blanketAction = () => {
+      if (paused || won !== null || rally || !me.design.blanket) return;
+      sound.resume();
+      const state = me.blanketState();
+      if (state === 'off') {
+        if (me.throwBlanket()) {
+          flash('Throwing the blanket: stand still');
+          sound.click();
+        } else flash('Stop moving first');
+      } else if (state === 'lost') flash('Blanket destroyed');
+      else flash(state === 'on' ? 'Blanket is on: drive or fire to take it off' : 'Throwing...');
+    };
+    const sneakAction = () => {
+      if (paused || won !== null || rally) return;
+      sound.resume();
+      const want = !me.sneaking();
+      me.setSneak(want);
+      if (want && !me.sneaking()) flash("Can't sneak right after firing");
+      else sound.click();
+    };
     const hud = createHud(container, {
       onPause: () => setPaused(true),
       onSmoke: rally ? undefined : smokeAction,
+      onDecoy: rally ? undefined : decoyAction,
+      decoy: !rally && me.design.decoy !== undefined && me.design.decoy !== 'none',
+      blanket: !rally && !!me.design.blanket,
+      mgs: !rally && hasMgs(opts.design),
       onSurrender: rally
         ? undefined
         : () => {
@@ -778,6 +848,7 @@ export function startFight(
 
     // Input.
     const keys = new Set<string>();
+    const fireKey = createFireKey();
     let fireMain = false;
     let fireHull = false;
     // Keep short taps until one simulation step, even if release arrives first.
@@ -802,6 +873,7 @@ export function startFight(
         if (!e.repeat && !rally) hullTap = true;
       }
       keys.add(e.code);
+      fireKey.down(e);
       if (e.repeat) return;
       if (e.code === 'KeyV') {
         lens.wipe();
@@ -811,11 +883,18 @@ export function startFight(
       if (rally) return;
       if (e.code === 'KeyH') me.toggleOpen();
       else if (e.code === 'KeyG') smokeAction();
+      else if (e.code === 'KeyC') sneakAction();
+      else if (e.code === 'KeyX') decoyAction();
+      else if (e.code === 'KeyB') blanketAction();
       else setView(views.chooseView(choice, e.code, me.design));
     };
-    const onKeyUp = (e: KeyboardEvent): void => void keys.delete(e.code);
+    const onKeyUp = (e: KeyboardEvent): void => {
+      keys.delete(e.code);
+      fireKey.up(e);
+    };
     const onBlur = (): void => {
       keys.clear();
+      fireKey.blur();
       fireMain = false;
       fireHull = hullTap = false;
     };
@@ -920,8 +999,22 @@ export function startFight(
     const updateMarkers = (): void => {
       // World size per metre of depth of MARKER_PIXELS on the screen.
       const scale = (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * MARKER_PIXELS) / size().h;
+      const contacts = enemies.map((t) => ({ t, c: t.dead ? null : w.contact(me, t) }));
+      const visibleUids = new Set(contacts.filter((x) => x.c?.visible).map((x) => x.t.uid));
+      const heard = new Map(heardMarkers(contacts.flatMap((x) => (x.c ? [x.c] : [])), visibleUids, w.time).map((m) => [m.uid, m.pos]));
+      for (const { tank, mesh } of heardGhosts) {
+        const pos = heard.get(tank.uid);
+        mesh.visible = !!pos;
+        if (pos) {
+          mesh.position.set(pos[0], pos[1] + 2.5, pos[2]);
+          mesh.scale.setScalar(mesh.position.distanceTo(camera.position) * ((scale * GHOST_PIXELS) / MARKER_PIXELS));
+          mesh.quaternion.copy(camera.quaternion);
+        }
+      }
       sighting = ghosts.map(({ tank, mesh }) => {
-        const mark = lastSeen(tank.dead, w.contact(me, tank), w.time);
+        const contact = w.contact(me, tank);
+        // A heard contact gets the dashed amber marker above, not the solid last-seen one.
+        const mark = contact?.heard || contact?.lure ? null : lastSeen(tank.dead, contact, w.time);
         mesh.visible = !!mark;
         if (mark) {
           mesh.position.set(mark.pos[0], mark.pos[1] + 2.5, mark.pos[2]);
@@ -929,7 +1022,7 @@ export function startFight(
           mesh.quaternion.copy(camera.quaternion);
           mesh.material.opacity = 0.2 + 0.65 * mark.fade;
         }
-        return { shown: shown(tank), marker: !!mark };
+        return { shown: shown(tank), marker: !!mark || heard.has(tank.uid) };
       });
       for (const tag of tags) {
         tag.mesh.visible = !tag.tank.dead && shown(tag.tank);
@@ -949,8 +1042,8 @@ export function startFight(
         mk.mesh.visible = !!m && !me.dead && predicted;
         const gun = slotConfig(me.design, mk.slot);
         if (!m || !gun) continue;
-        mk.mesh.position.set(...impactPoint(m.pos, m.dir, gunSpec(gun).shellSpeed, shownEnemies(), w));
-        mk.mesh.scale.setScalar(mk.mesh.position.distanceTo(camera.position) * scale);
+        mk.mesh.position.set(...impactPoint(m.pos, m.dir, ringSpeed(me.design, mk.slot) ?? gunSpec(gun).shellSpeed, shownEnemies(), w));
+        mk.mesh.scale.setScalar(mk.mesh.position.distanceTo(camera.position) * scale * ringScale(me.design, mk.slot));
         mk.mesh.quaternion.copy(camera.quaternion);
       }
     };
@@ -958,9 +1051,26 @@ export function startFight(
     const onHits = (hits: HitEvent[]): void => {
       for (const e of hits) {
         hitEffect(e);
-        if (e.shooter === me.uid) report('dealt', hitMessage(e));
+        if (e.shooter === me.uid) {
+          report('dealt', hitMessage(e));
+          const ambush = ambushMessage(e, me.uid);
+          if (ambush) report('dealt', ambush);
+        }
         else if (e.target === me.uid) report('taken', hitMessage(e));
       }
+    };
+
+    // Machine gun strikes: a few sparks, and a feed line now and then; the world's list is emptied each step.
+    const mgFeedReady = createThrottle(0.8);
+    const onMgHits = (): void => {
+      for (const e of w.mgHits) {
+        const at = new THREE.Vector3(...e.point);
+        if (e.shooter !== me.uid && e.target !== me.uid && !shownEnemies().some((t) => t.uid === e.target)) continue;
+        sparks(at, e.bounced ? 3 : 6, 0xffee99, 4);
+        const text = mgHitText(e);
+        if (text && (e.shooter === me.uid || e.target === me.uid) && mgFeedReady(simTime)) report(e.shooter === me.uid ? 'dealt' : 'taken', text);
+      }
+      w.mgHits.length = 0;
     };
 
     let endTimer = 0;
@@ -986,9 +1096,12 @@ export function startFight(
       }
       if (!rally && hullRequested()) me.fireHull();
       hullTap = false;
+      // The machine guns fire while F is held; a pause or the end of the fight has already cleared it.
+      me.fireMgs(!rally && fireKey.held);
       for (const c of controllers) c.update(FIXED_DT);
       w.step(FIXED_DT);
       onHits(w.stepCombat(FIXED_DT));
+      onMgHits();
       simTime += FIXED_DT;
       if (profile) {
         const foe = enemies[0];
@@ -1095,6 +1208,7 @@ export function startFight(
         vis.root.position.set(...p.pos);
         vis.root.quaternion.set(...p.quat);
         for (const [id, yaw] of Object.entries(v.tank.turretYaws)) setTurretYaw(vis, id, yaw);
+        if (v.tank.design.paint.pattern === 'adaptive') setAdaptiveFit(vis, Math.min(1, v.tank.stillFor / CONCEALMENT.ADAPT_SECONDS));
         for (const g of v.tank.guns) {
           if (isTurretSlot(g.slot)) setTurretPitch(vis, g.slot, g.pitch);
           if (isSponsonSlot(g.slot)) setSponsonAim(vis, g.slot, g.yaw, g.pitch);
@@ -1103,8 +1217,24 @@ export function startFight(
             vis.casemateGun.rotation.x = -g.pitch;
           }
         }
+        // Every machine gun mesh, in the frame of what carries it.
+        for (const g of v.tank.guns) {
+          if (!vis.mgGuns.has(g.slot)) continue;
+          const aim = mgAimOf(v.tank, g);
+          setMgAim(vis, g.slot, aim.yaw, aim.pitch);
+        }
         const speed = v.tank.speed();
         for (const wheel of vis.wheels) wheel.rotation.x += (speed * dt) / ((wheel.userData.radius as number) || 0.4);
+
+        // The blanket over a tank that carries one; a sentry's only when seen.
+        if (vis.blanket && (v.tank === me || shown(v.tank))) {
+          const state = v.tank.blanketState();
+          if (state !== v.blanketState) {
+            v.blanketState = state;
+            v.blanketAt = simTime;
+          }
+          setBlanket(vis, state, (simTime - v.blanketAt) / BLANKET.DEPLOY);
+        } else if (vis.blanket) setBlanket(vis, 'off', 0);
 
         // Foliage and nets that hits have taken off.
         const { knocked } = v.tank.damage;
@@ -1141,6 +1271,7 @@ export function startFight(
       }
 
       smokeView.update(w.smoke);
+      decoyView.update(w.decoys);
       trails.update(dt, camera);
       light.intensity *= Math.exp(-dt * 9);
       // Particles.
@@ -1255,7 +1386,7 @@ export function startFight(
       const gun = part.kind === 'sight' ? slotConfig(me.design, part.gun) : undefined;
       if (muzzle && gun) {
         // The reticle is where a shot would go now, so it trails the cursor while the gun is still turning.
-        const mark = sightMark(eye.pos, muzzle, gunSpec(gun).shellSpeed, shownEnemies(), w);
+        const mark = sightMark(eye.pos, muzzle, (part.kind === 'sight' ? ringSpeed(me.design, part.gun) : null) ?? gunSpec(gun).shellSpeed, shownEnemies(), w);
         const p = tmp.set(...mark.point).project(camera);
         if (p.z < 1) model.reticle = { x: p.x, y: p.y };
         if (part.kind === 'sight' && part.type === 'rangefinder') model.range = `RANGE ${rangeText(mark.range)}`;
@@ -1281,9 +1412,9 @@ export function startFight(
         const cfg = slotConfig(me.design, g.slot);
         return {
           label: gunLabel(me.design, g.slot),
-          typeLabel: cfg ? GUN_TYPES[cfg.type]?.label : undefined,
+          typeLabel: cfg && !isMg(cfg) ? GUN_TYPES[cfg.type ?? 'cannon']?.label : undefined,
           reload: Math.max(0, g.reload),
-          reloadTotal: cfg ? gunSpec(cfg).reload : 0,
+          reloadTotal: cfg ? reloadOf(me.design, g.slot) : 0,
           usable: canFireSlot(st, g.slot),
         };
       });
@@ -1309,6 +1440,9 @@ export function startFight(
               ? 'Smoke · 1 use (G)'
               : 'Smoke used up'
             : smokeStatus(me.design.smoke, me.smokeLeft, me.smokeCooldown),
+        noise: noiseRow(noiseLabel(me.noise()), me.sneaking()),
+        decoy: decoyStatus(me.design.decoy ?? 'none', me.decoysLeft, me.decoyCooldown),
+        blanket: blanketStatus(me.blanketState(), !!me.design.blanket),
       };
     };
 
@@ -1406,6 +1540,9 @@ export function startFight(
       for (const mk of markers) (mk.mesh.material as THREE.Material).dispose();
       scenery.dispose();
       smokeView.dispose();
+      decoyView.dispose();
+      heardTexture.dispose();
+      for (const g of heardGhosts) g.mesh.material.dispose();
       renderer.dispose();
       renderer.domElement.remove();
       try {

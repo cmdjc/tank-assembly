@@ -1,7 +1,7 @@
 // How hard a tank is to pick out. `factor` multiplies the range at which an observer's optics see it:
 //
 //   left   = (1 - W.paint * paint) * (1 - W.still * still) * (1 - W.size * size)
-//          * (1 - W.cover * cover) * (1 - W.vegetation * vegetation)
+//          * (1 - W.cover * cover) * (1 - W.vegetation * vegetation) * (1 - W.hullDown * hullDown)
 //   factor = clamp(left / ORDINARY, FLOOR, 1)
 //
 // Each score is 0..1 and each weight W is the share of the view range that score takes away at its best.
@@ -9,7 +9,7 @@
 // ranges of the optics are quoted against such a tank, so only what is hidden beyond it counts.
 // Moving keeps only MOVING_KEEP of what paint, cover and vegetation hide, and loses `still`. A tank
 // that has just fired has no concealment at all. Pure.
-import { paintColors } from './camo';
+import { MUD_ID, paintColors } from './camo';
 import { boundsOf, hullSolids } from './geometry';
 import { highestRoof } from './turrets';
 import { groundColor, linearOfHex, smooth, type RGB } from './groundColor';
@@ -34,9 +34,24 @@ const SHARES = {
     cover: 0.4,
     /** Bushes and trees in the way. */
     vegetation: 0.35,
+    /** Standing with the hull below the ground line toward the observer. */
+    hullDown: 0.3,
   },
   /** Share of the paint, cover and vegetation scores a moving tank keeps. */
   MOVING_KEEP: 0.35,
+  /** Mud: share of what the paint does not yet hide that it takes away. */
+  MUD: 0.3,
+  /**
+   * Adaptive paint: the match it reaches standing still for ADAPT_SECONDS. Its match grows linearly from
+   * 0 with that time and is scored like a pattern (the square of the average match), in place of the
+   * match to the ground, so at full match it scores ADAPT_MATCH squared, the best case of a pattern.
+   */
+  ADAPT_MATCH: 1,
+  ADAPT_SECONDS: 4,
+  /** Hull-down: how far toward the observer the ground is sampled (m). */
+  HULL_DOWN_REACH: 3,
+  /** A sneaking tank counts as at least this still. */
+  SNEAK_STILL: 0.6,
   /** Fully still up to this speed (m/s), fully moving from the second. */
   STILL_SPEED: 0.3,
   MOVING_SPEED: 1.5,
@@ -80,6 +95,10 @@ export const CONCEALMENT = {
   ORDINARY: (1 - SHARES.WEIGHT.paint * SHARES.SOLID) * (1 - SHARES.WEIGHT.still) * (1 - SHARES.WEIGHT.size * ORDINARY_SIZE),
 } as const;
 
+/** An `on` blanket keeps this share of `left`, and lowers the factor floor to BLANKET_FLOOR (a third of the range). */
+export const BLANKET_LEFT = 0.6;
+export const BLANKET_FLOOR = 0.34;
+
 const C = CONCEALMENT;
 
 /** The vegetation and ground a tank is seen against. */
@@ -98,6 +117,14 @@ export interface ConcealmentTarget extends Cover {
   motion: number;
   /** Has just fired. */
   revealed: boolean;
+  /** Sneaking: counts as at least SNEAK_STILL of standing still. */
+  sneak?: boolean;
+  /** Seconds standing still, for adaptive paint. */
+  stillFor?: number;
+  /** What hits have knocked off (mud is 'mud'). */
+  knocked?: readonly string[];
+  /** The blanket's state; only `on` hides anything, and counts as fully still. */
+  blanket?: 'off' | 'deploying' | 'on' | 'lost';
 }
 
 export interface Concealment {
@@ -111,6 +138,8 @@ export interface Concealment {
   size: number;
   cover: number;
   vegetation: number;
+  /** 0 (hull above the ground line) to 1 (all of it below). */
+  hullDown: number;
 }
 
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
@@ -136,7 +165,11 @@ function sightDirection(pos: V3, eye: V3 | null): [number, number] | null {
   return d > 1e-6 ? [x / d, z / d] : null;
 }
 
-function paintScore(design: Design, pos: V3, eye: V3 | null, terrain: Terrain): number {
+function paintScore(design: Design, pos: V3, eye: V3 | null, terrain: Terrain, stillFor: number): number {
+  if (design.paint.pattern === 'adaptive') {
+    const match = C.ADAPT_MATCH * clamp01(stillFor / C.ADAPT_SECONDS);
+    return match * match;
+  }
   const colors = paintColors(design.paint).map((c) => oklab(linearOfHex(c)));
   const away = sightDirection(pos, eye);
   const offsets = away ? C.BACKGROUND : [0];
@@ -154,15 +187,26 @@ function paintScore(design: Design, pos: V3, eye: V3 | null, terrain: Terrain): 
 
 /** The size score only depends on the design's shape, so it is worked out once. */
 const sizes = new WeakMap<Design, number>();
-function sizeScore(d: Design): number {
-  let score = sizes.get(d);
-  if (score !== undefined) return score;
+const heights = new WeakMap<Design, number>();
+/** Height from the ground to the turret roof (m); 0 for no hull. */
+function tankHeight(d: Design): number {
+  let height = heights.get(d);
+  if (height !== undefined) return height;
   const hull = boundsOf(hullSolids(d));
   if (!hull) return 0;
   const roof = highestRoof(d);
   const top = roof ? Math.max(hull.max[1], roof.y) : hull.max[1];
   // The hull's lowest plate stands about a wheel's radius and a track off the ground.
-  const height = top - hull.min[1] + d.running.wheelRadius + TRACK_THICKNESS;
+  height = top - hull.min[1] + d.running.wheelRadius + TRACK_THICKNESS;
+  heights.set(d, height);
+  return height;
+}
+function sizeScore(d: Design): number {
+  let score = sizes.get(d);
+  if (score !== undefined) return score;
+  const hull = boundsOf(hullSolids(d));
+  if (!hull) return 0;
+  const height = tankHeight(d);
   const area = (hull.max[2] - hull.min[2]) * 2 * (hull.max[0] + d.running.trackWidth);
   const low = clamp01((C.TALL - height) / (C.TALL - C.LOW));
   const small = clamp01((C.BIG - area) / (C.BIG - C.SMALL));
@@ -200,6 +244,16 @@ function screening(scene: ConcealmentScene, pos: V3, dx: number, dz: number, bac
   return clamp01(total / C.VEG_FULL);
 }
 
+/** The share of the hull below the ground 3 m toward the observer; 0 with no observer. */
+function hullDownScore(target: ConcealmentTarget, eye: V3 | null, heightAt: (x: number, z: number) => number): number {
+  const away = sightDirection(target.pos, eye);
+  const height = tankHeight(target.design);
+  if (!away || !(height > 0)) return 0;
+  const here = heightAt(target.pos[0], target.pos[2]);
+  const ahead = heightAt(target.pos[0] - away[0] * C.HULL_DOWN_REACH, target.pos[2] - away[1] * C.HULL_DOWN_REACH);
+  return clamp01((ahead - here) / height);
+}
+
 /** Bearings averaged over when there is no particular observer. */
 const BEARINGS = 8;
 
@@ -222,23 +276,36 @@ function vegetationScore(pos: V3, eye: V3 | null, scene: ConcealmentScene): numb
  * How concealed `target` is from an observer looking from `eye` (a world point), or, with null, all
  * round: the ground under it and the plants about it.
  */
-export function concealment(target: ConcealmentTarget, eye: V3 | null, scene: ConcealmentScene): Concealment {
-  const still = 1 - smooth(C.STILL_SPEED, C.MOVING_SPEED, target.motion);
+export function concealment(
+  target: ConcealmentTarget,
+  eye: V3 | null,
+  scene: ConcealmentScene,
+  heightAt: (x: number, z: number) => number = () => 0,
+): Concealment {
+  const covered = target.blanket === 'on';
+  const still0 = covered ? 1 : 1 - smooth(C.STILL_SPEED, C.MOVING_SPEED, target.motion);
+  const still = target.sneak ? Math.max(still0, C.SNEAK_STILL) : still0;
   const keep = C.MOVING_KEEP + (1 - C.MOVING_KEEP) * still;
+  let paint = paintScore(target.design, target.pos, eye, scene.terrain, target.stillFor ?? 0);
+  if (target.design.mud && !target.knocked?.includes(MUD_ID)) paint = 1 - (1 - paint) * (1 - C.MUD);
   const scores = {
-    paint: paintScore(target.design, target.pos, eye, scene.terrain),
+    paint,
     still,
     size: sizeScore(target.design),
     cover: coverScore(target),
     vegetation: vegetationScore(target.pos, eye, scene),
+    hullDown: hullDownScore(target, eye, heightAt),
   };
   const w = C.WEIGHT;
   const left =
+    (covered ? BLANKET_LEFT : 1) *
     (1 - w.paint * scores.paint * keep) *
     (1 - w.still * scores.still) *
     (1 - w.size * scores.size) *
     (1 - w.cover * scores.cover * keep) *
-    (1 - w.vegetation * scores.vegetation * keep);
-  const factor = target.revealed ? 1 : Math.min(1, Math.max(C.FLOOR, left / C.ORDINARY));
-  return { factor, amount: (1 - factor) / (1 - C.FLOOR), revealed: target.revealed, ...scores };
+    (1 - w.vegetation * scores.vegetation * keep) *
+    (1 - w.hullDown * scores.hullDown * keep);
+  const floor = covered ? BLANKET_FLOOR : C.FLOOR;
+  const factor = target.revealed ? 1 : Math.min(1, Math.max(floor, left / C.ORDINARY));
+  return { factor, amount: (1 - factor) / (1 - floor), revealed: target.revealed, ...scores };
 }
