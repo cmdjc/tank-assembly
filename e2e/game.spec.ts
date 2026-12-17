@@ -608,7 +608,7 @@ test.describe('fight views', () => {
     view(): { name: string; status: string };
     sighting(): { shown: boolean; marker: boolean }[];
     player: HookTank & { damage: { open: boolean; parts: Record<string, number> } };
-    enemies: (HookTank & { setPose(pos: V3, quat: number[]): void })[];
+    enemies: (HookTank & { setPose(pos: V3, quat: number[]): void; fireTurrets: () => boolean; fireHull: () => boolean })[];
   };
   const view = (page: Page): Promise<{ name: string; status: string }> =>
     page.evaluate(() => ((window as W).__game!.fight as ViewHook).view());
@@ -770,7 +770,11 @@ test.describe('fight views', () => {
     // Blind the crew: the enemy vanishes and its last place is marked for a few seconds.
     await page.evaluate(() => {
       const f = (window as W).__game!.fight as ViewHook;
-      f.enemies[0].fire = () => false; // a shot would give it away
+      // A shot would give it away: even a blind crew hears a cannon, and a heard contact is a marker of its own.
+      // The AI fires through fireTurrets/fireHull (not `fire`), so those are what has to be silenced.
+      f.enemies[0].fire = () => false;
+      f.enemies[0].fireTurrets = () => false;
+      f.enemies[0].fireHull = () => false;
       for (const id in f.player.damage.parts) f.player.damage.parts[id] = 0;
     });
     await expect.poll(sighting).toEqual({ shown: false, marker: true });
