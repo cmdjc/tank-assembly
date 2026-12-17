@@ -76,6 +76,10 @@ export const SMOKE_SPECS: Record<SmokeType, { name: string; salvos: number; mass
 /** What knocked-off mud and skirts are called in `knocked`. */
 export const MUD_ID = 'mud';
 export const SKIRTS_ID = 'skirts';
+/** What a destroyed blanket is called in `knocked`. */
+export const BLANKET_ID = 'blanket';
+/** The blanket's behaviour (sim): seconds to throw it, turret traverse kept, extra optics loss, and the most loss it may cause. */
+export const BLANKET = { DEPLOY: 3, TRAVERSE: 0.5, OBSTRUCTION: 0.5, MAX_LOSS: 0.9 } as const;
 /** Skirts cost a little top speed. */
 export const SKIRT_SPEED_FACTOR = 0.97;
 
@@ -85,6 +89,7 @@ export const STEALTH_GEAR = {
   skirts: { mass: 300, cost: 60 },
   flashHider: { mass: 15, cost: 50 },
   silencer: { mass: 40, cost: 120 },
+  blanket: { mass: 80, cost: 90 },
 } as const;
 
 /** Engine power kept (`powerFactor`) and engine noise made (`noise`, 1 = none fitted). */

@@ -91,6 +91,10 @@ export const AI = {
   VERTICAL_ERROR: 0.25,
   /** Hatches and visors are opened after this long with no enemy in sight (s). */
   OPEN_AFTER: 1,
+  /** A tank with a blanket that has seen nothing for this long (s) stands still and throws it. */
+  BLANKET_AFTER: 8,
+  /** A contact this close (m), seen or not, takes the blanket off. */
+  SENTRY_UNCOVER: 150,
   /** A last-seen point this close (m) has been reached: inside SPOTTING.NOTICE_RANGE. */
   PURSUE_ARRIVE: 5,
   /** A patrol waypoint this close (m) has been reached. */

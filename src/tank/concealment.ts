@@ -95,6 +95,10 @@ export const CONCEALMENT = {
   ORDINARY: (1 - SHARES.WEIGHT.paint * SHARES.SOLID) * (1 - SHARES.WEIGHT.still) * (1 - SHARES.WEIGHT.size * ORDINARY_SIZE),
 } as const;
 
+/** An `on` blanket keeps this share of `left`, and lowers the factor floor to BLANKET_FLOOR (a third of the range). */
+export const BLANKET_LEFT = 0.6;
+export const BLANKET_FLOOR = 0.34;
+
 const C = CONCEALMENT;
 
 /** The vegetation and ground a tank is seen against. */
@@ -119,6 +123,8 @@ export interface ConcealmentTarget extends Cover {
   stillFor?: number;
   /** What hits have knocked off (mud is 'mud'). */
   knocked?: readonly string[];
+  /** The blanket's state; only `on` hides anything, and counts as fully still. */
+  blanket?: 'off' | 'deploying' | 'on' | 'lost';
 }
 
 export interface Concealment {
@@ -276,7 +282,8 @@ export function concealment(
   scene: ConcealmentScene,
   heightAt: (x: number, z: number) => number = () => 0,
 ): Concealment {
-  const still0 = 1 - smooth(C.STILL_SPEED, C.MOVING_SPEED, target.motion);
+  const covered = target.blanket === 'on';
+  const still0 = covered ? 1 : 1 - smooth(C.STILL_SPEED, C.MOVING_SPEED, target.motion);
   const still = target.sneak ? Math.max(still0, C.SNEAK_STILL) : still0;
   const keep = C.MOVING_KEEP + (1 - C.MOVING_KEEP) * still;
   let paint = paintScore(target.design, target.pos, eye, scene.terrain, target.stillFor ?? 0);
@@ -291,12 +298,14 @@ export function concealment(
   };
   const w = C.WEIGHT;
   const left =
+    (covered ? BLANKET_LEFT : 1) *
     (1 - w.paint * scores.paint * keep) *
     (1 - w.still * scores.still) *
     (1 - w.size * scores.size) *
     (1 - w.cover * scores.cover * keep) *
     (1 - w.vegetation * scores.vegetation * keep) *
     (1 - w.hullDown * scores.hullDown * keep);
-  const factor = target.revealed ? 1 : Math.min(1, Math.max(C.FLOOR, left / C.ORDINARY));
-  return { factor, amount: (1 - factor) / (1 - C.FLOOR), revealed: target.revealed, ...scores };
+  const floor = covered ? BLANKET_FLOOR : C.FLOOR;
+  const factor = target.revealed ? 1 : Math.min(1, Math.max(floor, left / C.ORDINARY));
+  return { factor, amount: (1 - factor) / (1 - floor), revealed: target.revealed, ...scores };
 }
