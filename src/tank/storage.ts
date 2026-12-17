@@ -345,6 +345,7 @@ export function parseDesign(data: unknown): Design | null {
       ...(r.skirts === true && { skirts: true }),
       ...(r.flashHider === true && { flashHider: true }),
       ...(r.silencer === true && { silencer: true }),
+      ...(r.blanket === true && { blanket: true }),
       ...optionalEnum('muffler', r.muffler, typesOf(MUFFLER_SPECS)),
       ...optionalEnum('decoy', r.decoy, typesOf(DECOY_SPECS)),
     };
