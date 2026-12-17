@@ -94,6 +94,15 @@ const fieldPainted = (d: Design): Design => ({ ...d, paint: { pattern: 'solid', 
 /** The design with a set of light smoke launchers. */
 const smoking = (d: Design): Design => ({ ...d, smoke: 'light' });
 
+/** The design with a flash hider: its shots reveal it for less time and from less far. */
+const hiding = (d: Design): Design => ({ ...d, flashHider: true });
+
+/** The design with a muffler and a coat of mud, so it is heard from less far and hard to pick out. */
+const quieted = (d: Design): Design => ({ ...d, muffler: 'muffler', mud: true });
+
+/** The design with a blanket: a sentry that throws it over itself when it has seen nothing for a while. */
+const covered = (d: Design): Design => ({ ...d, blanket: true });
+
 export const LEVELS: LevelDef[] = [
   {
     id: 1,
@@ -114,7 +123,7 @@ export const LEVELS: LevelDef[] = [
     playerStart: [0, 0.6, -200],
     enemies: [
       { design: fieldPainted(raiderDesign()), pos: [-70, 0.6, 160], yaw: FACE_PLAYER, inaccuracy: 12, reaction: 0.6 },
-      { design: fieldPainted(smoking(gruntDesign())), pos: [90, 0.6, 200], yaw: FACE_PLAYER, inaccuracy: 12, reaction: 0.6 },
+      { design: fieldPainted(hiding(smoking(gruntDesign()))), pos: [90, 0.6, 200], yaw: FACE_PLAYER, inaccuracy: 12, reaction: 0.6 },
     ],
     obstacles: [],
   },
@@ -126,9 +135,9 @@ export const LEVELS: LevelDef[] = [
     seed: 3,
     playerStart: [0, 0.6, -200],
     enemies: [
-      { design: fieldPainted(smoking(bulwarkDesign())), pos: [0, 0.6, 220], yaw: FACE_PLAYER, inaccuracy: 4, reaction: 0.75 },
+      { design: fieldPainted(quieted(smoking(bulwarkDesign()))), pos: [0, 0.6, 220], yaw: FACE_PLAYER, inaccuracy: 4, reaction: 0.75 },
       { design: fieldPainted(stalkerDesign()), pos: [-120, 0.6, 180], yaw: FACE_PLAYER, inaccuracy: 6, reaction: 0.9 },
-      { design: fieldPainted(raiderDesign()), pos: [130, 0.6, 180], yaw: FACE_PLAYER, inaccuracy: 6, reaction: 0.9 },
+      { design: fieldPainted(covered(raiderDesign())), pos: [130, 0.6, 180], yaw: FACE_PLAYER, inaccuracy: 6, reaction: 0.9 },
     ],
     // Flanking cover only: nothing sits on the straight lines between the start and the enemies
     // (the AI cannot path-find), so enemies are never stuck pressing against a wall.
