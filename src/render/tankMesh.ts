@@ -8,7 +8,7 @@ import { BOW_GUN_X, COAX_X, gunSpec, isMg, mgSpec, size } from '../tank/parts';
 import { runningLayout, trackLoop, TRACK_THICKNESS, wrapLoop, type Circle, type RunningLayout } from '../tank/running';
 import { partGroup, setOpenState } from './partMesh';
 import { CUPOLA_SPECS } from '../tank/optics';
-import { beamGroup, foliageMesh, launcherGroup, mufflerGroup, netGroup, skirtGroup } from './camoMesh';
+import { beamGroup, blanketGroup, foliageMesh, launcherGroup, mufflerGroup, netGroup, skirtGroup } from './camoMesh';
 import { isPlain, PaintMaterial, shadeOf, tintOf } from './paint';
 import { netParts, type NetPart } from '../tank/camo';
 import type { Design, FaceClass, Gun, Internal, Paint, Running, Shape, V3 } from '../tank/types';
@@ -50,6 +50,9 @@ export interface TankVisual {
   skirts?: THREE.Group;
   /** The muffler or quiet engine on the rear deck, a child of the root; absent without one. */
   muffler?: THREE.Group;
+  /** The blanket over the hull (a child of the root), and one over each turret; only with `design.blanket` (setBlanket, hideCamo('blanket')). */
+  blanket?: THREE.Group;
+  turretBlankets?: THREE.Group[];
 }
 
 /** Sets turret `id`'s traverse from its own heading (its static mountYaw is added here), relative to what it stands on; an unknown id does nothing. */
@@ -664,6 +667,23 @@ export function buildDesignMesh(d: Design, opts: { xray?: boolean } = {}): TankV
     if (xray) fade(skirts);
     root.add(skirts);
     visual.skirts = skirts;
+  }
+  if (d.blanket && solids.length) {
+    const cover = blanketGroup(solids, paint);
+    cover.visible = false;
+    if (xray) fade(cover);
+    root.add(cover);
+    visual.blanket = cover;
+    visual.turretBlankets = [];
+    for (const [id, group] of turrets) {
+      const solid = turretSolidById(d, id);
+      if (!solid) continue;
+      const hood = blanketGroup([solid], paint);
+      hood.visible = false;
+      if (xray) fade(hood);
+      group.add(hood);
+      visual.turretBlankets.push(hood);
+    }
   }
   if ((d.muffler === 'muffler' || d.muffler === 'quiet') && solids.length) {
     const muffler = mufflerGroup(solids, d.muffler);

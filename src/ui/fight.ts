@@ -14,9 +14,9 @@ import { alignGuns, firstCover, slotConfig, toTurretChain, type Cover, type HitE
 import { EnemyController } from '../sim/enemyController';
 import { buildDesignMesh, disposeObject, setMgAim, setPartsOpen, setSponsonAim, setTurretPitch, setTurretYaw, type TankVisual } from '../render/tankMesh';
 import { buildScenery, VIEW_DISTANCE } from '../render/scenery';
-import { hideCamo, smokeMuzzles } from '../render/camoMesh';
+import { hideCamo, setBlanket, smokeMuzzles } from '../render/camoMesh';
 import { createSmokeView } from '../render/smokeMesh';
-import { coverLeft } from '../tank/camo';
+import { BLANKET, coverLeft } from '../tank/camo';
 import { obscured } from '../tank/obstruction';
 import { shellPosition } from '../tank/ballistics';
 import { magnification, particleBoost, rayThrough, Zoom, ZOOM, type Look } from './zoom';
@@ -32,7 +32,7 @@ import { GUN_TYPES, gunSpec, isMg } from '../tank/parts';
 import type { LevelDef } from '../tank/levels';
 import type { Design, V3 } from '../tank/types';
 import { createHud, type HudFeedLine, type HudView } from './hud';
-import { aimLimit, canFireSlot, componentRows, gunLabel, gunSlots, ambushMessage, decoyStatus, hasMgs, healthFraction, heardMarkers, noiseRow, leftClickFires, reloadOf, ringColor, ringScale, ringSpeed, smokeStatus } from './hudModel';
+import { aimLimit, canFireSlot, componentRows, gunLabel, gunSlots, ambushMessage, blanketStatus, decoyStatus, hasMgs, healthFraction, heardMarkers, noiseRow, leftClickFires, reloadOf, ringColor, ringScale, ringSpeed, smokeStatus } from './hudModel';
 import { createFireKey, createThrottle, createTracerGate, mgAimOf, mgHitText } from './mgFire';
 import { hitMessage } from './hitMessage';
 import { errMsg, showError } from './fatal';
@@ -115,6 +115,9 @@ interface Model {
   open: boolean;
   /** How many of the pieces knocked off the tank have been hidden. */
   hidden: number;
+  /** The blanket state last seen and the sim time it changed (for the throw animation). */
+  blanketState: 'off' | 'deploying' | 'on' | 'lost';
+  blanketAt: number;
 }
 
 /** What a crew position of this tank looks through, with what still hangs in front of it. */
@@ -449,7 +452,7 @@ export function startFight(
       if (profile && kit !== 'Marsh skis') tank.surface = profile.surface;
       const visual = buildDesignMesh(tank.design);
       scene.add(visual.root);
-      const model: Model = { tank, visual, wrecked: false, exploded: false, smokeTimer: 0, open: false, hidden: 0 };
+      const model: Model = { tank, visual, wrecked: false, exploded: false, smokeTimer: 0, open: false, hidden: 0, blanketState: 'off', blanketAt: 0 };
       models.push(model);
       // The salvo leaving the tubes, on its way to where the cloud forms.
       const spawnSmoke = tank.spawnSmoke;
@@ -796,6 +799,18 @@ export function startFight(
         sound.click();
       } else flash(me.decoysLeft < 1 ? 'No decoys left' : 'Decoy ready in ' + Math.ceil(me.decoyCooldown) + ' s');
     };
+    const blanketAction = () => {
+      if (paused || won !== null || rally || !me.design.blanket) return;
+      sound.resume();
+      const state = me.blanketState();
+      if (state === 'off') {
+        if (me.throwBlanket()) {
+          flash('Throwing the blanket: stand still');
+          sound.click();
+        } else flash('Stop moving first');
+      } else if (state === 'lost') flash('Blanket destroyed');
+      else flash(state === 'on' ? 'Blanket is on: drive or fire to take it off' : 'Throwing...');
+    };
     const sneakAction = () => {
       if (paused || won !== null || rally) return;
       sound.resume();
@@ -809,6 +824,7 @@ export function startFight(
       onSmoke: rally ? undefined : smokeAction,
       onDecoy: rally ? undefined : decoyAction,
       decoy: !rally && me.design.decoy !== undefined && me.design.decoy !== 'none',
+      blanket: !rally && !!me.design.blanket,
       mgs: !rally && hasMgs(opts.design),
       onSurrender: rally
         ? undefined
@@ -869,6 +885,7 @@ export function startFight(
       else if (e.code === 'KeyG') smokeAction();
       else if (e.code === 'KeyC') sneakAction();
       else if (e.code === 'KeyX') decoyAction();
+      else if (e.code === 'KeyB') blanketAction();
       else setView(views.chooseView(choice, e.code, me.design));
     };
     const onKeyUp = (e: KeyboardEvent): void => {
@@ -1209,6 +1226,16 @@ export function startFight(
         const speed = v.tank.speed();
         for (const wheel of vis.wheels) wheel.rotation.x += (speed * dt) / ((wheel.userData.radius as number) || 0.4);
 
+        // The blanket over a tank that carries one; a sentry's only when seen.
+        if (vis.blanket && (v.tank === me || shown(v.tank))) {
+          const state = v.tank.blanketState();
+          if (state !== v.blanketState) {
+            v.blanketState = state;
+            v.blanketAt = simTime;
+          }
+          setBlanket(vis, state, (simTime - v.blanketAt) / BLANKET.DEPLOY);
+        } else if (vis.blanket) setBlanket(vis, 'off', 0);
+
         // Foliage and nets that hits have taken off.
         const { knocked } = v.tank.damage;
         for (; v.hidden < knocked.length; v.hidden++) hideCamo(vis, knocked[v.hidden]);
@@ -1415,6 +1442,7 @@ export function startFight(
             : smokeStatus(me.design.smoke, me.smokeLeft, me.smokeCooldown),
         noise: noiseRow(noiseLabel(me.noise()), me.sneaking()),
         decoy: decoyStatus(me.design.decoy ?? 'none', me.decoysLeft, me.decoyCooldown),
+        blanket: blanketStatus(me.blanketState(), !!me.design.blanket),
       };
     };
 

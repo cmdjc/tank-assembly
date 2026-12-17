@@ -2,7 +2,7 @@
 // always looks the same.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { foliageSphere, MUD_ID, paintColors, SKIRTS_ID, type NetPart } from '../tank/camo';
+import { BLANKET_ID, foliageSphere, MUD_ID, paintColors, SKIRTS_ID, type NetPart } from '../tank/camo';
 import { bounds, contains, raySolids, type Face, type Solid } from '../tank/geometry';
 import { runningLayout } from '../tank/running';
 import type { Foliage, Muffler, Paint, Running, SmokeType, V3 } from '../tank/types';
@@ -420,8 +420,69 @@ export function mufflerGroup(solids: Solid[], type: Exclude<Muffler, 'none'>): T
   return group;
 }
 
+// ---- blanket ----
+
+/** A paint's colours, darker (a cloth in the shade of the tank). */
+const darker = (paint: Paint): Paint => ({ ...paint, colors: paint.colors.map((c) => new THREE.Color(c).multiplyScalar(0.62).getHex()) });
+
+/**
+ * A lumpy cloth draped over the top of these solids: a slightly noisy box a bit larger than the armor,
+ * drooping at the sides, in the paint's colours but darker and matte. The group's origin is the cloth's
+ * lower edge, so scaling it in y lifts it up from there.
+ */
+export function blanketGroup(solids: Solid[], paint: Paint): THREE.Group {
+  const boxes = solids.map(bounds);
+  const lo = (a: number): number => Math.min(...boxes.map((b) => b.min[a]));
+  const hi = (a: number): number => Math.max(...boxes.map((b) => b.max[a]));
+  const bottom = lo(1) + (hi(1) - lo(1)) * 0.35;
+  const [w, h, l] = [hi(0) - lo(0) + 0.16, hi(1) - bottom + 0.1, hi(2) - lo(2) + 0.16];
+  const random = seeded(`blanket-${w.toFixed(2)}-${h.toFixed(2)}-${l.toFixed(2)}`);
+  const geometry = new THREE.BoxGeometry(w, h, l, 10, 5, 12);
+  const at = geometry.getAttribute('position');
+  const v = new THREE.Vector3();
+  for (let i = 0; i < at.count; i++) {
+    v.fromBufferAttribute(at, i);
+    const sides = Math.max(Math.abs(v.x) / (w / 2), Math.abs(v.z) / (l / 2));
+    // The cloth sags in toward the middle of its top, bulges in lumps, and the lower edge flares out and wobbles.
+    const low = Math.max(0, 1 - (v.y + h / 2) / (h * 0.5));
+    const lump = (random() - 0.5) * 0.09 + Math.sin(v.x * 7.3 + v.z * 5.1) * 0.03;
+    v.x += Math.sign(v.x) * (lump + 0.06 * low) * Math.min(1, sides + 0.2);
+    v.z += Math.sign(v.z) * (lump + 0.06 * low) * Math.min(1, sides + 0.2);
+    v.y += lump * (v.y > 0 ? 1 : 0.3) - 0.06 * low * random() - 0.04 * (1 - sides) * (v.y > 0 ? 1 : 0);
+    at.setXYZ(i, v.x, v.y, v.z);
+  }
+  geometry.computeVertexNormals();
+  const material = new PaintMaterial(darker(paint));
+  material.roughness = 1;
+  material.metalness = 0;
+  const cloth = new THREE.Mesh(geometry, material);
+  cloth.name = 'blanketCloth';
+  cloth.position.set((lo(0) + hi(0)) / 2, h / 2, (lo(2) + hi(2)) / 2);
+  const group = new THREE.Group();
+  group.name = 'blanket';
+  group.position.y = bottom;
+  group.add(cloth);
+  return group;
+}
+
+/** The blanket's groups (hull and turrets) of a tank; empty without one. */
+const blanketsOf = (v: { blanket?: THREE.Group; turretBlankets?: THREE.Group[] }): THREE.Group[] => [...(v.blanket ? [v.blanket] : []), ...(v.turretBlankets ?? [])];
+
+/**
+ * Shows the blanket for its state: hidden when `off` or `lost`, lifted and scaled from nothing to the full
+ * drape over `progress` (0 to 1) while `deploying` and fully draped when `on`.
+ */
+export function setBlanket(v: { blanket?: THREE.Group; turretBlankets?: THREE.Group[] }, state: 'off' | 'deploying' | 'on' | 'lost', progress: number): void {
+  const p = state === 'on' ? 1 : Math.max(0, Math.min(1, Number.isFinite(progress) ? progress : 0));
+  const eased = p * p * (3 - 2 * p);
+  for (const g of blanketsOf(v)) {
+    g.visible = state === 'on' || state === 'deploying';
+    g.scale.set(1, 0.04 + 0.96 * eased, 1);
+  }
+}
+
 /** Hides a knocked-off bunch (by its id), net ('net-hull', 'net-turret'), the skirts, or washes the mud off. */
-export function hideCamo(v: { root?: THREE.Object3D; skirts?: THREE.Object3D; beam?: THREE.Object3D | null; foliage: Map<string, THREE.Object3D>; nets: Partial<Record<NetPart, THREE.Object3D>>; turretNets?: Map<string, THREE.Object3D> }, id: string): void {
+export function hideCamo(v: { root?: THREE.Object3D; blanket?: THREE.Object3D; turretBlankets?: THREE.Object3D[]; skirts?: THREE.Object3D; beam?: THREE.Object3D | null; foliage: Map<string, THREE.Object3D>; nets: Partial<Record<NetPart, THREE.Object3D>>; turretNets?: Map<string, THREE.Object3D> }, id: string): void {
   if (id === SKIRTS_ID) {
     if (v.skirts) v.skirts.visible = false;
     return;
@@ -431,6 +492,10 @@ export function hideCamo(v: { root?: THREE.Object3D; skirts?: THREE.Object3D; be
       const m = n instanceof THREE.Mesh ? n.material : null;
       for (const x of Array.isArray(m) ? m : [m]) if (x instanceof PaintMaterial) x.mud = false;
     });
+    return;
+  }
+  if (id === BLANKET_ID) {
+    for (const g of [v.blanket, ...(v.turretBlankets ?? [])]) if (g) g.visible = false;
     return;
   }
   if (id === 'beam') {

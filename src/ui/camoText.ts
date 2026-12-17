@@ -84,3 +84,6 @@ export function describeObstructions(d: Design): string {
   });
   return covered.length ? `Obstructed: ${covered.join(', ')}. These views are narrower and shorter.` : '';
 }
+
+export const describeBlanket = (): string =>
+  `Blanket: ${price(STEALTH_GEAR.blanket.mass, STEALTH_GEAR.blanket.cost)}. Press B in a fight: stand still 3 s to throw it on. Enemy sight range falls to about a third while it is on; you cannot drive under it, your view narrows and your turret turns at half speed. Driving or firing takes it off, a hit destroys it.`;
