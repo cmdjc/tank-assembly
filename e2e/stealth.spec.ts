@@ -31,7 +31,12 @@ test('stealth gear fitted in the builder works in a fight: sneak, decoy and blan
   await page.evaluate(async () => {
     const f = (window as unknown as GameWindow).__game.fight!;
     await f.ready;
-    f.enemies.forEach((e) => (e.fire = () => false));
+    // The AI fires through fireTurrets/fireHull (not `fire`): a shot at the player would destroy the blanket.
+    f.enemies.forEach((e) => {
+      e.fire = () => false;
+      e.fireTurrets = () => false;
+      e.fireHull = () => false;
+    });
   });
   await page.mouse.move(640, 300);
 
