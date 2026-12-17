@@ -1109,6 +1109,11 @@ export class BuilderModel {
     return this.setFlag('skirts', on);
   }
 
+  /** A camouflage blanket to throw over the tank in a fight (B). */
+  setBlanket(on: boolean): boolean {
+    return this.setFlag('blanket', on);
+  }
+
   /** Tank-wide: affects every gun. */
   setFlashHider(on: boolean): boolean {
     return this.setFlag('flashHider', on);
@@ -1128,7 +1133,7 @@ export class BuilderModel {
   }
 
   /** A gear flag; off deletes the field so a plain design stays plain. */
-  private setFlag(key: 'mud' | 'skirts' | 'flashHider' | 'silencer', on: boolean): boolean {
+  private setFlag(key: 'mud' | 'skirts' | 'flashHider' | 'silencer' | 'blanket', on: boolean): boolean {
     if (typeof on !== 'boolean' || !!this.current[key] === on) return false;
     this.update((d) => {
       if (on) d[key] = true;

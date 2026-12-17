@@ -229,6 +229,15 @@ export function heardMarkers(contacts: readonly Readonly<Contact>[], visibleUids
 /** The feed line for a shell hit that was the player's own ambush shot; '' otherwise. */
 export const ambushMessage = (e: Pick<HitEvent, 'shooter' | 'ambush'>, playerUid: string): string => (e.ambush && e.shooter === playerUid ? 'Ambush! x1.5' : '');
 
+/** The HUD's line about the blanket; '' without one fitted. */
+export function blanketStatus(state: 'off' | 'deploying' | 'on' | 'lost', hasBlanket: boolean): string {
+  if (!hasBlanket) return '';
+  if (state === 'deploying') return 'Blanket: throwing (stand still)';
+  if (state === 'on') return 'Blanket: hidden';
+  if (state === 'lost') return 'Blanket: destroyed';
+  return 'Blanket: ready (B)';
+}
+
 /** The controls line of the HUD and the pause menu; F (hold) is listed only for a tank with machine guns, X only with a decoy. */
-export const controlsHelp = (mgs: boolean, decoy = false): string =>
-  `W/S drive  A/D steer  Mouse aim  Left click turret gun  Right click / Space hull gun${mgs ? '  F (hold) machine guns' : ''}  1-4 views  H hatches  G smoke  C sneak${decoy ? '  X decoy' : ''}  V wipe  Z / wheel zoom  Esc pause`;
+export const controlsHelp = (mgs: boolean, decoy = false, blanket = false): string =>
+  `W/S drive  A/D steer  Mouse aim  Left click turret gun  Right click / Space hull gun${mgs ? '  F (hold) machine guns' : ''}  1-4 views  H hatches  G smoke  C sneak${decoy ? '  X decoy' : ''}${blanket ? '  B blanket' : ''}  V wipe  Z / wheel zoom  Esc pause`;
