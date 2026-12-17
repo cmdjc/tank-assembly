@@ -267,7 +267,7 @@ describe('controls text', () => {
     expect(controlsHelp(true)).toMatch(/F\b.*machine gun/i);
     expect(controlsHelp(false)).not.toMatch(/machine gun|\bF\b/);
     expect(controlsHelp(false)).toBe(
-      'W/S drive  A/D steer  Mouse aim  Left click turret gun  Right click / Space hull gun  1-4 views  H hatches  G smoke  V wipe  Z / wheel zoom  Esc pause',
+      'W/S drive  A/D steer  Mouse aim  Left click turret gun  Right click / Space hull gun  1-4 views  H hatches  G smoke  C sneak  V wipe  Z / wheel zoom  Esc pause',
     );
     expect(controlsHelp(true).startsWith(controlsHelp(false).slice(0, 60))).toBe(true);
   });

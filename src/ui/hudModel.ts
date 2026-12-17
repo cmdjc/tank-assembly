@@ -1,9 +1,11 @@
-import { GUN, slotConfig } from '../sim/combat';
+import { GUN, slotConfig, type HitEvent } from '../sim/combat';
+import { HEARD_STALE, type Contact } from '../sim/world';
+import type { NoiseLabel } from '../tank/noise';
 import { HP, PART_HP, type DamageState, type TankStatus } from '../tank/damage';
 import { bowSlot, isBowSlot, isMgSlot, isSponsonSlot, isTurretSlot, mgGunsOf, parseCoaxSlot, parseCupolaSlot, sponsonSlot, sponsonsOf, turretsOf } from '../tank/turrets';
 import { partLabel } from '../tank/partHit';
 import { fuelSpec, gunSpec, isMg, mgSpec } from '../tank/parts';
-import type { Design, GunSlot, Part, SmokeType } from '../tank/types';
+import type { DecoyType, Design, GunSlot, Part, SmokeType, V3 } from '../tank/types';
 
 export type CompState = 'ok' | 'damaged' | 'destroyed';
 
@@ -207,6 +209,26 @@ export function healthFraction(d: Design, s: DamageState): number {
 /** True when the design carries any machine gun. */
 export const hasMgs = (d: Design): boolean => mgGunsOf(d).length > 0;
 
-/** The controls line of the HUD and the pause menu; F (hold) is listed only for a tank with machine guns. */
-export const controlsHelp = (mgs: boolean): string =>
-  `W/S drive  A/D steer  Mouse aim  Left click turret gun  Right click / Space hull gun${mgs ? '  F (hold) machine guns' : ''}  1-4 views  H hatches  G smoke  V wipe  Z / wheel zoom  Esc pause`;
+/** The HUD's noise row: how loud the player's tank is, and whether it is sneaking. */
+export const noiseRow = (label: NoiseLabel, sneaking: boolean): string => `Noise: ${label}${sneaking ? ' (sneaking)' : ''}`;
+
+/** The HUD's line about the decoys; '' without any fitted. */
+export function decoyStatus(type: DecoyType, left: number, cooldown: number): string {
+  if (type === 'none') return '';
+  if (left < 1) return 'Decoy: used up';
+  return cooldown > 0 ? `Decoy: ${left} left, ready in ${Math.ceil(cooldown)} s` : `Decoy: ${left} left (X)`;
+}
+
+/** Where to mark enemies that are only heard or lured (never seen now): the sim's fuzzed position, while the contact is recent. */
+export function heardMarkers(contacts: readonly Readonly<Contact>[], visibleUids: ReadonlySet<string>, time: number): { uid: string; pos: V3 }[] {
+  return contacts
+    .filter((c) => !c.visible && !visibleUids.has(c.uid) && (c.heard || c.lure) && time - c.lastSeen < HEARD_STALE)
+    .map((c) => ({ uid: c.uid, pos: c.lastPos }));
+}
+
+/** The feed line for a shell hit that was the player's own ambush shot; '' otherwise. */
+export const ambushMessage = (e: Pick<HitEvent, 'shooter' | 'ambush'>, playerUid: string): string => (e.ambush && e.shooter === playerUid ? 'Ambush! x1.5' : '');
+
+/** The controls line of the HUD and the pause menu; F (hold) is listed only for a tank with machine guns, X only with a decoy. */
+export const controlsHelp = (mgs: boolean, decoy = false): string =>
+  `W/S drive  A/D steer  Mouse aim  Left click turret gun  Right click / Space hull gun${mgs ? '  F (hold) machine guns' : ''}  1-4 views  H hatches  G smoke  C sneak${decoy ? '  X decoy' : ''}  V wipe  Z / wheel zoom  Esc pause`;

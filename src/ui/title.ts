@@ -47,7 +47,7 @@ export function title(
     <dl><dt>W / S</dt><dd>Drive forward or reverse</dd><dt>A / D</dt><dd>Steer left or right</dd>
     <dt>Mouse</dt><dd>Aim and left-click to fire</dd><dt>Hull gun</dt><dd>Right-click or press Space</dd>
     <dt>Z / Wheel</dt><dd>Zoom</dd><dt>1 – 4</dt><dd>Switch views</dd>
-    <dt>V</dt><dd>Wipe away mud</dd><dt>H / G</dt><dd>Toggle hatches / use smoke</dd><dt>Esc</dt><dd>Pause or leave</dd><dt>M</dt><dd>Toggle sound during play</dd></dl>
+    <dt>V</dt><dd>Wipe away mud</dd><dt>H / G</dt><dd>Toggle hatches / use smoke</dd><dt>C / X</dt><dd>Sneak (quiet, slow) / drop a decoy</dd><dt>Esc</dt><dd>Pause or leave</dd><dt>M</dt><dd>Toggle sound during play</dd></dl>
     <p>In Ridge Rally, drive through the gold rings in order. The clock starts when you drive. Press R to restart.</p>
     <form method="dialog"><button>Close</button></form></dialog>`;
   const audio = root.querySelector<HTMLButtonElement>('.audio')!;
