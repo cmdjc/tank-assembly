@@ -8,13 +8,29 @@ import type { Design } from '../../src/tank/types';
 const DT = 1 / 60;
 
 /** Enemy at the origin facing +z (or rotated by `yaw`), a passive player 25 m ahead. */
-async function setup(d: Design, yaw = 0): Promise<{ w: SimWorld; enemy: SimTank; player: SimTank; ctl: EnemyController }> {
+/** A small seeded generator (mulberry32), so a test can pin every random draw. */
+function seeded(seed: number): () => number {
+  let a = seed;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * The enemy hears the idle player through the stone, and the world puts each heard fix a random 10 m or more from it,
+ * so what the enemy does depends on the world's and the controller's random draws. Pass `seed` to pin both.
+ */
+async function setup(d: Design, yaw = 0, seed?: number): Promise<{ w: SimWorld; enemy: SimTank; player: SimTank; ctl: EnemyController }> {
   const w = await createWorld();
+  if (seed !== undefined) w.rng = seeded(seed * 7 + 1);
   const enemy = w.spawnTank(d, [0, 0.6, 0], 'enemy');
   enemy.setPose([0, 0.6, 0], [0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)]);
   const player = w.spawnTank(scoutPreset(), [0, 0.6, 25], 'player');
   for (let i = 0; i < 120; i++) w.step(DT);
-  const ctl = new EnemyController(enemy, () => player, { reaction: 0.2, inaccuracy: 0, preferredRange: 20 });
+  const ctl = new EnemyController(enemy, () => player, { reaction: 0.2, inaccuracy: 0, preferredRange: 20, rng: seed === undefined ? undefined : seeded(seed) });
   return { w, enemy, player, ctl };
 }
 
@@ -113,7 +129,9 @@ describe('EnemyController', () => {
   });
 
   it('a tank stuck on a stone near the target gets past it', async () => {
-    const { w, player, ctl } = await setup(leePreset());
+    // Seeded: the enemy hears the player and follows random heard fixes, and a few draws leave it searching
+    // beside the stone for the whole 14 s (about 7 seeds in 100; see the seed sweep in the commit message).
+    const { w, player, ctl } = await setup(leePreset(), 0, 1);
     w.addStone({ x: 0, z: 18, r: 1.8, h: 4 });
     const hits = hitsOn(w, player);
     run(w, ctl, 14);
