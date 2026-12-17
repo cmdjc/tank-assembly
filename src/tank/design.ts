@@ -247,6 +247,7 @@ export function computeStats(d: Design): Stats {
     [d.skirts, STEALTH_GEAR.skirts],
     [d.flashHider, STEALTH_GEAR.flashHider],
     [d.silencer, STEALTH_GEAR.silencer],
+    [d.blanket, STEALTH_GEAR.blanket],
     [true, MUFFLER_SPECS[d.muffler ?? 'none']],
     [true, DECOY_SPECS[d.decoy ?? 'none']],
   ] as const) {
