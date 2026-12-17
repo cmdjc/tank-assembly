@@ -1,5 +1,5 @@
 import type { Finish } from './lastChance';
-import { gunStatusText, type CompRow } from './hudModel';
+import { controlsHelp, gunStatusText, type CompRow } from './hudModel';
 
 const CSS = `
 .hud { position:absolute; inset:0; pointer-events:none; font:13px sans-serif; color:#f2f2f2; text-shadow:0 0 3px #000; }
@@ -14,6 +14,7 @@ const CSS = `
 .hud-speed { font-size:15px; margin-top:4px; }
 .hud-optics { font-size:13px; margin-top:4px; white-space:pre; }
 .hud-smoke { font-size:13px; margin-top:4px; }
+.hud-noise { font-size:13px; margin-top:4px; }
 .hud-comps { position:absolute; left:10px; bottom:10px; width:250px; background:rgba(0,0,0,.5); padding:6px 8px; border-radius:4px; }
 .hud-comp { display:flex; align-items:center; gap:6px; margin:2px 0; font-size:12px; }
 .hud-comp .n { flex:1; white-space:nowrap; }
@@ -76,6 +77,12 @@ export interface HudView {
   open: boolean;
   /** The smoke launchers' state (smokeStatus); '' without any. */
   smoke: string;
+  /** The noise row (noiseRow). */
+  noise: string;
+  /** The decoy line (decoyStatus); '' without a decoy fitted. */
+  decoy: string;
+  /** The blanket line (blanketStatus); '' or absent without one fitted. */
+  blanket?: string;
 }
 
 export interface Hud {
@@ -103,7 +110,7 @@ const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
 /** Fight HUD overlay: reload bars, speed, enemy count, component status, hit feed, pause menu. */
 export function createHud(
   root: HTMLElement,
-  opts: { onPause(): void; onResume(): void; onQuit(): void; onMenu(): void; daily?: boolean; onSurrender?(): void; onSmoke?(): void },
+  opts: { onPause(): void; onResume(): void; onQuit(): void; onMenu(): void; daily?: boolean; onSurrender?(): void; onSmoke?(): void; onDecoy?(): void; mgs?: boolean; decoy?: boolean; blanket?: boolean },
 ): Hud {
   const wrap = el('div', 'hud');
   wrap.dataset.testid = 'hud';
@@ -127,7 +134,19 @@ export function createHud(
   smoke.className = 'hud-smoke';
   smoke.hidden = !opts.onSmoke;
   smoke.dataset.testid = 'hud-smoke';
-  right.append(enemies, speed, optics, smoke);
+  const noise = el('div', 'hud-noise');
+  noise.dataset.testid = 'hud-noise';
+  const decoy = button('', () => {
+    decoy.blur();
+    opts.onDecoy?.();
+  });
+  decoy.className = 'hud-smoke';
+  decoy.hidden = true;
+  decoy.dataset.testid = 'hud-decoy';
+  const blanket = el('div', 'hud-noise');
+  blanket.dataset.testid = 'hud-blanket';
+  blanket.hidden = true;
+  right.append(enemies, speed, optics, noise, smoke, decoy, blanket);
   let confirming = false;
   const flag = button(
     '⚑  Surrender',
@@ -144,11 +163,7 @@ export function createHud(
   feed.dataset.testid = 'hud-feed';
   const status = el('div', 'hud-status');
   status.dataset.testid = 'hud-status';
-  const help = el(
-    'div',
-    'hud-help',
-    'W/S drive  A/D steer  Mouse aim  Left click turret gun  Right click / Space hull gun  1-4 views  H hatches  G smoke  V wipe  Z / wheel zoom  Esc pause',
-  );
+  const help = el('div', 'hud-help', controlsHelp(!!opts.mgs, !!opts.decoy, !!opts.blanket));
   wrap.append(top, right, status, comps, feed, help);
 
   let pauseOverlay: HTMLElement | null = null;
@@ -185,6 +200,11 @@ export function createHud(
       optics.textContent = `View: ${v.view}  |  Hatches ${v.open ? 'OPEN' : 'shut'} (H)`;
       optics.dataset.open = String(v.open);
       smoke.textContent = v.smoke;
+      noise.textContent = v.noise;
+      decoy.textContent = v.decoy;
+      decoy.hidden = !v.decoy;
+      blanket.textContent = v.blanket ?? '';
+      blanket.hidden = !v.blanket;
 
       if (compRows.length !== v.rows.length) {
         comps.replaceChildren();
@@ -229,6 +249,7 @@ export function createHud(
           );
         } else {
           card.appendChild(el('h2', undefined, 'Paused'));
+          if (opts.mgs) card.appendChild(el('p', 'hud-controls', controlsHelp(true, !!opts.decoy, !!opts.blanket)));
           card.append(
             button('Resume', opts.onResume, 'resume'),
             button(opts.daily ? 'Return to rivalry' : 'Quit to builder', opts.onQuit, 'quit'),

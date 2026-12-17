@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { SMOKE, smokeBlocks, smokeFade, smokeRadius, type SmokeCloud } from '../../src/tank/smoke';
 
-const cloud = (age: number): SmokeCloud => ({ id: 1, pos: [0, SMOKE.RISE, 100], age });
+const cloud = (age: number): SmokeCloud => ({ id: 1, pos: [0, SMOKE.RISE, 100], age, radius: SMOKE.RADIUS, life: SMOKE.LIFE });
 
 describe('smoke clouds', () => {
   it('grow quickly and are gone after about 15 s', () => {

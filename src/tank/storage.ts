@@ -1,6 +1,6 @@
 // Save slots and campaign progress in localStorage. Loading never throws: anything that is not a
 // complete, in-range version 2 or 3 design comes back as null.
-import { defaultPaint, MAX_FOLIAGE, MAX_PAINT_COLORS, SMOKE_SPECS } from './camo';
+import { DECOY_SPECS, defaultPaint, MAX_FOLIAGE, MAX_PAINT_COLORS, MUFFLER_SPECS, SMOKE_SPECS } from './camo';
 import { buildSolid } from './geometry';
 import { defaultParts } from './mounting';
 import { GUN_TYPES, gunRanges } from './parts';
@@ -105,8 +105,12 @@ function cheek<K extends 'cheek' | 'upperCheek'>(key: K, v: unknown): Partial<Re
 
 const GUN_TYPE_NAMES = Object.keys(GUN_TYPES) as GunType[];
 
+/** 'mg' is the only known kind (a stray `type` on one is dropped); anything else loads as a cannon of its type. */
 function gun(v: unknown): Gun {
   const r = rec(v);
+  if (r.kind === 'mg') {
+    return { kind: 'mg', caliber: num(r.caliber, 'mgCaliber'), length: num(r.length, 'gunLength'), mantlet: num(r.mantlet, 'mantlet') };
+  }
   const type = r.type === undefined ? 'cannon' : oneOf(r.type, GUN_TYPE_NAMES);
   const range = gunRanges(type);
   const inRange = (v: number, [lo, hi]: [number, number]) => (v >= lo && v <= hi ? v : bad());
@@ -116,6 +120,16 @@ function gun(v: unknown): Gun {
     length: inRange(num(r.length, 'gunLength'), range.length),
     mantlet: num(r.mantlet, 'mantlet'),
   };
+}
+
+/** An optional machine gun field: absent or not a machine gun means none; an mg out of range rejects the save. */
+function optionalMg(v: unknown): Gun | null {
+  return isRecord(v) && v.kind === 'mg' ? gun(v) : null;
+}
+
+function mgField<K extends string>(key: K, v: unknown): Partial<Record<K, Gun>> {
+  const g = optionalMg(v);
+  return g ? ({ [key]: g } as Record<K, Gun>) : {};
 }
 
 function running(v: unknown): Running {
@@ -169,7 +183,7 @@ function part(v: unknown, seen: Set<string>, turretIds: ReadonlySet<string>, old
     case 'driver':
       return { ...base, kind: 'driver', type: oneOf(r.type, typesOf(DRIVER_SPECS)) };
     case 'cupola':
-      return { ...base, kind: 'cupola', type: oneOf(r.type, typesOf(CUPOLA_SPECS)) };
+      return { ...base, kind: 'cupola', type: oneOf(r.type, typesOf(CUPOLA_SPECS)), ...mgField('mg', r.mg) };
     default:
       return {
         ...base,
@@ -187,12 +201,19 @@ function slot(v: unknown, turretIds: ReadonlySet<string>, old: boolean): string 
   return g === 'casemate' || (typeof g === 'string' && turretIds.has(g)) ? g : bad();
 }
 
+/** A field that is absent or 'none' is left out; an unknown value rejects the save. */
+function optionalEnum<K extends string, T extends string>(key: K, v: unknown, options: readonly T[]): { [P in K]?: T } {
+  if (v === undefined) return {};
+  const value = oneOf(v, options);
+  return value === 'none' ? {} : ({ [key]: value } as { [P in K]?: T });
+}
+
 function paint(v: unknown): Paint {
   const r = rec(v);
   const colors = r.colors;
   if (!Array.isArray(colors) || colors.length < 1 || colors.length > MAX_PAINT_COLORS) return bad();
   return {
-    pattern: oneOf(r.pattern, ['solid', 'stripes', 'blotches', 'splinter'] as const),
+    pattern: oneOf(r.pattern, ['solid', 'stripes', 'blotches', 'splinter', 'adaptive'] as const),
     colors: colors.map((c) => (typeof c === 'number' && Number.isInteger(c) && c >= 0 && c <= 0xffffff ? c : bad())),
     scale: num(r.scale, 'paintScale'),
   };
@@ -207,11 +228,13 @@ function internal(v: unknown, seen: Set<string>, turretIds: ReadonlySet<string>,
   const r = rec(v);
   const where = renamed(r.mount, old);
   const base = { id: id(r.id, seen), pos: vec(r.pos, POS_LIMIT), axis: oneOf(r.axis, ['x', 'z'] as const), mount: where === 'hull' || (typeof where === 'string' && turretIds.has(where)) ? where : bad() };
-  switch (oneOf(r.kind, ['engine', 'fuel', 'ammo'] as const)) {
+  switch (oneOf(r.kind, ['engine', 'fuel', 'ammo', 'mgbox'] as const)) {
     case 'engine':
       return { ...base, kind: 'engine', cylinders: num(r.cylinders, 'cylinders', true), bore: num(r.bore, 'bore'), stroke: num(r.stroke, 'stroke') };
     case 'fuel':
       return { ...base, kind: 'fuel', length: num(r.length, 'fuelLength'), radius: num(r.radius, 'fuelRadius') };
+    case 'mgbox':
+      return { ...base, kind: 'mgbox', rounds: num(r.rounds, 'mgRounds', true) };
     default:
       return { ...base, kind: 'ammo', rounds: num(r.rounds, 'rounds', true) };
   }
@@ -230,6 +253,7 @@ function turret(v: unknown, id: string, parent: string | null): Turret {
     armor: armor(r.armor),
     gun: gun(r.gun),
     gunY: num(r.gunY, 'turretY'),
+    ...mgField('coax', r.coax),
     ...cheek('cheek', r.cheek),
   };
 }
@@ -261,7 +285,10 @@ function sponson(v: unknown): Sponson {
     z: clampLimit(r.z, 'sponsonZ'),
     y: clampLimit(r.y, 'sponsonY'),
     bulge: clampLimit(r.bulge, 'sponsonBulge'),
-    gun: { type: g.type === undefined ? 'cannon' : oneOf(g.type, GUN_TYPE_NAMES), caliber: clampLimit(g.caliber, 'caliber'), length: clampLimit(g.length, 'gunLength'), mantlet: clampLimit(g.mantlet, 'mantlet') },
+    gun:
+      g.kind === 'mg'
+        ? { kind: 'mg', caliber: clampLimit(g.caliber, 'mgCaliber'), length: clampLimit(g.length, 'gunLength'), mantlet: clampLimit(g.mantlet, 'mantlet') }
+        : { type: g.type === undefined ? 'cannon' : oneOf(g.type, GUN_TYPE_NAMES), caliber: clampLimit(g.caliber, 'caliber'), length: clampLimit(g.length, 'gunLength'), mantlet: clampLimit(g.mantlet, 'mantlet') },
     armor: clampLimit(r.armor, 'armor'),
   };
 }
@@ -314,9 +341,20 @@ export function parseDesign(data: unknown): Design | null {
       nets: r.nets === undefined ? 'none' : oneOf(r.nets, ['none', 'hull', 'turret', 'both'] as const),
       smoke: r.smoke === undefined ? 'none' : oneOf(r.smoke, typesOf(SMOKE_SPECS)),
       ...(r.beam === true && { beam: true }),
+      ...(r.mud === true && { mud: true }),
+      ...(r.skirts === true && { skirts: true }),
+      ...(r.flashHider === true && { flashHider: true }),
+      ...(r.silencer === true && { silencer: true }),
+      ...(r.blanket === true && { blanket: true }),
+      ...optionalEnum('muffler', r.muffler, typesOf(MUFFLER_SPECS)),
+      ...optionalEnum('decoy', r.decoy, typesOf(DECOY_SPECS)),
     };
     const sponsons = sponsonList(r.sponsons);
     if (sponsons.length) design.sponsons = sponsons;
+    if (isRecord(r.bowGun)) {
+      const g = optionalMg(r.bowGun.gun);
+      if (g) design.bowGun = { gun: g, y: num(r.bowGun.y, 'hullY') };
+    }
     design.parts = listed ? listed.map((p) => part(p, seen, turretIds, old)) : defaultParts(design);
     design.foliage = bunches.map((f) => foliage(f, seen, turretIds, old));
     return design;

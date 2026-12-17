@@ -1,6 +1,7 @@
 // What a crew can see: each working viewport, cupola and sight is an eye with a view cone. Pure.
 import { highestRoof, isTurretBody, turretFrameChain, turretsOf } from './turrets';
 import { boundsOf, hullSolids } from './geometry';
+import { BLANKET } from './camo';
 import { obscured, obstruction } from './obstruction';
 import { partSpec, partView, type View } from './optics';
 import type { Cover, Design, GunSlot, Part, V3 } from './types';
@@ -52,6 +53,8 @@ export interface Looker {
   toWorld: (p: V3) => V3;
   /** Foliage and nets still on the tank, which narrow the views they cover (obstruction.ts). */
   cover?: Cover;
+  /** Extra loss of every view (a blanket over the tank), up to BLANKET.MAX_LOSS. */
+  blanketLoss?: number;
 }
 
 const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
@@ -114,7 +117,9 @@ export function eyesOf(l: Looker): Eye[] {
   for (const p of l.design.parts) {
     if (!(l.parts[p.id] > 0)) continue;
     const fitted = partView(p, l.open);
-    const view = l.cover ? obscured(fitted, obstruction(p, l.cover)) : fitted;
+    const covered = l.cover ? obstruction(p, l.cover) : 0;
+    const loss = l.blanketLoss ? Math.min(BLANKET.MAX_LOSS, covered + l.blanketLoss) : covered;
+    const view = loss > 0 ? obscured(fitted, loss) : fitted;
     if (!(view.range > 0)) continue;
     const forward = facing(p, l);
     if (!forward) continue;
@@ -156,8 +161,8 @@ export function canSee(eyes: readonly Eye[], points: readonly V3[], blocked: Blo
 }
 
 /** True if a muzzle flash at the points would be noticed: any direction, see SPOTTING.FLASH_RANGE. */
-export function flashSeen(eyes: readonly Eye[], points: readonly V3[], blocked: Blocked): boolean {
-  return eyes.some((e) => points.some((p) => length(sub(p, e.pos)) <= SPOTTING.FLASH_RANGE && !blocked(e.pos, p)));
+export function flashSeen(eyes: readonly Eye[], points: readonly V3[], blocked: Blocked, range: number = SPOTTING.FLASH_RANGE): boolean {
+  return eyes.some((e) => points.some((p) => length(sub(p, e.pos)) <= range && !blocked(e.pos, p)));
 }
 
 /**

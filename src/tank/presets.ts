@@ -1,6 +1,7 @@
 // Starting tanks. Each call returns a fresh object.
 import { plainCamo } from './camo';
 import { defaultParts, snapToSurface, type PartChoices } from './mounting';
+import { MG_GUN } from './parts';
 import type { Design, Running, Shape } from './types';
 
 /** A plain-painted design with viewports, a cupola and sights placed on its armor. */
@@ -169,5 +170,19 @@ export function markVPreset(): Design {
   const cupola = { id: 'cupola', kind: 'cupola' as const, type: 'hatch' as const, scale: 1, mount: { body: 'hull', pos: [0, 0, 0] as [number, number, number], normal: [0, 1, 0] as [number, number, number] } };
   const mount = snapToSurface(d, cupola, [0, 2, -1.5], [0, 1, 0]);
   if (mount) d.parts.push({ ...cupola, mount });
+  return d;
+}
+
+/** The Mark V "female": the same hull, wrap tracks, cab and beam, but machine guns only (no cannon, no shells). */
+export function markVFemalePreset(): Design {
+  const d = markVPreset();
+  const mg = { kind: 'mg' as const, caliber: 7.7, length: MG_GUN.length, mantlet: MG_GUN.mantlet };
+  d.name = 'Mark V (female)';
+  d.casemate = null;
+  d.parts = d.parts.filter((p) => !(p.kind === 'sight' && p.gun === 'casemate'));
+  d.sponsons = (d.sponsons ?? []).map((s) => ({ ...s, gun: { ...mg } }));
+  d.bowGun = { gun: { ...mg }, y: 0.9 };
+  d.internals = d.internals.filter((i) => i.kind !== 'ammo');
+  d.internals.push({ id: 'mgbox', kind: 'mgbox', pos: [0, 0.6, 0.6], axis: 'z', mount: 'hull', rounds: 1000 });
   return d;
 }

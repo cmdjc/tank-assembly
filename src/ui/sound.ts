@@ -9,9 +9,9 @@ export const audio = {
 
 // Render the noisy transients once per fight. Filtering in the sample loop
 // keeps playback to a few buffer sources even when several events coincide.
-type Clip = 'engine' | 'tracks' | 'blast' | 'metal' | 'wreck' | 'earth' | 'hiss';
+type Clip = 'engine' | 'tracks' | 'blast' | 'metal' | 'wreck' | 'earth' | 'hiss' | 'burst';
 export function samples(clip: Clip, rate: number, channel: number) {
-  const duration = { engine: 2, tracks: 2, blast: 3, metal: 1, wreck: 3, earth: 1.5, hiss: 1.3 }[clip];
+  const duration = { engine: 2, tracks: 2, blast: 3, metal: 1, wreck: 3, earth: 1.5, hiss: 1.3, burst: 0.16 }[clip];
   const data = new Float32Array(Math.round(rate * duration));
   const random = mulberry32(429 + channel);
   const tau = Math.PI * 2;
@@ -71,6 +71,10 @@ export function samples(clip: Clip, rate: number, channel: number) {
         value =
           2 * grit * fall(-45 * t) + rough * fall(-13 * t) + (0.38 * sin(311, t) + 0.21 * sin(747, t) + 0.12 * sin(1652, t)) * fall(-7 * t);
         break;
+      case 'burst':
+        // A few dry cracks in quick succession.
+        value = (2.2 * grit + 0.9 * rough) * fall(-30 * ((t * 20) % 1));
+        break;
       case 'earth':
         value = (rumble + 0.72 * rough) * fall(-6 * t) + grit * fall(-12 * t);
         break;
@@ -98,7 +102,7 @@ export function samples(clip: Clip, rate: number, channel: number) {
 
 export function soundtrack() {
   const ctx = typeof AudioContext === 'undefined' ? null : new AudioContext();
-  if (!ctx) return { resume() {}, drive() {}, boom() {}, impact() {}, hiss() {}, chime() {}, dispose() {} };
+  if (!ctx) return { resume() {}, drive() {}, boom() {}, burst() {}, impact() {}, hiss() {}, click() {}, chime() {}, dispose() {} };
   const master = ctx.createGain();
   const limiter = ctx.createDynamicsCompressor();
   limiter.threshold.value = -9;
@@ -162,11 +166,28 @@ export function soundtrack() {
       const factor = Math.min(1.48, Math.max(0.7, size / 60));
       clipSource('blast', (distant ? 0.34 : 1.05) * Math.sqrt(factor), vary() / Math.sqrt(factor));
     },
+    /** A short burst of machine gun fire; the caller throttles it. */
+    burst(distant: boolean) {
+      clipSource('burst', distant ? 0.18 : 0.42, vary());
+    },
     impact(kind: 'wreck' | 'earth' | 'metal', distance: number) {
       clipSource(kind, (kind === 'wreck' ? 1 : 0.76) / (1 + distance / 200), vary());
     },
     hiss() {
       clipSource('hiss', 0.31);
+    },
+    /** A short soft tick, for toggles. */
+    click() {
+      const wave = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const t = ctx.currentTime;
+      wave.frequency.value = 320;
+      gain.gain.setValueAtTime(0, t);
+      gain.gain.linearRampToValueAtTime(0.1, t + 0.005);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.07);
+      wave.connect(gain).connect(master);
+      wave.start(t);
+      wave.stop(t + 0.07);
     },
     chime(n: number) {
       for (let i = 0; i < n; i++) {

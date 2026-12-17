@@ -62,7 +62,7 @@ export const GUN_TYPES: Record<
 const typeOf = (type: unknown): (typeof GUN_TYPES)[GunType] =>
   (Object.hasOwn(GUN_TYPES, type as string) ? GUN_TYPES[type as GunType] : undefined) ?? GUN_TYPES.cannon;
 
-export function gunRanges(type: GunType): { caliber: [number, number]; length: [number, number] } {
+export function gunRanges(type: GunType | undefined): { caliber: [number, number]; length: [number, number] } {
   const t = typeOf(type);
   return { caliber: t.caliber, length: t.length };
 }
@@ -87,5 +87,39 @@ export function gunSpec(g: Gun) {
     barrel: (caliber * length) / 1000, // m
     cost: t.cost, // multiplier on the gun's mass in the cost formula
     round: t.round, // ammo round size relative to the caliber
+  };
+}
+
+/** The fixed barrel length (calibers) and mantlet (mm) every machine gun is built with. */
+/** The bow gun sits on the hull front this far to the left (+x) of the centre line, beside the casemate gun; metres. */
+export const BOW_GUN_X = 0.45;
+/** A coaxial MG sits this far to the left (+x) of its turret's main gun: the sim's mount and the mesh both use it. */
+export const COAX_X = 0.14;
+
+export const MG_GUN = { length: 60, mantlet: 10 } as const;
+
+export const isMg = (g: Gun): boolean => g.kind === 'mg';
+
+/** A machine gun's figures; its bullets can never penetrate: at most 7.5 mm, below the thinnest plate. */
+export function mgSpec(g: Gun) {
+  const caliber = size(g.caliber);
+  return {
+    rate: 12 - 0.4 * (caliber - 7), // rounds/s
+    damage: 0.3 * caliber,
+    penetration: 0.5 * caliber, // mm
+    bulletSpeed: 700, // m/s
+    spread: 0.6, // degrees
+    mass: 0.4 * caliber,
+    barrel: (caliber * 60) / 1000, // m
+  };
+}
+
+/** A belt box: 5 kg plus 0.03 kg a round; it is a squarish box, `radius` its half width and height. */
+export function mgBoxSpec(a: { rounds: number }) {
+  const rounds = size(a.rounds);
+  return {
+    mass: 5 + 0.03 * rounds,
+    length: 0.25 + 1e-4 * rounds,
+    radius: 0.08 + 0.004 * Math.sqrt(rounds),
   };
 }

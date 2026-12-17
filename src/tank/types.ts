@@ -47,7 +47,10 @@ export interface Running {
 export type GunType = 'cannon' | 'highVelocity' | 'howitzer' | 'autocannon';
 
 export interface Gun {
-  type: GunType;
+  /** 'mg' is a machine gun (see mgSpec); absent means a cannon. */
+  kind?: 'mg';
+  /** The cannon family; absent means 'cannon'. Ignored for a machine gun. */
+  type?: GunType;
   caliber: number;
   /** In calibers. */
   length: number;
@@ -66,7 +69,8 @@ interface InternalBase {
 export type Internal =
   | (InternalBase & { kind: 'engine'; cylinders: number; bore: number; stroke: number })
   | (InternalBase & { kind: 'fuel'; length: number; radius: number })
-  | (InternalBase & { kind: 'ammo'; rounds: number });
+  | (InternalBase & { kind: 'ammo'; rounds: number })
+  | (InternalBase & { kind: 'mgbox'; rounds: number });
 
 export interface Turret {
   /** Unique among the design's turrets; a gun mounted in it uses this as its slot. */
@@ -84,6 +88,8 @@ export interface Turret {
   armor: Armor;
   gun: Gun;
   gunY: number;
+  /** A coaxial machine gun; it aims as the main gun does (always kind 'mg'). */
+  coax?: Gun;
   cheek?: Cheek;
 }
 
@@ -106,7 +112,13 @@ export interface Casemate {
   y: number;
 }
 
-/** 'casemate', or the id of the turret that carries the gun. */
+/** A machine gun in the hull front beside the casemate; `y` is its height (always kind 'mg'). */
+export interface BowGun {
+  gun: Gun;
+  y: number;
+}
+
+/** 'casemate', 'bow', 'cupola:<partId>', 'coax:<turretId>', a sponson slot, or the id of the turret that carries the gun. */
 export type GunSlot = 'casemate' | string;
 
 export type ViewportType = 'slit' | 'visor' | 'periscope' | 'block';
@@ -134,12 +146,12 @@ interface PartBase {
 /** A fitted viewport, cupola or gun sight. Its figures are in optics.ts. */
 export type Part =
   | (PartBase & { kind: 'driver'; type: ViewportType })
-  | (PartBase & { kind: 'cupola'; type: CupolaType })
+  | (PartBase & { kind: 'cupola'; type: CupolaType; /** A pintle machine gun (kind 'mg'). */ mg?: Gun })
   | (PartBase & { kind: 'sight'; type: SightType; gun: GunSlot; /** Telescopic sights only. */ magnification: number });
 
 export type PartKind = Part['kind'];
 
-export type PaintPattern = 'solid' | 'stripes' | 'blotches' | 'splinter';
+export type PaintPattern = 'solid' | 'stripes' | 'blotches' | 'splinter' | 'adaptive';
 
 /** Covers the whole tank. */
 export interface Paint {
@@ -165,7 +177,13 @@ export type Mountable = Part | Foliage;
 export type NetCover = 'none' | 'hull' | 'turret' | 'both';
 
 /** Smoke launchers: none, or a set with two or three salvos (camo.ts). */
-export type SmokeType = 'none' | 'light' | 'heavy';
+export type SmokeType = 'none' | 'light' | 'heavy' | 'dense' | 'engine';
+
+/** Engine silencing: none, a muffler or a quiet engine (camo.ts MUFFLER_SPECS). */
+export type Muffler = 'none' | 'muffler' | 'quiet';
+
+/** A dummy tank to drop: none, a light one (1 use) or a heavy one (2 uses) (camo.ts DECOY_SPECS). */
+export type DecoyType = 'none' | 'light' | 'heavy';
 
 /** What is fitted to hide a tank; once hits have knocked pieces off, what is left of it (camo.ts). */
 export interface Cover {
@@ -189,8 +207,19 @@ export interface Design {
   smoke: SmokeType;
   /** At most one per side; absent means none. */
   sponsons?: Sponson[];
+  /** A machine gun in the hull front; absent means none. */
+  bowGun?: BowGun;
   /** An unditching beam on the roof (design.ts BEAM); absent means none. */
   beam?: boolean;
+  /** Stealth gear (camo.ts); absent means none. */
+  mud?: boolean;
+  skirts?: boolean;
+  flashHider?: boolean;
+  silencer?: boolean;
+  /** A camouflage blanket the tank can throw over itself (camo.ts BLANKET). */
+  blanket?: boolean;
+  muffler?: Muffler;
+  decoy?: DecoyType;
 }
 
 /** Inclusive [min, max] for every adjustable design value. */
@@ -213,6 +242,8 @@ export const LIMITS: Record<string, [number, number]> = {
   fuelLength: [0.3, 2.5],
   fuelRadius: [0.1, 0.6],
   rounds: [1, 60],
+  mgCaliber: [7, 15],
+  mgRounds: [100, 2000],
   ringRadius: [0.35, 1.2],
   hullZ: [-4, 4],
   hullY: [0, 2],

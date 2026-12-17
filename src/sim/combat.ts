@@ -1,15 +1,17 @@
 import { SHELL_GRAVITY, shellDrop } from '../tank/ballistics';
-import { isSponsonSlot, sponsonSlot, sponsonsOf, turretSlot } from '../tank/turrets';
-import { BEAM_ID, beamLeft, coverLeft, foliageSphere, netId, netParts, type NetPart } from '../tank/camo';
+import { bowSlot, isSponsonSlot, coaxSlot, cupolaSlot, parseCoaxSlot, parseCupolaSlot, sponsonSlot, sponsonsOf, turretSlot } from '../tank/turrets';
+import { BEAM_ID, BLANKET, BLANKET_ID, beamLeft, coverLeft, foliageSphere, MUD_ID, netId, netParts, SKIRTS_ID, type NetPart } from '../tank/camo';
 import { applyShell, enterTank, HP, hitGun, hitPart, hitTrack, penetrate, type Entry } from '../tank/damage';
 import { boundsOf, raySolid, raySolids, sponsonSolid, type Face, type Solid } from '../tank/geometry';
 import { partArmor } from '../tank/optics';
 import { isOpening, openingAt, openingBelow, partLabel, rayPart } from '../tank/partHit';
-import { gunSpec } from '../tank/parts';
+import { BOW_GUN_X, COAX_X, gunSpec, isMg, mgSpec } from '../tank/parts';
+import { mountPoint } from '../tank/mounting';
 import type { GunSlot } from '../tank/design';
 import type { Stone } from '../tank/scenery';
 import { GROUND_HALF, type Terrain } from '../tank/terrain';
 import type { Design, FaceClass, Gun, Part, V3 } from '../tank/types';
+import type { Bullet } from './bullets';
 import type { SimTank, SimTree, StaticBoxInfo } from './world';
 
 export type { GunSlot };
@@ -34,6 +36,12 @@ export const GUN = {
   ARENA_LIMIT: GROUND_HALF,
   /** Shell origin is pushed this far past the muzzle (m). */
   MUZZLE_OFFSET: 0.05,
+  /** Bow machine gun traverse each side of hull forward. */
+  BOW_ARC: 25 * RAD,
+  /** rad/s, a cupola machine gun turns through a full circle at this rate. */
+  CUPOLA_RATE: 0.8,
+  CUPOLA_ELEV_MIN: -10 * RAD,
+  CUPOLA_ELEV_MAX: 60 * RAD,
 } as const;
 
 /** Stones reach this far below the ground at their centre. */
@@ -48,6 +56,13 @@ export interface Cover {
   obstacles: readonly StaticBoxInfo[];
 }
 
+/** A shell fired by a concealed, unseen tank does this much more damage (penetration is unchanged). */
+export const AMBUSH_BONUS = 1.5;
+/** The all-round concealment amount a tank needs for an ambush. */
+export const AMBUSH_MIN_AMOUNT = 0.2;
+/** Seconds unseen before a tank that has fired can ambush again. */
+export const AMBUSH_REARM = 6;
+
 export interface Shell {
   pos: V3;
   vel: V3;
@@ -58,6 +73,8 @@ export interface Shell {
   damage: number;
   caliber: number;
   age: number;
+  /** Fired from ambush: `damage` already carries AMBUSH_BONUS. */
+  ambush?: boolean;
 }
 
 export interface HitEvent {
@@ -81,6 +98,8 @@ export interface HitEvent {
   part?: string;
   /** Foliage (by id) and nets (camo.ts netId) this shell knocked off, if any. */
   knocked?: string[];
+  /** The shell was an ambush shot. */
+  ambush?: boolean;
 }
 
 /** One turret as the sim sees it: where it stands, its solid and its place in the chain. */
@@ -104,6 +123,14 @@ export interface TurretRig {
 /** The gun fitted in a slot: a turret's by id, the casemate's or a sponson's; undefined for an unknown slot. */
 export function slotConfig(d: Design, slot: GunSlot): Gun | undefined {
   if (slot === 'casemate') return d.casemate?.gun;
+  if (slot === bowSlot) return d.bowGun?.gun;
+  const cupola = parseCupolaSlot(slot);
+  if (cupola !== null) {
+    const part = d.parts.find((p) => p.id === cupola);
+    return part?.kind === 'cupola' ? part.mg : undefined;
+  }
+  const coax = parseCoaxSlot(slot);
+  if (coax !== null) return d.turrets.find((x) => x.id === coax)?.coax;
   if (isSponsonSlot(slot)) return sponsonsOf(d).find((s) => sponsonSlot(s.side) === slot)?.gun;
   return d.turrets.find((x) => x.id === slot)?.gun;
 }
@@ -126,9 +153,17 @@ export interface GunState {
   disabled: boolean;
   /** Barrel base: turret-local for the turret gun, hull-local for the casemate and sponsons. */
   mount: V3;
+  /** The turret whose frame `mount` is in, when it is not the gun's own slot (a coax, or a cupola gun on a turret). */
+  frame?: string;
 }
 
+/** Barrel length and the speed of what it fires, whether the gun is a cannon or a machine gun. */
+const barrelOf = (g: Gun): number => (isMg(g) ? mgSpec(g).barrel : gunSpec(g).barrel);
+const muzzleSpeedOf = (g: Gun): number => (isMg(g) ? mgSpec(g).bulletSpeed : gunSpec(g).shellSpeed);
+
 const MANTLET_RADIUS = 0.35;
+/** A cupola machine gun's pintle stands this far above the cupola part's mount point (m). */
+const CUPOLA_LIFT = 0.15;
 /** How far past a part a shell is followed to the armor behind it (m). */
 const PART_REACH = 8;
 
@@ -156,7 +191,7 @@ function segmentBarrel(t: SimTank, g: GunState, a: V3, b: V3): number | null {
     return [dot3(v, right), dot3(v, up), dot3(v, f)];
   };
   const r = (gun.caliber / 1000) * 0.8 * 1.35 + 0.013;
-  return segmentBox(to(a), to(b), [-r, -r, 0], [r, r, gunSpec(gun).barrel]);
+  return segmentBox(to(a), to(b), [-r, -r, 0], [r, r, barrelOf(gun)]);
 }
 
 /**
@@ -278,7 +313,17 @@ export function resolveHit(target: SimTank, a: V3, b: V3, shell: Shell, rng: () 
     ...(struckTurret && { turret: struckTurret }),
     ...(struckSponson && { solid: struckSponson }),
     ...(knocked.length && { knocked }),
+    ...(shell.ambush && { ambush: true }),
   });
+  // Any shell that strikes the tank knocks its mud off; one that strikes a track, its skirts.
+  const strikeMud = (id: string, fitted: boolean | undefined): void => {
+    if (!fitted || state.knocked.includes(id)) return;
+    state.knocked.push(id);
+    knocked.push(id);
+  };
+  strikeMud(MUD_ID, d.mud);
+  strikeMud(BLANKET_ID, d.blanket);
+  target.loseBlanket();
   /** A part has been got through: from here on the hit is a penetration, whatever follows. */
   let through = false;
   let penetration = shell.penetration;
@@ -286,6 +331,7 @@ export function resolveHit(target: SimTank, a: V3, b: V3, shell: Shell, rng: () 
   for (const pick of picks) {
     const local = lerp3(la, lb, pick.t);
     if (pick.kind === 'track') {
+      strikeMud(SKIRTS_ID, d.skirts);
       damaged.push(...hitTrack(state, pick.side, shell));
       return event(through ? 'penetrated' : 'track');
     }
@@ -417,8 +463,8 @@ export function fromTurretFrame(p: V3, pivot: V3, yaw: number): V3 {
 }
 
 /** z of the front plate on the centreline at height y; falls back to the nose. */
-function frontZ(solids: Solid[], y: number): number {
-  const hit = raySolids(solids, [0, y, 100], [0, y, -100]);
+function frontZ(solids: Solid[], y: number, x = 0): number {
+  const hit = raySolids(solids, [x, y, 100], [x, y, -100]);
   if (hit) return hit.point[2];
   return Math.max(...solids.flatMap((s) => s.faces.flatMap((f) => f.verts.map((v) => v[2]))), 0);
 }
@@ -432,6 +478,9 @@ function gunState(t: SimTank, slot: GunSlot, mount: V3, heading = 0): GunState {
     reload: 0,
     mount,
     get disabled() {
+      // A cupola machine gun goes with its cupola.
+      const part = parseCupolaSlot(slot);
+      if (part !== null && (t.damage.parts[part] ?? 0) <= 0) return true;
       return t.damage.exploded || (t.damage.guns[slot] ?? 0) <= 0;
     },
     set disabled(v: boolean) {
@@ -464,12 +513,38 @@ export function createGuns(t: SimTank): GunState[] {
     g.yaw = sponsonRest(slot);
     out.push(g);
   }
+  // Machine guns with a slot of their own.
+  if (d.bowGun && t.hullSolids.length) {
+    const y = Number.isFinite(d.bowGun.y) ? d.bowGun.y : 0;
+    out.push(gunState(t, bowSlot, [BOW_GUN_X, y, frontZ(t.hullSolids, y, BOW_GUN_X)]));
+  }
+  for (const turret of d.turrets) {
+    const solid = t.turretRigs.get(turret.id)?.solid;
+    if (!solid || !turret.coax) continue;
+    const y = Number.isFinite(turret.gunY) ? turret.gunY : 0;
+    const heading = (t.turretRigs.get(turret.id)?.chain ?? []).reduce((sum, r) => sum + r.mountYaw, 0);
+    const g = gunState(t, coaxSlot(turret.id), [COAX_X, y, frontZ([solid], y, COAX_X)], heading);
+    g.frame = turret.id;
+    out.push(g);
+  }
+  for (const p of d.parts) {
+    if (p.kind !== 'cupola' || !p.mg) continue;
+    const body = p.mount.body;
+    const turret = t.turretRigs.has(body);
+    // On a turret, the pintle starts along that turret's heading.
+    const heading = turret ? (t.turretRigs.get(body)?.chain ?? []).reduce((sum, r) => sum + r.mountYaw, 0) : 0;
+    const g = gunState(t, cupolaSlot(p.id), turret ? [...p.mount.pos] : mountPoint(d, p.mount), heading);
+    // Over the roof, not in it.
+    g.mount = [g.mount[0], g.mount[1] + CUPOLA_LIFT, g.mount[2]];
+    if (turret) g.frame = body;
+      out.push(g);
+  }
   return out;
 }
 
 /** Barrel base in hull-local coordinates. */
 function originLocal(t: SimTank, g: GunState): V3 {
-  return fromTurretChain(t, g.slot, g.mount);
+  return fromTurretChain(t, g.frame ?? g.slot, g.mount);
 }
 
 function dirLocal(g: GunState): V3 {
@@ -486,7 +561,7 @@ export function muzzleOf(t: SimTank, slot: GunSlot): { pos: V3; dir: V3 } | null
   if (!g) return null;
   const gun = slotConfig(t.design, slot);
   if (!gun) return null;
-  const reach = gunSpec(gun).barrel + GUN.MUZZLE_OFFSET;
+  const reach = barrelOf(gun) + GUN.MUZZLE_OFFSET;
   const o = originLocal(t, g);
   const d = dirLocal(g);
   const pos = t.toWorld([o[0] + d[0] * reach, o[1] + d[1] * reach, o[2] + d[2] * reach]);
@@ -496,7 +571,11 @@ export function muzzleOf(t: SimTank, slot: GunSlot): { pos: V3; dir: V3 } | null
 
 /** Rotates and elevates every gun toward the tank's aim point; all maths is in hull-local space. */
 export function stepGuns(t: SimTank, h: number): void {
-  for (const g of t.guns) g.reload = Math.max(0, g.reload - h);
+  for (const g of t.guns) {
+    // A machine gun keeps up to one step of overshoot, so that its rate is not rounded to whole steps.
+    const mg = slotConfig(t.design, g.slot);
+    g.reload = Math.max(mg && isMg(mg) ? -h : 0, g.reload - h);
+  }
   alignGuns(t, h);
 }
 
@@ -509,14 +588,18 @@ export function alignGuns(t: SimTank, h: number | null): void {
   // Parents turn before the turrets they carry.
   const order = [...t.guns].sort((p, q) => (t.turretRigs.get(p.slot)?.chain.length ?? 0) - (t.turretRigs.get(q.slot)?.chain.length ?? 0));
   for (const g of order) {
+    // A coax follows its turret's gun; see below.
+    if (parseCoaxSlot(g.slot) !== null) continue;
     if (g.disabled) continue;
     // The gun points above the aim point by as much as its shell drops on the way there.
     const cfg = slotConfig(t.design, g.slot);
     if (!cfg) continue;
-    const aim = t.toLocal([target[0], target[1] + shellDrop(distance, gunSpec(cfg).shellSpeed), target[2]]);
+    const aim = t.toLocal([target[0], target[1] + shellDrop(distance, muzzleSpeedOf(cfg)), target[2]]);
     let wantYaw: number;
     let wantPitch: number;
     let origin: V3;
+    let lo: number = GUN.ELEV_MIN;
+    let hi: number = GUN.ELEV_MAX;
     const rig = t.turretRigs.get(g.slot);
     if (rig) {
       const parents = rig.chain.slice(0, -1);
@@ -530,7 +613,7 @@ export function alignGuns(t: SimTank, h: number | null): void {
       wantYaw = angleDiff(Math.atan2(dx, dz), parentYaw + rig.mountYaw);
       origin = fromFrames(rig.chain, g.mount, (i) => (i === rig.id ? rig.mountYaw + wantYaw : yawOfRig(i)));
       const own = ownYaw(t, rig.id);
-      t.turretYaws[rig.id] = h === null ? wantYaw : step(own, angleDiff(wantYaw, own), rig.turnRate * h);
+      t.turretYaws[rig.id] = h === null ? wantYaw : step(own, angleDiff(wantYaw, own), rig.turnRate * (t.blanketState() === 'on' ? BLANKET.TRAVERSE : 1) * h);
       g.yaw = parentYaw + rig.mountYaw + t.turretYaws[rig.id];
     } else if (isSponsonSlot(g.slot)) {
       const dx = aim[0] - g.mount[0];
@@ -540,16 +623,34 @@ export function alignGuns(t: SimTank, h: number | null): void {
       wantYaw = rest + clamp(angleDiff(Math.atan2(dx, dz), rest), -GUN.SPONSON_ARC, GUN.SPONSON_ARC);
       origin = g.mount;
       g.yaw = h === null ? wantYaw : step(g.yaw, wantYaw - g.yaw, GUN.CASEMATE_RATE * h);
+    } else if (parseCupolaSlot(g.slot) !== null) {
+      // A pintle: all the way round, at its own rate; it stands in the frame of what carries it.
+      origin = originLocal(t, g);
+      const dx = aim[0] - origin[0];
+      const dz = aim[2] - origin[2];
+      if (Math.hypot(dx, dz) < 1e-4) continue;
+      wantYaw = Math.atan2(dx, dz);
+      g.yaw = h === null ? wantYaw : g.yaw + clamp(angleDiff(wantYaw, g.yaw), -GUN.CUPOLA_RATE * h, GUN.CUPOLA_RATE * h);
+      lo = GUN.CUPOLA_ELEV_MIN;
+      hi = GUN.CUPOLA_ELEV_MAX;
     } else {
       const dx = aim[0] - g.mount[0];
       const dz = aim[2] - g.mount[2];
       if (Math.hypot(dx, dz) < 1e-4) continue;
-      wantYaw = clamp(angleDiff(Math.atan2(dx, dz), 0), -GUN.CASEMATE_ARC, GUN.CASEMATE_ARC);
+      const arc = g.slot === bowSlot ? GUN.BOW_ARC : GUN.CASEMATE_ARC;
+      wantYaw = clamp(angleDiff(Math.atan2(dx, dz), 0), -arc, arc);
       origin = g.mount;
       g.yaw = h === null ? wantYaw : step(g.yaw, wantYaw - g.yaw, GUN.CASEMATE_RATE * h);
     }
-    wantPitch = clamp(Math.atan2(aim[1] - origin[1], Math.hypot(aim[0] - origin[0], aim[2] - origin[2])), GUN.ELEV_MIN, GUN.ELEV_MAX);
+    wantPitch = clamp(Math.atan2(aim[1] - origin[1], Math.hypot(aim[0] - origin[0], aim[2] - origin[2])), lo, hi);
     g.pitch = h === null ? wantPitch : step(g.pitch, wantPitch - g.pitch, GUN.ELEV_RATE * h);
+  }
+  // A coaxial gun points where its turret's main gun does.
+  for (const g of t.guns) {
+    const id = parseCoaxSlot(g.slot);
+    if (id === null) continue;
+    g.yaw = t.turretWorldYaw(id);
+    g.pitch = gunOf(t, id)?.pitch ?? 0;
   }
 }
 
@@ -567,13 +668,64 @@ export function fireSponsons(t: SimTank, spawn: (s: Shell) => void): boolean {
   return fired;
 }
 
+/** Spreads a unit direction by a random angle of up to `degrees` about it. */
+function spread(dir: V3, degrees: number, rng: () => number): V3 {
+  const len = Math.hypot(...dir) || 1;
+  const f: V3 = [dir[0] / len, dir[1] / len, dir[2] / len];
+  const side = Math.abs(f[1]) > 0.99 ? ([1, 0, 0] as V3) : ([0, 1, 0] as V3);
+  const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const u = cross(f, side);
+  const ul = Math.hypot(...u);
+  const uu: V3 = [u[0] / ul, u[1] / ul, u[2] / ul];
+  const v = cross(f, uu);
+  const angle = rng() * 2 * Math.PI;
+  const off = Math.tan(degrees * RAD * rng());
+  const out: V3 = [f[0] + (uu[0] * Math.cos(angle) + v[0] * Math.sin(angle)) * off, f[1] + (uu[1] * Math.cos(angle) + v[1] * Math.sin(angle)) * off, f[2] + (uu[2] * Math.cos(angle) + v[2] * Math.sin(angle)) * off];
+  const l = Math.hypot(...out);
+  return [out[0] / l, out[1] / l, out[2] / l];
+}
+
+/**
+ * Machine gun fire: while `held`, every machine gun (any slot) that is whole, has a round in the pool and
+ * has cooled spawns one bullet per 1 / rate seconds. Released, it fires nothing. True if any fired.
+ */
+export function fireMgs(t: SimTank, held: boolean, spawn: (b: Bullet, slot: GunSlot) => void, rng: () => number): boolean {
+  let fired = false;
+  for (const g of t.guns) {
+    const gun = slotConfig(t.design, g.slot);
+    if (!gun || !isMg(gun)) continue;
+    if (!held) {
+      g.reload = Math.max(0, g.reload);
+      continue;
+    }
+    if (g.disabled || g.reload > 1e-9 || t.damage.mgAmmo < 1) continue;
+    const m = muzzleOf(t, g.slot);
+    if (!m) continue;
+    const spec = mgSpec(gun);
+    const dir = spread(m.dir, spec.spread, rng);
+    spawn({
+      pos: [...m.pos],
+      vel: [dir[0] * spec.bulletSpeed, dir[1] * spec.bulletSpeed, dir[2] * spec.bulletSpeed],
+      owner: t.uid,
+      team: t.team,
+      spec,
+      age: 0,
+    }, g.slot);
+    t.damage.mgAmmo -= 1;
+    g.reload = Math.max(0, g.reload) + 1 / spec.rate;
+    fired = true;
+  }
+  return fired;
+}
+
 export function fireGun(t: SimTank, slot: GunSlot, spawn: (s: Shell) => void): boolean {
   const g = gunOf(t, slot);
   if (!g || g.disabled || g.reload > 0 || t.ammo < 1) return false;
   const m = muzzleOf(t, slot);
   if (!m) return false;
   const gun = slotConfig(t.design, slot);
-  if (!gun) return false;
+  // Machine guns fire on their own key (SimTank.fireMgs), with bullets.
+  if (!gun || isMg(gun)) return false;
   const spec = gunSpec(gun);
   spawn({
     pos: [...m.pos],
@@ -591,7 +743,7 @@ export function fireGun(t: SimTank, slot: GunSlot, spawn: (s: Shell) => void): b
 }
 
 /** Parameter t in [0,1] where segment a->b first meets the ball (0 if it starts inside), or null. */
-function segmentSphere(a: V3, b: V3, center: V3, radius: number): number | null {
+export function segmentSphere(a: V3, b: V3, center: V3, radius: number): number | null {
   const d = sub3(b, a);
   const from = sub3(a, center);
   const qa = dot3(d, d);
