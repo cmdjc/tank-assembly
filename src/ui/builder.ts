@@ -10,7 +10,7 @@ import { runningLayout } from '../tank/running';
 import { listDesigns, loadDesign, saveDesign, SLOT_COUNT } from '../tank/storage';
 import { DECOY_SPECS, MAX_FOLIAGE, MAX_PAINT_COLORS, MUFFLER_SPECS, netParts, SMOKE_SPECS } from '../tank/camo';
 import { LIMITS, MAX_TURRETS, type Armor, type DecoyType, type Design, type Gun, type GunType, type Internal, type Muffler, type NetCover, type PaintPattern, type Part, type Running, type Sponson, type SmokeType } from '../tank/types';
-import { describeDecoy, describeFlashHider, describeFoliage, describeMud, describeMuffler, describeNets, describeObstruction, describeObstructions, describePaintPattern, describeSilencer, describeSkirts, describeSmoke, PAINT_PRESETS, PATTERN_NAMES } from './camoText';
+import { describeBlanket, describeDecoy, describeFlashHider, describeFoliage, describeMud, describeMuffler, describeNets, describeObstruction, describeObstructions, describePaintPattern, describeSilencer, describeSkirts, describeSmoke, PAINT_PRESETS, PATTERN_NAMES } from './camoText';
 import { BuilderModel, cheekOf, clampTo, headingDegrees, headingFromDegrees, partIn, shapeOf, wheelControlsActive, type PartSlot, type ShapeTarget, type UiGun } from './builderModel';
 import { createInternalsView, KIND_NAME, type InternalsLink } from './internalsView';
 import { plateName } from './partDrag';
@@ -1274,6 +1274,9 @@ export function mountBuilder(
     make('h3', body, '', 'Mud and dust');
     const mud = gearToggle(body, 'mud', 'Coat the tank in mud and dust', describeMud(), () => !!model.design.mud, (on) => void model.setMud(on));
 
+    make('h3', body, '', 'Blanket');
+    const blanket = gearToggle(body, 'blanket', 'Carry a camouflage blanket', describeBlanket(), () => !!model.design.blanket, (on) => void model.setBlanket(on));
+
     make('h3', body, '', 'Decoys');
     make('p', body, 'tk-note', 'Press X in a fight to drop a dummy tank ahead of you. Enemies that can see it come to investigate it instead of you; it is not a target and does not last long.');
     const decoy = choices(
@@ -1301,6 +1304,7 @@ export function mountBuilder(
       beamBox.checked = !!model.design.beam;
       const d = model.design;
       mud();
+      blanket();
       decoy();
       decoyInfo.textContent = describeDecoy(d.decoy ?? 'none');
       patternInfo.textContent = describePaintPattern(d.paint.pattern);
