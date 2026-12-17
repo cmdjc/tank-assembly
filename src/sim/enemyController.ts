@@ -109,7 +109,7 @@ export class EnemyController {
           visible = t;
         }
       } else if (!last || contact.lastSeen > last.time) {
-        last = { pos: contact.lastPos, time: contact.lastSeen };
+        last = { pos: contact.lastPos, time: contact.lastSeen, inexact: !!(contact.heard || contact.lure) };
       }
     }
     return { any, visible, last };
