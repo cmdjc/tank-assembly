@@ -61,15 +61,16 @@ function lid(pieces: Pieces, hinge: V3, openAngle: number): THREE.Mesh {
   return mesh;
 }
 
-/** Head and shoulders, the shoulders at height y. */
+/** Head and shoulders, the shoulders at height y; the mesh's origin is between them (see partGroup). */
 function commander(y: number, openOnly: boolean): THREE.Mesh {
   const mesh = merged('commander', [
-    drum(0.11, 0.14, 0.24, TUNIC, [0, y - 0.04, 0], 8),
-    piece(new THREE.SphereGeometry(0.09, 8, 6), SKIN, [0, y + 0.17, 0]),
-    piece(new THREE.SphereGeometry(0.103, 8, 4, 0, 2 * Math.PI, 0, Math.PI / 2), LEATHER, [0, y + 0.19, 0]),
-    box(0.035, 0.09, 0.07, LEATHER, [0.095, y + 0.17, 0]),
-    box(0.035, 0.09, 0.07, LEATHER, [-0.095, y + 0.17, 0]),
+    drum(0.11, 0.14, 0.24, TUNIC, [0, -0.04, 0], 8),
+    piece(new THREE.SphereGeometry(0.09, 8, 6), SKIN, [0, 0.17, 0]),
+    piece(new THREE.SphereGeometry(0.103, 8, 4, 0, 2 * Math.PI, 0, Math.PI / 2), LEATHER, [0, 0.19, 0]),
+    box(0.035, 0.09, 0.07, LEATHER, [0.095, 0.17, 0]),
+    box(0.035, 0.09, 0.07, LEATHER, [-0.095, 0.17, 0]),
   ]);
+  mesh.position.y = y;
   mesh.userData.openOnly = openOnly;
   mesh.visible = !openOnly;
   return mesh;
@@ -359,6 +360,8 @@ export function partGroup(p: Part, tint?: (color: number) => number): THREE.Grou
   if (!meshes) return null;
   if (tint) meshes.forEach((m) => m.name !== 'commander' && repaint(m, tint));
   group.add(...meshes);
+  // The man is human size whatever the cupola's: he moves with its top but does not grow with it.
+  group.getObjectByName('commander')?.scale.setScalar(1 / group.scale.x);
   return group;
 }
 
