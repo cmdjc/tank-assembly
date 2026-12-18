@@ -42,6 +42,8 @@ export const GUN = {
   CUPOLA_RATE: 0.8,
   CUPOLA_ELEV_MIN: -10 * RAD,
   CUPOLA_ELEV_MAX: 60 * RAD,
+  /** A gun bears on its aim point when the wanted yaw and pitch are within this of its arc and elevation limits. */
+  BEAR_TOLERANCE: 4 * RAD,
 } as const;
 
 /** Stones reach this far below the ground at their centre. */
@@ -151,6 +153,8 @@ export interface GunState {
   /** Seconds until it can fire again. */
   reload: number;
   disabled: boolean;
+  /** False when the arc or elevation limits keep it off the aim point (not merely still turning); an MG then holds fire. */
+  bears: boolean;
   /** Barrel base: turret-local for the turret gun, hull-local for the casemate and sponsons. */
   mount: V3;
   /** The turret whose frame `mount` is in, when it is not the gun's own slot (a coax, or a cupola gun on a turret). */
@@ -476,6 +480,7 @@ function gunState(t: SimTank, slot: GunSlot, mount: V3, heading = 0): GunState {
     yaw: heading,
     pitch: 0,
     reload: 0,
+    bears: true,
     mount,
     get disabled() {
       // A cupola machine gun goes with its cupola.
@@ -600,6 +605,8 @@ export function alignGuns(t: SimTank, h: number | null): void {
     let origin: V3;
     let lo: number = GUN.ELEV_MIN;
     let hi: number = GUN.ELEV_MAX;
+    /** How far past its traverse arc the aim point lies (rad, 0 or less inside it). */
+    let beyond = 0;
     const rig = t.turretRigs.get(g.slot);
     if (rig) {
       const parents = rig.chain.slice(0, -1);
@@ -620,7 +627,9 @@ export function alignGuns(t: SimTank, h: number | null): void {
       const dz = aim[2] - g.mount[2];
       if (Math.hypot(dx, dz) < 1e-4) continue;
       const rest = sponsonRest(g.slot);
-      wantYaw = rest + clamp(angleDiff(Math.atan2(dx, dz), rest), -GUN.SPONSON_ARC, GUN.SPONSON_ARC);
+      const off = angleDiff(Math.atan2(dx, dz), rest);
+      beyond = Math.abs(off) - GUN.SPONSON_ARC;
+      wantYaw = rest + clamp(off, -GUN.SPONSON_ARC, GUN.SPONSON_ARC);
       origin = g.mount;
       g.yaw = h === null ? wantYaw : step(g.yaw, wantYaw - g.yaw, GUN.CASEMATE_RATE * h);
     } else if (parseCupolaSlot(g.slot) !== null) {
@@ -638,11 +647,15 @@ export function alignGuns(t: SimTank, h: number | null): void {
       const dz = aim[2] - g.mount[2];
       if (Math.hypot(dx, dz) < 1e-4) continue;
       const arc = g.slot === bowSlot ? GUN.BOW_ARC : GUN.CASEMATE_ARC;
-      wantYaw = clamp(angleDiff(Math.atan2(dx, dz), 0), -arc, arc);
+      const off = angleDiff(Math.atan2(dx, dz), 0);
+      beyond = Math.abs(off) - arc;
+      wantYaw = clamp(off, -arc, arc);
       origin = g.mount;
       g.yaw = h === null ? wantYaw : step(g.yaw, wantYaw - g.yaw, GUN.CASEMATE_RATE * h);
     }
-    wantPitch = clamp(Math.atan2(aim[1] - origin[1], Math.hypot(aim[0] - origin[0], aim[2] - origin[2])), lo, hi);
+    const rawPitch = Math.atan2(aim[1] - origin[1], Math.hypot(aim[0] - origin[0], aim[2] - origin[2]));
+    wantPitch = clamp(rawPitch, lo, hi);
+    g.bears = Math.max(beyond, Math.abs(rawPitch - wantPitch)) <= GUN.BEAR_TOLERANCE;
     g.pitch = h === null ? wantPitch : step(g.pitch, wantPitch - g.pitch, GUN.ELEV_RATE * h);
   }
   // A coaxial gun points where its turret's main gun does.
@@ -650,7 +663,25 @@ export function alignGuns(t: SimTank, h: number | null): void {
     const id = parseCoaxSlot(g.slot);
     if (id === null) continue;
     g.yaw = t.turretWorldYaw(id);
-    g.pitch = gunOf(t, id)?.pitch ?? 0;
+    const main = gunOf(t, id);
+    if (main && !main.disabled) {
+      g.pitch = main.pitch;
+      g.bears = main.bears;
+      continue;
+    }
+    // Without its main gun the turret no longer turns: the coax elevates on its own and bears only where the turret already points.
+    const cfg = slotConfig(t.design, g.slot);
+    if (!cfg) continue;
+    const aim = t.toLocal([target[0], target[1] + shellDrop(distance, muzzleSpeedOf(cfg)), target[2]]);
+    const origin = originLocal(t, g);
+    const dx = aim[0] - origin[0];
+    const dz = aim[2] - origin[2];
+    if (Math.hypot(dx, dz) < 1e-4) continue;
+    const rawPitch = Math.atan2(aim[1] - origin[1], Math.hypot(dx, dz));
+    const wantPitch = clamp(rawPitch, GUN.ELEV_MIN, GUN.ELEV_MAX);
+    g.pitch = h === null ? wantPitch : step(g.pitch, wantPitch - g.pitch, GUN.ELEV_RATE * h);
+    const off = Math.abs(angleDiff(Math.atan2(dx, dz), g.yaw));
+    g.bears = Math.max(off, Math.abs(rawPitch - wantPitch)) <= GUN.BEAR_TOLERANCE;
   }
 }
 
@@ -687,14 +718,14 @@ function spread(dir: V3, degrees: number, rng: () => number): V3 {
 
 /**
  * Machine gun fire: while `held`, every machine gun (any slot) that is whole, has a round in the pool and
- * has cooled spawns one bullet per 1 / rate seconds. Released, it fires nothing. True if any fired.
+ * has cooled and bears on the aim point spawns one bullet per 1 / rate seconds. Released, it fires nothing. True if any fired.
  */
 export function fireMgs(t: SimTank, held: boolean, spawn: (b: Bullet, slot: GunSlot) => void, rng: () => number): boolean {
   let fired = false;
   for (const g of t.guns) {
     const gun = slotConfig(t.design, g.slot);
     if (!gun || !isMg(gun)) continue;
-    if (!held) {
+    if (!held || !g.bears) {
       g.reload = Math.max(0, g.reload);
       continue;
     }

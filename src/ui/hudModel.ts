@@ -84,10 +84,13 @@ function mgName(slot: GunSlot): string {
   return slot === 'casemate' ? 'Hull MG' : `Turret MG (${slot})`;
 }
 
-/** The HUD's line for one gun: its name, the gun type when known, and ready / reload time / out of action. */
-export function gunStatusText(g: { label: string; typeLabel?: string; reload: number; usable: boolean }): string {
+/** True for a machine gun that cannot reach the aim point: it holds fire and shows no landing ring. */
+export const mgOutOfArc = (d: Design, g: { slot: GunSlot; bears: boolean }): boolean => !g.bears && isMgGun(d, g.slot);
+
+/** The HUD's line for one gun: its name, the gun type when known, and ready / reload time / out of arc / out of action. */
+export function gunStatusText(g: { label: string; typeLabel?: string; reload: number; usable: boolean; outOfArc?: boolean }): string {
   const name = g.typeLabel ? `${g.label} (${g.typeLabel})` : g.label;
-  return `${name}: ${!g.usable ? 'OUT OF ACTION' : g.reload <= 0 ? 'READY' : `${g.reload.toFixed(1)} s`}`;
+  return `${name}: ${!g.usable ? 'OUT OF ACTION' : g.outOfArc ? 'OUT OF ARC' : g.reload <= 0 ? 'READY' : `${g.reload.toFixed(1)} s`}`;
 }
 
 /** The HUD's name of a gun: "Turret gun" and "Hull gun", with the turret's id when there are several turrets. */
@@ -114,7 +117,10 @@ export function ringColor(d: Design, slot: GunSlot): number {
 /** What the left click fires: every turret gun at once, or the hull gun on a tank without a turret. */
 export const leftClickFires = (d: Design): 'turrets' | 'casemate' => (turretsOf(d)[0] ? 'turrets' : 'casemate');
 
-/** The limit message for a gun laid at the end of its travel; '' when none is.  `allTurrets` checks every turret gun, not only the selected one. */
+/**
+ * The limit message for a cannon laid at the end of its travel; '' when none is.  `allTurrets` checks every turret gun, not only
+ * the selected one. Machine guns are never named (their HUD row says OUT OF ARC); with one selected, the first cannon is checked.
+ */
 export function aimLimit(
   d: Design,
   guns: readonly { slot: GunSlot; pitch: number; yaw: number; disabled: boolean }[],
@@ -122,19 +128,16 @@ export function aimLimit(
   allTurrets: boolean,
 ): string {
   const named = several(d);
-  const checked = guns.filter((g) => g.slot === selected || (allTurrets && isTurretSlot(selected) && isTurretSlot(g.slot)));
+  const pick = isMgGun(d, selected) ? gunSlots(d).find((slot) => !isMgGun(d, slot)) : selected;
+  if (pick === undefined) return '';
+  const checked = guns.filter((g) => !isMgGun(d, g.slot) && (g.slot === pick || (allTurrets && isTurretSlot(pick) && isTurretSlot(g.slot))));
   // The selected gun first, so that its message wins.
-  checked.sort((a, b) => Number(b.slot === selected) - Number(a.slot === selected));
+  checked.sort((a, b) => Number(b.slot === pick) - Number(a.slot === pick));
   for (const g of checked) {
     if (g.disabled) continue;
-    // A coax lies where its turret's gun does: that gun reports the limit.
-    if (parseCoaxSlot(g.slot) !== null) continue;
-    const cupola = parseCupolaSlot(g.slot) !== null;
-    const [lo, hi] = cupola ? [GUN.CUPOLA_ELEV_MIN, GUN.CUPOLA_ELEV_MAX] : [GUN.ELEV_MIN, GUN.ELEV_MAX];
-    const sideLimit = cupola ? false : isBowSlot(g.slot) ? Math.abs(g.yaw) >= GUN.BOW_ARC - 1e-6 : g.slot === 'casemate' ? Math.abs(g.yaw) >= GUN.CASEMATE_ARC : isSponsonSlot(g.slot) && Math.abs(g.yaw - sponsonRestYaw(g.slot)) >= GUN.SPONSON_ARC - 1e-6;
-    const text = g.pitch <= lo ? 'Lower aim limit' : g.pitch >= hi ? 'Upper aim limit' : sideLimit ? 'Side aim limit' : '';
+    const sideLimit = g.slot === 'casemate' ? Math.abs(g.yaw) >= GUN.CASEMATE_ARC : isSponsonSlot(g.slot) && Math.abs(g.yaw - sponsonRestYaw(g.slot)) >= GUN.SPONSON_ARC - 1e-6;
+    const text = g.pitch <= GUN.ELEV_MIN ? 'Lower aim limit' : g.pitch >= GUN.ELEV_MAX ? 'Upper aim limit' : sideLimit ? 'Side aim limit' : '';
     if (!text) continue;
-    if (isMgGun(d, g.slot)) return `${gunLabel(d, g.slot)}: ${text.toLowerCase()}`;
     if (isSponsonSlot(g.slot)) return `${sponsonName(g.slot)}: ${text.toLowerCase()}`;
     return named && isTurretSlot(g.slot) ? `Turret ${g.slot}: ${text.toLowerCase()}` : text;
   }
