@@ -251,7 +251,9 @@ function fitMuzzle(g: THREE.Group, gun: Gun, gear: MuzzleGear, barrel: number): 
 
 /** Barrel and mantlet; the group origin is on the front plate, the barrel runs along +z. */
 function gunGroup(gun: Gun, y: number, solids: Solid[], paint: Paint, on = new THREE.Vector3(), muzzle: MuzzleGear = {}): THREE.Group {
+  // Yaw first, then pitch about the yawed barrel's own side axis, as the sim lays a gun.
   const g = new THREE.Group();
+  g.rotation.order = 'YXZ';
   const height = Number.isFinite(y) ? y : 0;
   g.position.set(0, height, frontZ(solids, height));
   const at = on.clone().add(g.position);
@@ -299,6 +301,7 @@ function gunGroup(gun: Gun, y: number, solids: Solid[], paint: Paint, on = new T
  */
 export function mgGunGroup(gun: Gun, paint: Paint, at = new THREE.Vector3(), ball = false, muzzle: MuzzleGear = {}): THREE.Group {
   const g = named(new THREE.Group(), 'mgGun');
+  g.rotation.order = 'YXZ';
   const { barrel } = mgSpec(gun);
   const radius = Math.max(0.006, size(gun.caliber) / 1000 * 0.5);
   const hider = Math.min(radius * 5, barrel * 0.2);
