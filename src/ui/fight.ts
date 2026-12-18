@@ -32,7 +32,7 @@ import { GUN_TYPES, gunSpec, isMg } from '../tank/parts';
 import type { LevelDef } from '../tank/levels';
 import type { Design, V3 } from '../tank/types';
 import { createHud, type HudFeedLine, type HudView } from './hud';
-import { aimLimit, canFireSlot, componentRows, gunLabel, gunSlots, ambushMessage, blanketStatus, decoyStatus, hasMgs, healthFraction, heardMarkers, noiseRow, leftClickFires, reloadOf, ringColor, ringScale, ringSpeed, smokeStatus } from './hudModel';
+import { aimLimit, canFireSlot, componentRows, gunLabel, gunSlots, mgOutOfArc, ambushMessage, blanketStatus, decoyStatus, hasMgs, healthFraction, heardMarkers, noiseRow, leftClickFires, reloadOf, ringColor, ringScale, ringSpeed, smokeStatus } from './hudModel';
 import { createFireKey, createThrottle, createTracerGate, mgAimOf, mgHitText } from './mgFire';
 import { hitMessage } from './hitMessage';
 import { errMsg, showError } from './fatal';
@@ -1039,7 +1039,8 @@ export function startFight(
         const predicted =
           choice.name !== 'gunner' ||
           (sight?.status === 'ok' && sight.part?.kind === 'sight' && sight.part.type === 'rangefinder' && sight.part.gun === mk.slot);
-        mk.mesh.visible = !!m && !me.dead && predicted;
+        const laid = me.guns.find((g) => g.slot === mk.slot);
+        mk.mesh.visible = !!m && !me.dead && predicted && !(laid && mgOutOfArc(me.design, laid));
         const gun = slotConfig(me.design, mk.slot);
         if (!m || !gun) continue;
         mk.mesh.position.set(...impactPoint(m.pos, m.dir, ringSpeed(me.design, mk.slot) ?? gunSpec(gun).shellSpeed, shownEnemies(), w));
@@ -1416,6 +1417,7 @@ export function startFight(
           reload: Math.max(0, g.reload),
           reloadTotal: cfg ? reloadOf(me.design, g.slot) : 0,
           usable: canFireSlot(st, g.slot),
+          outOfArc: mgOutOfArc(me.design, g),
         };
       });
       const active = station()?.part;

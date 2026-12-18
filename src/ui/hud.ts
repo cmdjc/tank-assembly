@@ -51,6 +51,8 @@ export interface HudGun {
   reloadTotal: number;
   /** False when the barrel is destroyed or there is no ammo. */
   usable: boolean;
+  /** A machine gun that cannot reach the aim point. */
+  outOfArc?: boolean;
 }
 
 export interface HudFeedLine {
