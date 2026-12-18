@@ -663,8 +663,25 @@ export function alignGuns(t: SimTank, h: number | null): void {
     const id = parseCoaxSlot(g.slot);
     if (id === null) continue;
     g.yaw = t.turretWorldYaw(id);
-    g.pitch = gunOf(t, id)?.pitch ?? 0;
-    g.bears = gunOf(t, id)?.bears ?? true;
+    const main = gunOf(t, id);
+    if (main && !main.disabled) {
+      g.pitch = main.pitch;
+      g.bears = main.bears;
+      continue;
+    }
+    // Without its main gun the turret no longer turns: the coax elevates on its own and bears only where the turret already points.
+    const cfg = slotConfig(t.design, g.slot);
+    if (!cfg) continue;
+    const aim = t.toLocal([target[0], target[1] + shellDrop(distance, muzzleSpeedOf(cfg)), target[2]]);
+    const origin = originLocal(t, g);
+    const dx = aim[0] - origin[0];
+    const dz = aim[2] - origin[2];
+    if (Math.hypot(dx, dz) < 1e-4) continue;
+    const rawPitch = Math.atan2(aim[1] - origin[1], Math.hypot(dx, dz));
+    const wantPitch = clamp(rawPitch, GUN.ELEV_MIN, GUN.ELEV_MAX);
+    g.pitch = h === null ? wantPitch : step(g.pitch, wantPitch - g.pitch, GUN.ELEV_RATE * h);
+    const off = Math.abs(angleDiff(Math.atan2(dx, dz), g.yaw));
+    g.bears = Math.max(off, Math.abs(rawPitch - wantPitch)) <= GUN.BEAR_TOLERANCE;
   }
 }
 

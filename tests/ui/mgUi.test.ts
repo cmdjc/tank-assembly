@@ -114,15 +114,13 @@ describe('MG labels, rows, rings', () => {
     expect(reloadOf(d, 't1')).toBe(gunSpec(d.turrets[0].gun).reload);
   });
 
-  it('aimLimit names the MG slot', () => {
+  it('aimLimit never names an MG slot: its HUD row says OUT OF ARC', () => {
     const d = allMg();
     const at = (slot: string, yaw: number, pitch: number) => [{ slot, yaw, pitch, disabled: false }];
-    expect(aimLimit(d, at(bowSlot, GUN.BOW_ARC, 0), bowSlot, false)).toBe('Bow MG: side aim limit');
-    expect(aimLimit(d, at(bowSlot, 0, GUN.ELEV_MAX), bowSlot, false)).toBe('Bow MG: upper aim limit');
-    expect(aimLimit(d, at(bowSlot, 0.1, 0), bowSlot, false)).toBe('');
+    expect(aimLimit(d, at(bowSlot, GUN.BOW_ARC, 0), bowSlot, false)).toBe('');
+    expect(aimLimit(d, at(bowSlot, 0, GUN.ELEV_MAX), bowSlot, false)).toBe('');
     const cup = cupolaSlot(cupolaId(d));
-    expect(aimLimit(d, at(cup, 3, GUN.CUPOLA_ELEV_MAX), cup, false)).toBe('Cupola MG: upper aim limit');
-    expect(aimLimit(d, at(cup, 3, 0), cup, false)).toBe('');
+    expect(aimLimit(d, at(cup, 3, GUN.CUPOLA_ELEV_MAX), cup, false)).toBe('');
   });
 });
 

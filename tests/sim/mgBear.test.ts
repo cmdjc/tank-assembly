@@ -127,6 +127,33 @@ describe('a machine gun fires only when it can bear', () => {
     expect(gunOf(b.t, id).bears).toBe(false);
   });
 
+  it('a coax keeps aiming honestly after its turret gun is destroyed', async () => {
+    const d = leePreset();
+    d.turrets[0].coax = mg(7.7);
+    d.internals.push({ id: 'mgb', kind: 'mgbox', pos: [0, 0.2, 0.9], axis: 'z', mount: 'hull', rounds: 500 });
+    const { w, t } = await spawn(d);
+    const id = d.turrets[0].id;
+    const slot = coaxSlot(id);
+    aimLocal(t, [0, 2, 40]);
+    t.damage.guns[id] = 0;
+    const turretYaw = t.turretYaws[id];
+    // Pitch follows the cursor though the turret is stuck.
+    aimLocal(t, from(t, slot, 0, 12));
+    expect(gunOf(t, slot).pitch).toBeGreaterThan(9 * RAD);
+    expect(gunOf(t, slot).bears).toBe(true);
+    expect(hold(w, t, 1)).toContain(slot);
+    // Off to the side: the turret cannot turn there.
+    aimLocal(t, from(t, slot, 90));
+    expect(t.turretYaws[id]).toBe(turretYaw);
+    expect(gunOf(t, slot).bears).toBe(false);
+    expect(hold(w, t, 30)).not.toContain(slot);
+    // Too high.
+    aimLocal(t, from(t, slot, 0, 45));
+    expect(gunOf(t, slot).bears).toBe(false);
+    aimLocal(t, from(t, slot, 2, 0));
+    expect(gunOf(t, slot).bears).toBe(true);
+  });
+
   it('does not store up shots while out of arc', async () => {
     const { w, t } = await spawn(markVFemalePreset());
     aimLocal(t, [40, 1, 0]);
